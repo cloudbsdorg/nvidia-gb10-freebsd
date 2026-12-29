@@ -6,6 +6,7 @@
  */
 
 QTWEAK(q_major, nvrm_qmd_set(q, NVRM_QMD_F_MAJOR_VERSION, 3))
+QTWEAK(q_minor, nvrm_qmd_set(q, NVRM_QMD_F_MINOR_VERSION, 1))
 QTWEAK(q_type, nvrm_qmd_set(q, NVRM_QMD_F_QMD_TYPE, 0))
 QTWEAK(q_gw0, nvrm_qmd_set(q, NVRM_QMD_F_GRID_WIDTH, 0))
 QTWEAK(q_gh0, nvrm_qmd_set(q, NVRM_QMD_F_GRID_HEIGHT, 0))
@@ -37,6 +38,7 @@ test_fake_engine(void)
 		uint64_t err;
 	} t[] = {
 		{ "QMD major version", q_major, NVRM_FAKE_CHAN_ERR_UNSUPPORTED },
+		{ "QMD minor version", q_minor, NVRM_FAKE_CHAN_ERR_UNSUPPORTED },
 		{ "QMD type", q_type, NVRM_FAKE_CHAN_ERR_UNSUPPORTED },
 		{ "grid width 0", q_gw0, NVRM_FAKE_CHAN_ERR_UNSUPPORTED },
 		{ "grid height 0", q_gh0, NVRM_FAKE_CHAN_ERR_UNSUPPORTED },
@@ -109,6 +111,9 @@ test_fake_sequence(void)
 	hbuild(&h, H_ALL & ~H_PCAS_B, qb.va, 0);
 	hput(&h, nvrm_method_immd(NVRM_SUBCH_COMPUTE,
 	    NVRM_CMTHD_SEND_SIGNALING_PCAS2_B, 1));
+	hput(&h, nvrm_method_immd(NVRM_SUBCH_COMPUTE,
+	    NVRM_CMTHD_SEND_SIGNALING_PCAS_B, NVRM_PCAS_SCHEDULE |
+	    NVRM_PCAS_INVALIDATE));
 	hput(&h, nvrm_method_immd(NVRM_SUBCH_COMPUTE, NVRM_CMTHD_WAIT_FOR_IDLE,
 	    0));
 	hmeth(&h, NVRM_CMTHD_SHARED_WINDOW_B, 0);
@@ -303,8 +308,8 @@ test_qmd_occupancy(void)
 		/* 4 warps, 2560 bytes: 48/4 = 12 blocks want 30 KiB (the 32
 		 * KiB configuration, code 9); 64/4 = 16 want 40 KiB (64 KiB,
 		 * code 17) */
-		{ 2560, 128, 0, 0, 9, "defaults: 48 warps" },
-		{ 2560, 128, 48, 24, 9, "48 warps, as the defaults" },
+		{ 2560, 128, 0, 0, 17, "defaults: 64 warps" },
+		{ 2560, 128, 48, 24, 9, "48 warps override" },
 		{ 2560, 128, 64, 24, 17, "64 warps (GB100)" },
 		/* 1 warp, 1280 bytes: the 24 blocks of the default want 30 KiB
 		 * (code 9); 32 blocks want 40 KiB (code 17); 8 blocks want

@@ -2,8 +2,52 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * core_test_device_cases.h - 5 test cases: device_versions, model_discrete, model_unified, ... of core_test.  Included by core_test.c, in order; not a file of its own.
+ * Device model and accessors. Included by core_test.c.
  */
+
+enum { TEST_RM_DEVICE_INSTANCE = 7 };
+
+static const nvrm_gpu *unmapped_gpu;
+
+static bool
+test_provider_rm_instance(const nvrm_gpu *gpu, uint32_t *instance)
+{
+	/* A provider may map one device and not another. */
+	if (gpu == unmapped_gpu)
+		return (false);
+	*instance = TEST_RM_DEVICE_INSTANCE;
+	return (true);
+}
+
+static void
+test_device_rm_instance(void)
+{
+	nvrm_backend_ops provider;
+	nvrm_ctx *ctx;
+	nvrm_device *dev, *other;
+	uint32_t instance = UINT32_MAX;
+
+	reset_env();
+	ctx = must_enum("discrete,sparse");
+	dev = nvrm_device_get(ctx, 0);
+	other = nvrm_device_get(ctx, 1);
+	CHECK(dev != NULL && other != NULL);
+	CHECK(!nvrm_device_rm_instance(dev, &instance));
+	CHECK_EQ(instance, UINT32_MAX);
+
+	provider = *ctx->ops;
+	provider.gpu_rm_instance = test_provider_rm_instance;
+	ctx->ops = &provider;
+	unmapped_gpu = other->gpu;
+	CHECK(nvrm_device_rm_instance(dev, &instance));
+	CHECK_EQ(instance, TEST_RM_DEVICE_INSTANCE);
+	instance = UINT32_MAX;
+	CHECK(!nvrm_device_rm_instance(other, &instance));
+	CHECK_EQ(instance, UINT32_MAX);
+	CHECK(!nvrm_device_rm_instance(dev, NULL));
+	unmapped_gpu = NULL;
+	nvrm_close(ctx);
+}
 
 static unsigned
 check_source_label(const char *name, int source, const source_group *groups,

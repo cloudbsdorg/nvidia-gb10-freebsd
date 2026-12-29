@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * compute_test.c - compute launches (Track #2437): the QMD (against the QMD
+ * compute_test.c - compute launches: the QMD (against the QMD
  * NAK writes for the same kernel), the validation of a kernel (every refusal
  * of it, with the field named), the compute context and its failures, a
  * launch through the fake GPU that runs the probe's kernel, and the fake
@@ -25,6 +25,7 @@
 #include "nvrm_fake.h"
 #include "nvrm_internal.h"
 #include "nvrm_methods.h"
+#include "nvrm_compute_priv.h"
 #include "chips/shared/nvrm_qmd.h"
 #include "lk_params.h"
 #include "t.h"

@@ -26,6 +26,7 @@ m_open_dev(const char *path, int flags)
 	if (M.map_dev_null || M.map_dev_null_n == M.map_opens)
 		return (open("/dev/null", O_RDWR | O_CLOEXEC));
 	fd = shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600);
+	forget_ctl_fd(fd);
 	if (fd >= 0 && ftruncate(fd, 64 * MiB) != 0)
 		bad("cannot size the stand-in device node");
 	if (M.prelimit_map && fd >= 0) {
@@ -295,12 +296,19 @@ chan_alloc_subdevice(int fd, NVOS21_PARAMETERS *p)
 {
 	NV2080_ALLOC_PARAMETERS *a = NvP64_VALUE(p->pAllocParms);
 	mobj *par;
+	int i;
 
 	if (p->paramsSize != sizeof(*a) || a->subDeviceId != 0)
 		bad("the subdevice allocation parameters");
 	par = find(fd, p->hObjectParent);
 	if (par == NULL || par->cls != NV01_DEVICE_0)
 		bad("the subdevice is not under the device");
+	/* a device has one subdevice of an instance at a time (a session has
+	 * one device); the status is hand-written, not a recorded answer */
+	for (i = 0; i < M.n; i++)
+		if (M.o[i].fd == fd && M.o[i].live &&
+		    M.o[i].cls == NV20_SUBDEVICE_0)
+			p->status = NV_ERR_INSUFFICIENT_RESOURCES;
 }
 
 /* The channel group: one per channel, the parent of the channel. */

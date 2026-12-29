@@ -30,9 +30,7 @@ refuse(char *err, size_t errlen, int rc, const char *fmt, ...)
 
 /* ---- the kernel ---------------------------------------------------------- */
 
-/* The window the launch refuses (nvrm_compute.h) is the window the launch sets
- * (nvrm_methods.h): the local window begins where the refused range begins and
- * the shared window, 4 GiB long, ends where it ends. */
+/* Public bounds of the large-window layout. */
 _Static_assert(NVRM_WINDOW_BEGIN == NVRM_LOCAL_WINDOW_BASE,
     "the refused range must begin at the local memory window");
 _Static_assert(NVRM_WINDOW_END == NVRM_SHARED_WINDOW_BASE + (1ULL << 32),
@@ -40,9 +38,9 @@ _Static_assert(NVRM_WINDOW_END == NVRM_SHARED_WINDOW_BASE + (1ULL << 32),
 
 /* Is any byte of [va, va + bytes) inside the compute windows? */
 int
-nvrm_compute_in_windows(uint64_t va, uint64_t bytes)
+nvrm_compute_in_windows(const nvrm_cs_class *row, uint64_t va, uint64_t bytes)
 {
-	return (va < NVRM_WINDOW_END && va + bytes > NVRM_WINDOW_BEGIN);
+	return (va < window_end(row) && va + bytes > window_begin(row));
 }
 
 /* The checks of the description, in pieces; each says which field and why.
@@ -56,7 +54,8 @@ nvrm_compute_size_ok(uint32_t size, size_t want)
 }
 
 static int
-check_head(const nvrm_compute_desc *k, char *err, size_t errlen)
+check_head(const nvrm_cs_class *row, const nvrm_compute_desc *k,
+    char *err, size_t errlen)
 {
 	if (k == NULL)
 		return (refuse(err, errlen, NVRM_E_INVAL, "the launch "
@@ -73,17 +72,25 @@ check_head(const nvrm_compute_desc *k, char *err, size_t errlen)
 		return (refuse(err, errlen, NVRM_E_RANGE, "code_va 0x%jx is "
 		    "not a nonzero multiple of %u below 2^%u",
 		    (uintmax_t)k->code_va, NVRM_COMPUTE_CODE_ALIGN, VA_BITS));
-	if (nvrm_compute_in_windows(k->code_va, NVRM_COMPUTE_CODE_ALIGN))
+	if (nvrm_compute_in_windows(row, k->code_va, NVRM_COMPUTE_CODE_ALIGN))
 		return (refuse(err, errlen, NVRM_E_RANGE, "code_va 0x%jx is "
 		    "inside the local and shared memory windows (0x%jx to "
 		    "0x%jx): place the code elsewhere", (uintmax_t)k->code_va,
-		    (uintmax_t)NVRM_WINDOW_BEGIN, (uintmax_t)NVRM_WINDOW_END));
+		    (uintmax_t)window_begin(row), (uintmax_t)window_end(row)));
 	return (NVRM_OK);
 }
 
 static int
-check_resources(const nvrm_compute_desc *k, char *err, size_t errlen)
+check_resources(uint32_t cls, const nvrm_compute_desc *k, char *err, size_t errlen)
 {
+	const nvrm_family *family = nvrm_cs_family(cls);
+	unsigned limit;
+
+	if (family == NULL)
+		return (refuse(err, errlen, NVRM_E_NOTSUP,
+		    "no family for compute class %#x", cls));
+	limit = MIN(NVRM_COMPUTE_MAX_SMEM, family->max_smem_per_wg);
+
 	if (k->num_gprs < 1 || k->num_gprs > MAX_GPRS)
 		return (refuse(err, errlen, NVRM_E_RANGE, "num_gprs %u is not "
 		    "in 1..%u", k->num_gprs, MAX_GPRS));
@@ -96,9 +103,9 @@ check_resources(const nvrm_compute_desc *k, char *err, size_t errlen)
 		    "and max_blocks_per_mp %u are above %u and %u",
 		    k->max_warps_per_mp, k->max_blocks_per_mp, MAX_WARPS_LIMIT,
 		    MAX_BLOCKS_LIMIT));
-	if (k->smem_bytes > NVRM_COMPUTE_MAX_SMEM)
+	if (k->smem_bytes > limit)
 		return (refuse(err, errlen, NVRM_E_RANGE, "smem_bytes %u is "
-		    "above %u", k->smem_bytes, NVRM_COMPUTE_MAX_SMEM));
+		    "above %u", k->smem_bytes, limit));
 	if (k->lmem_bytes != 0)
 		return (refuse(err, errlen, NVRM_E_NOTSUP, "lmem_bytes %u: the "
 		    "library does not set up the local memory area yet",
@@ -143,8 +150,8 @@ check_grid(const nvrm_compute_desc *k, char *err, size_t errlen)
 
 /* One constant buffer: its index (not seen before), size and address. */
 static int
-check_cbuf(const nvrm_compute_cbuf *c, unsigned i, unsigned *seen, char *err,
-    size_t errlen)
+check_cbuf(const nvrm_cs_class *row, const nvrm_compute_cbuf *c, unsigned i,
+    unsigned *seen, char *err, size_t errlen)
 {
 	if (c->index >= NVRM_COMPUTE_MAX_CBUFS)
 		return (refuse(err, errlen, NVRM_E_RANGE, "cbufs[%u] index %u "
@@ -165,24 +172,26 @@ check_cbuf(const nvrm_compute_cbuf *c, unsigned i, unsigned *seen, char *err,
 		return (refuse(err, errlen, NVRM_E_RANGE, "cbufs[%u] va 0x%jx "
 		    "is not a nonzero multiple of %u below 2^%u", i,
 		    (uintmax_t)c->va, NVRM_COMPUTE_CBUF_ALIGN, VA_BITS));
-	if (nvrm_compute_in_windows(c->va, c->size))
+	if (nvrm_compute_in_windows(row, c->va, c->size))
 		return (refuse(err, errlen, NVRM_E_RANGE, "cbufs[%u] va 0x%jx "
 		    "is inside the local and shared memory windows (0x%jx to "
 		    "0x%jx): place the buffer elsewhere", i, (uintmax_t)c->va,
-		    (uintmax_t)NVRM_WINDOW_BEGIN, (uintmax_t)NVRM_WINDOW_END));
+		    (uintmax_t)window_begin(row), (uintmax_t)window_end(row)));
 	return (NVRM_OK);
 }
 
 /* Validate the description: every refusal names the field. */
 int
-nvrm_compute_check_desc(const nvrm_compute_desc *k, char *err, size_t errlen)
+nvrm_compute_check_desc(uint32_t cls, const nvrm_compute_desc *k, char *err,
+    size_t errlen)
 {
+	const nvrm_cs_class *row = nvrm_cs_class_find(cls);
 	unsigned i, seen = 0;
 	int rc;
 
-	rc = check_head(k, err, errlen);
+	rc = check_head(row, k, err, errlen);
 	if (rc == NVRM_OK)
-		rc = check_resources(k, err, errlen);
+		rc = check_resources(cls, k, err, errlen);
 	if (rc == NVRM_OK)
 		rc = check_block(k, err, errlen);
 	if (rc == NVRM_OK)
@@ -192,7 +201,7 @@ nvrm_compute_check_desc(const nvrm_compute_desc *k, char *err, size_t errlen)
 		    k->ncbufs, NVRM_COMPUTE_MAX_CBUFS);
 	/* Time: O(ncbufs).  Space: O(1). */
 	for (i = 0; rc == NVRM_OK && i < k->ncbufs; i++)
-		rc = check_cbuf(&k->cbufs[i], i, &seen, err, errlen);
+		rc = check_cbuf(row, &k->cbufs[i], i, &seen, err, errlen);
 	return (rc);
 }
 
@@ -222,11 +231,11 @@ nvrm_compute_qmd_build(uint32_t cls_compute, const nvrm_compute_desc *k,
 		return (refuse(err, errlen, NVRM_E_INVAL, "the QMD buffer "
 		    "holds %zu bytes, the QMD needs %u", qmd_size,
 		    row->qmd_bytes));
-	rc = nvrm_compute_check_desc(k, err, errlen);
+	rc = nvrm_compute_check_desc(cls_compute, k, err, errlen);
 	if (rc != NVRM_OK)
 		return (rc);
 	memset(q, 0, sizeof(q));
-	row->build_qmd(k, q);
+	nvrm_cs_build(row, cls_compute, k, q);
 	memcpy(qmd, q, row->qmd_bytes);
 	return (NVRM_OK);
 }

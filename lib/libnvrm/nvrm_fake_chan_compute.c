@@ -11,39 +11,29 @@
 
 #include "nvrm_fake_chan_priv.h"
 
-/* Fields of a QMD the hardware refuses when they are zero. */
-static const nvrm_qmd_field qmd_nonzero[] = {
-	NVRM_QMD_F_GRID_WIDTH, NVRM_QMD_F_GRID_HEIGHT, NVRM_QMD_F_GRID_DEPTH,
-	NVRM_QMD_F_THREADS_X, NVRM_QMD_F_THREADS_Y, NVRM_QMD_F_THREADS_Z,
-	NVRM_QMD_F_REGISTER_COUNT
-};
+#include "chips/shared/qmd_layout.h"
 
-/* Does the hardware take this QMD?  The version, the type, a grid and a
- * block that are not empty, registers, a program at a 128-byte boundary and
- * a constant buffer 0 that holds the parameters. */
+/* The fake runs a single program that needs CB0 and one parameter. */
 static int
-qmd_ok(const uint32_t *q, uint64_t prog)
+qmd_ok(const nvrm_cs_class *row, const uint32_t *q, uint64_t prog)
 {
+	const nvrm_qmd_layout *l = row->layout;
 	unsigned i;
 
-	if (nvrm_qmd_get(q,
-	    NVRM_QMD_F_MAJOR_VERSION) != NVRM_QMD_VERSION_MAJOR ||
-	    nvrm_qmd_get(q, NVRM_QMD_F_QMD_TYPE) != NVRM_QMD_TYPE_GRID_CTA)
+	if (nvrm_qmd_get(q, l->major) != row->qmd_major ||
+	    nvrm_qmd_get(q, l->minor) != row->qmd_minor)
 		return (0);
-	/* Time: O(fields).  Space: O(1). */
-	for (i = 0; i < nitems(qmd_nonzero); i++)
-		if (nvrm_qmd_get(q, qmd_nonzero[i]) == 0)
+	if (l->type.name != NULL &&
+	    nvrm_qmd_get(q, l->type) != NVRM_QMD_TYPE_GRID_CTA)
+		return (0);
+	for (i = 0; i < nitems(l->grid); i++)
+		if (!nvrm_qmd_get(q, l->grid[i]) || !nvrm_qmd_get(q, l->threads[i]))
 			return (0);
-	if (prog == 0 || (prog % 128) != 0)
+	if (!nvrm_qmd_get(q, l->registers) || prog == 0 ||
+	    prog % NVRM_COMPUTE_CODE_ALIGN != 0)
 		return (0);
-	/* The fake GPU runs the probe's kernel, which reads the grid, the block
-	 * and one parameter from constant buffer 0 (nvrm_compute_abi.h): a QMD
-	 * with no such buffer is one this fake cannot run, so it refuses it.
-	 * The library's description check does not ask for buffer 0, because
-	 * a kernel of another program need not read it: the two are
-	 * not the same rule on purpose (the fake models this one kernel). */
-	return (nvrm_qmd_get(q, NVRM_QMD_CBUF_VALID(0)) != 0 &&
-	    nvrm_qmd_get(q, NVRM_QMD_CBUF_SIZE(0)) >=
+	return (nvrm_qmd_get(q, l->cb_valid) != 0 &&
+	    nvrm_qmd_get(q, l->cb_size) >=
 	    (NVRM_CB0_PARAMS + 12 + NVRM_QMD_CBUF_UNIT_BYTES - 1) /
 	    NVRM_QMD_CBUF_UNIT_BYTES);
 }
@@ -54,8 +44,9 @@ qmd_ok(const uint32_t *q, uint64_t prog)
  * unsupported-method error.
  */
 static int
-compute_launch(nvrm_bchan *b)
+compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 {
+	const nvrm_qmd_layout *l = row->layout;
 	uint32_t q[NVRM_QMD_DWORDS], cb[(NVRM_CB0_PARAMS + 12) / 4];
 	uint8_t code[sizeof(nvrm_fake_store_const_code)];
 	uint64_t prog, cb_addr, target;
@@ -68,13 +59,13 @@ compute_launch(nvrm_bchan *b)
 	/* SEND_PCAS_A holds the address shifted by 8: the QMD is 256-byte
 	 * aligned by construction.  An address that is not mapped faults the
 	 * channel in gpu_read(). */
-	if (nvrm_fake_chan_gpu_read(b, b->pcas_qmd, q, sizeof(q)) != 0)
+	if (nvrm_fake_chan_gpu_read(b, b->pcas_qmd, q, row->qmd_bytes) != 0)
 		return (RUN_BAD);
-	prog = (nvrm_qmd_get(q, NVRM_QMD_F_PROGRAM_ADDRESS_LOWER) |
-	    (nvrm_qmd_get(q, NVRM_QMD_F_PROGRAM_ADDRESS_UPPER) <<
+	prog = (nvrm_qmd_get(q, l->program_lo) |
+	    (nvrm_qmd_get(q, l->program_hi) <<
 	    NVRM_WORD_BITS)) <<
-	    NVRM_QMD_PROGRAM_SHIFT;
-	if (!qmd_ok(q, prog)) {
+	    l->program_shift;
+	if (!qmd_ok(row, q, prog)) {
 		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
 		return (RUN_BAD);
 	}
@@ -91,10 +82,10 @@ compute_launch(nvrm_bchan *b)
 		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
 		return (RUN_BAD);
 	}
-	cb_addr = (nvrm_qmd_get(q, NVRM_QMD_CBUF_ADDR_LOWER(0)) |
-	    (nvrm_qmd_get(q, NVRM_QMD_CBUF_ADDR_UPPER(0)) <<
+	cb_addr = (nvrm_qmd_get(q, l->cb_lo) |
+	    (nvrm_qmd_get(q, l->cb_hi) <<
 	    NVRM_WORD_BITS)) <<
-	    NVRM_QMD_CBUF_ADDR_SHIFT;
+	    l->cb_shift;
 	if (nvrm_fake_chan_gpu_read(b, cb_addr, cb, sizeof(cb)) != 0)
 		return (RUN_BAD);
 	target = (uint64_t)cb[NVRM_CB0_PARAMS / 4] |
@@ -122,6 +113,7 @@ compute_bound(nvrm_bchan *b)
 int
 nvrm_fake_chan_compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 {
+	const nvrm_cs_class *row = nvrm_cs_class_find(b->granted[NVRM_SUBCH_COMPUTE]);
 	int rc;
 
 	switch (off) {
@@ -146,10 +138,11 @@ nvrm_fake_chan_compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 		rc = compute_bound(b);
 		b->pcas_qmd = (uint64_t)data << NVRM_PCAS_QMD_SHIFT;
 		return (rc);
+	case NVRM_CMTHD_SEND_SIGNALING_PCAS_B:
 	case NVRM_CMTHD_SEND_SIGNALING_PCAS2_B:
 		rc = compute_bound(b);
-		if (rc == RUN_OK && data == NVRM_PCAS_INVALIDATE_COPY_SCHEDULE)
-			return (compute_launch(b));
+		if (rc == RUN_OK && off == row->signal_method && data == row->signal_data)
+			return (compute_launch(b, row));
 		if (rc == RUN_OK)
 			b->counts.ignored++;
 		return (rc);

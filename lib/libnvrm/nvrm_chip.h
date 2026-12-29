@@ -46,6 +46,7 @@ typedef struct nvrm_family {
 	/* The thread blocks a multiprocessor may hold, and the shared
 	 * memory a work group may use and a multiprocessor may be given
 	 * (in bytes). */
+	uint64_t	max_warps_per_mp;	/* fallback without RM */
 	uint64_t	max_blocks_per_mp;
 	uint64_t	max_smem_per_wg;
 	uint64_t	sm_smem_sizes[NVRM_MAX_SMEM];	/* 0 ends */

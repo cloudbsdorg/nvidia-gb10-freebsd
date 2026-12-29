@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # boot_fixture_test.sh - boot_compare.py against the real boot capture of
-# 2026-11-22 (tests/data/nvrm-info-boot-20261122T095018Z, Track #2362):
+# 2026-11-22 (tests/data/nvrm-info-boot-20261122T095018Z):
 #   a. the capture as it was (before the library and OS fixes): the compute
 #      capability, uuid, running-version and versions rows FAIL;
 #   b. the derived "after" fixture (make-after.py): every comparison row of
@@ -27,7 +27,7 @@ mkdir -p "$SCRATCH" && W=$(mktemp -d "$SCRATCH/boot-fixture.XXXXXX") || {
 	printf 'boot_fixture_test: cannot create a scratch directory under %s\n' "$SCRATCH" >&2
 	exit 99
 }
-. "$HERE/board-amp001.env"
+. "$HERE/board-altra-rtx5060ti.env"
 FAILS=0
 ok() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; FAILS=$((FAILS + 1)); }
@@ -47,6 +47,8 @@ want_fail() {	# want_fail DIR PATTERN WHAT
 want_pass() {
 	if has "$1" "^PASS $2"; then ok "$3"; else bad "$3 (no PASS line matching $2)"; fi
 }
+
+if python3 -B "$HERE/boot_bar_test.py"; then ok "BAR layout matches RM memory model"; else bad "BAR layout disagrees with RM"; fi
 
 # the derived fixture is what make-after.py makes from the capture
 mkdir -p "$W/gen"
@@ -77,6 +79,9 @@ fi
 # tree of the work directory, or NVRM_SDK_CLASSES)
 _tag=$(awk '$1 == "ogkm_tag" { print $2 }' "$REPO/SOURCES")
 SDKCLS=${NVRM_SDK_CLASSES:-${GB10_WORK:-$REPO/work}/sources/open-gpu-kernel-modules-$_tag/src/common/sdk/nvidia/inc/class}
+if [ ! -d "$SDKCLS" ] && [ -z "${NVRM_SDK_CLASSES:-}" ]; then
+	echo "skipped chip family translation: missing $SDKCLS"
+else
 _mk_norm=$(python3 -I - "$DATA" "$REPO/lib/libnvrm" "$SDKCLS" "$W/normalized.json" <<'PYEOF'
 import json, os, re, sys
 data, libdir, sdk, out = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -120,6 +125,7 @@ if [ -f "$W/normalized.json" ] && grep -q '"value":"GB20x"' "$W/normalized.json"
 	ok "the translated capture carries the chip family (GB20x)"
 else
 	bad "the translated capture does not carry the chip family"
+fi
 fi
 
 # make-after.py derives from the capture: a capture whose GPU is unit 0 gives dev.nvidia.0.*, and a

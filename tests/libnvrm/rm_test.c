@@ -61,5 +61,7 @@
 
 #include "rm_test/rm_test_property_cases.h"
 
+#include "rm_test/rm_test_memory_info_cases.h"
+
 #include "rm_test/rm_test_engine_cases.h"
 

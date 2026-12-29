@@ -55,22 +55,27 @@
  * blocks it holds, the shared memory a work group may use and the sizes a
  * multiprocessor may be given (CUDA C++ Programming Guide, "Technical
  * Specifications per Compute Capability").  The name says the shared memory
- * a work group may use.
+ * a work group may use. Warp counts follow the MIT Mesa PTX chip
+ * tables (compiler/ptx/chips/sm*x.c) when RM has no value.
  */
-#define SM_LIMITS_99K \
+#define SM_LIMITS_99K(warps) \
+	.max_warps_per_mp = (warps), \
 	.max_blocks_per_mp = 24,	/* literal: blocks per multiprocessor */ \
 	.max_smem_per_wg = KiB(99), \
 	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64), KiB(100) }
 #define SM_LIMITS_163K \
+	.max_warps_per_mp = 64, \
 	.max_blocks_per_mp = 32,	/* literal: blocks per multiprocessor */ \
 	.max_smem_per_wg = KiB(163), \
 	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64), KiB(128), KiB(164) }
 #define SM_LIMITS_227K \
+	.max_warps_per_mp = 64, \
 	.max_blocks_per_mp = 32,	/* literal: blocks per multiprocessor */ \
 	.max_smem_per_wg = KiB(227), \
 	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64), KiB(100), \
 	    KiB(128), KiB(228) }
 #define SM_LIMITS_64K \
+	.max_warps_per_mp = 32, \
 	.max_blocks_per_mp = 32,	/* literal: blocks per multiprocessor */ \
 	.max_smem_per_wg = KiB(64), \
 	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64) }
@@ -98,7 +103,10 @@ const nvrm_chip nvrm_chip_##name = { \
 	__VA_ARGS__ \
 }
 
-/* The QMD 5.0 launch row the Blackwell chips share (chips/shared/qmd5.c). */
+extern const struct nvrm_cs_class nvrm_cs_tu10x;
+extern const struct nvrm_cs_class nvrm_cs_ga10x;
+extern const struct nvrm_cs_class nvrm_cs_ad10x;
+extern const struct nvrm_cs_class nvrm_cs_gh100;
 extern const struct nvrm_cs_class nvrm_cs_qmd5;
 
 #endif /* _NVRM_CHIP_IDS_H_ */

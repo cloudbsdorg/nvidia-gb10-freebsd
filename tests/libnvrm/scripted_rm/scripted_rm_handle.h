@@ -70,7 +70,7 @@ handle_control(NVOS54_PARAMETERS *p)
 
 		NEED(0, NV0000_CTRL_GPU_GET_ID_INFO_V2_PARAMS);
 		g = a->gpuId == K.gpu_id[0] ? 0 : 1;
-		a->deviceInstance = g;
+		a->deviceInstance = K.device_instance[g];
 		a->subDeviceInstance = 0;
 		a->numaId = K.numa;
 		a->gpuFlags = K.soc ? (1u << 5) : 0;
@@ -200,7 +200,7 @@ handle_control(NVOS54_PARAMETERS *p)
 		for (i = 0; i < a->fbInfoListSize; i++) {
 			switch (a->fbInfoList[i].index) {
 			case NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE:
-				a->fbInfoList[i].data = 16 * 1024 * 1024; /* KiB */
+				a->fbInfoList[i].data = K.vram_size;
 				break;
 			case NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE:
 				a->fbInfoList[i].data = 8 * 1024 * 1024;

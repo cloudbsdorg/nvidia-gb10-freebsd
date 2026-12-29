@@ -230,7 +230,7 @@ test_field_reason_and_masks(void)
 	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
 	CHECK_EQ(nvrm_device_refresh(nvrm_device_get(ctx, 0)), NVRM_OK);
 	nvrm_close(ctx);
-	/* the explicit opt-in for allocation (there is no mapping in S1) */
+	/* the explicit opt-in for allocation (the device descriptor cannot map memory) */
 	o.flags = NVRM_ENUM_ALLOW_ALLOC;
 	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
 	nvrm_close(ctx);

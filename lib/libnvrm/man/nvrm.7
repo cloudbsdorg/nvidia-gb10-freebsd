@@ -290,10 +290,15 @@ keeps a pool of 64-bit semaphore slots in system memory, which the GPU releases
 and acquires and the CPU reads, waits for and writes;
 .Xr nvrm_event 3
 is the OS event the CPU wait sleeps on.
+.Ss Managed memory
+.Xr nvrm_managed 3
+opens the process's session with the UVM device, registers the GPUs of
+clients in it, and makes managed ranges that have the same address on the CPU
+and on every GPU of the session.
 .Ss JSON
 Schema
 .Li nvrm-info/2 ,
-minor 8;
+minor 9;
 documents name it in the
 .Li schema
 member.
@@ -353,9 +358,15 @@ and
 .Xr nvrm_event 3 ) ,
 and reports them with the source
 .Li derived .
+Minor 9 added the error code
+.Dq try_again ,
+which the library returns when a system call to the UVM module failed with
+.Er EAGAIN
+(its lock was busy, or a resource is short for now);
+the call may be repeated.
 Until the first package release the interface is provisional (see
 .Xr nvrm 3 ) ,
-and this schema is minor 8 of it.
+and this schema is minor 9 of it.
 .Sh FILES
 The sources of the library are sorted by domain.
 The core, the registries and the lookups are in the top directory of
@@ -392,6 +403,7 @@ registry file.
 .Xr nvrm 3 ,
 .Xr nvrm_chan 3 ,
 .Xr nvrm_event 3 ,
+.Xr nvrm_managed 3 ,
 .Xr nvrm_mem 3 ,
 .Xr nvrm_sem 3 ,
 .Xr nvrm-info 8

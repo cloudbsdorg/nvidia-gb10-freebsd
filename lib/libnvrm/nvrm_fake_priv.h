@@ -117,6 +117,8 @@ extern uint32_t nvrm_fake_inject_engine;
 void	nvrm_fake_profile_names(char *buf, size_t len);
 int	nvrm_fake_roundtrip(nvrm_gpu *g);
 int	nvrm_fake_gpu_monitor(nvrm_gpu *g, nvrm_monitor_stats *out);
+int	nvrm_fake_gpu_memory(nvrm_gpu *g, bool shared, uint64_t *free_bytes,
+	    uint64_t *total_bytes);
 int	nvrm_fake_gpu_processes(nvrm_gpu *g, nvrm_monitor_process *list,
 	    unsigned max, unsigned *count, int *reason);
 

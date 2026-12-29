@@ -91,7 +91,7 @@ rm_limit(nvrm_backend *be, int allow_alloc)
 
 	/* The default keeps only the controls and the frees; allocation needs
 	 * the caller's explicit request.  No mapping right is ever granted:
-	 * nothing in S1 maps memory (CPU mapping goes through descriptors a
+	 * the device descriptor does not map memory (CPU mapping goes through descriptors a
 	 * later step opens before the limit). */
 	if (!allow_alloc)
 		return (nvrm_cap_limit_fd(be->fd, query, 2));
@@ -118,8 +118,10 @@ const nvrm_backend_ops nvrm_backend_rm_ops = {
 	.host_atom_size = rm_host_atom_size,
 	.limit = rm_limit,
 	.gpu_monitor = nvrm_rm_gpu_monitor,
+	.gpu_memory = nvrm_rm_gpu_memory,
 	.gpu_processes = nvrm_rm_gpu_processes,
 	.mem = &nvrm_rm_mem_ops,
 	.chan = &nvrm_rm_chan_ops,
+	.gpu_rm_instance = nvrm_rm_gpu_device_instance,
 };
 /* CPD-ON */

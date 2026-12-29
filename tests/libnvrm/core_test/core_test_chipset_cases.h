@@ -69,8 +69,8 @@ static void
 test_family_match(void)
 {
 	static const nvrm_family tab[] = {
-		{ "new", 10, 20, 0, 0, 0, 0, 0, 0, 0, { 0 }, { 0 } },
-		{ "old", 1, 2, 0, 0, 0, 0, 0, 0, 0, { 0 }, { 0 } },
+		{ .name = "new", .cls_gpfifo = 10, .cls_compute = 20 },
+		{ .name = "old", .cls_gpfifo = 1, .cls_compute = 2 },
 	};
 	uint64_t both_old[] = { 2, 1 }, only_gpfifo[] = { 10 };
 	uint64_t only_compute[] = { 20 }, all[] = { 1, 2, 10, 20 };
@@ -84,8 +84,9 @@ test_family_match(void)
 	/* a row with every page-size slot used: the scan ends on the count */
 	{
 		static const nvrm_family wide[] = {
-			{ "wide", 1, 2, 0, 0, 0, 0, 0, 0, 0,
-			    { 1, 2, 3, 4, 5, 6, 7, 8 }, { 1, 2, 3, 4, 5, 6, 7, 8 } },
+			{ .name = "wide", .cls_gpfifo = 1, .cls_compute = 2,
+			    .sm_smem_sizes = { 1, 2, 3, 4, 5, 6, 7, 8 },
+			    .page_sizes = { 1, 2, 3, 4, 5, 6, 7, 8 } },
 		};
 		nvrm_device_info info;
 
@@ -311,6 +312,7 @@ test_names_and_fields(void)
 		}
 		CHECK_STR(nvrm_error_id(NVRM_E_DENIED), "denied");
 		CHECK_STR(nvrm_error_id(NVRM_E_BUSY), "busy");
+		CHECK_STR(nvrm_error_id(NVRM_E_AGAIN), "try_again");
 	}
 	CHECK_STR(nvrm_reason_id(NVRM_R_NO_NUMA), "no_numa_node");
 	CHECK_STR(nvrm_reason_id(-1), "unknown");

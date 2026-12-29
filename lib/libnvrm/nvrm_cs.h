@@ -5,7 +5,7 @@
  * nvrm_cs.h - the compute classes the launch path knows: one row per
  * family of classes that share a QMD layout and a launch sequence.  The
  * core (nvrm_compute.c) names no chip: everything that depends on the class
- * is behind a row the chips name (chips/shared/qmd5.c), the way the channel's
+ * is behind a row the chips name (chips/shared/), the way the channel's
  * classes are in the RM backend.  Not installed.
  */
 #ifndef _NVRM_CS_H_
@@ -28,7 +28,14 @@
 #define NVRM_CS_LAUNCH_NEW_CODE	0x1	/* the code is new: drop the
 						   instruction cache too */
 
+/* A chip names a row for its exact compute classes. Its layout describes
+ * every field used by the encoder and fake reader within qmd_bytes.
+ * The window bases govern both VA exclusion and the launch methods.
+ * The signal method must schedule the descriptor before WAIT_FOR_IDLE. */
 typedef struct nvrm_cs_class {
+	const struct nvrm_qmd_layout *layout;
+	uint64_t	shared_window, local_window;
+	uint32_t	signal_method, signal_data;
 	const char	*name;
 	const uint32_t	*classes;	/* the classes this row serves: exactly
 					   these, no range */
@@ -41,10 +48,14 @@ typedef struct nvrm_cs_class {
 	 * may not be what they hold (see nvrm_compute_launch). */
 	unsigned (*launch_words)(uint32_t cls, unsigned subch,
 	    uint64_t qmd_va, unsigned flags, uint32_t *w);
-	/* The QMD of a kernel the core has validated: qmd_bytes bytes, zeroed
-	 * by the caller. */
-	void	(*build_qmd)(const nvrm_compute_desc *k, uint32_t *qmd);
 } nvrm_cs_class;
+
+/* The caller validates k and zeroes row->qmd_bytes first. */
+void nvrm_cs_build(const nvrm_cs_class *row, uint32_t cls,
+    const nvrm_compute_desc *k, uint32_t *qmd);
+unsigned nvrm_cs_launch_words(uint32_t cls, unsigned subch, uint64_t qmd_va,
+    unsigned flags, uint32_t *w);
+const struct nvrm_family *nvrm_cs_family(uint32_t cls);
 
 /* The compute queue and a kernel of it (the tests look into them). */
 struct nvrm_compute {
@@ -70,6 +81,10 @@ struct nvrm_compute_kernel {
 	char		name[64];
 	struct nvrm_compute_kernel *next;	/* the queue's list of kept kernels */
 	uint32_t	gprs, shared_bytes, param_bytes;
+	uint64_t	const_va;	/* constant buffer 1 of every launch: the
+					   module's constant data, after the code
+					   in the same memory; 0 when none */
+	uint32_t	const_size;	/* its size, a multiple of the cbuf unit */
 	int		launched;	/* the engine has run this code since it
 					   was written: a later launch need not
 					   drop the caches (a miss refetches the

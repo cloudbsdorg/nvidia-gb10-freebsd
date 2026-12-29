@@ -19,5 +19,9 @@
 #define MONITOR_SCHEMA_MINOR	0
 #define MONITOR_SCHEMA_VERSION	"1." NVRM_STRINGIFY(MONITOR_SCHEMA_MINOR)
 #define MONITOR_TOOL		"gpu-smi"
+/* The last error code in the schema: a later one is a new schema version. */
+#define MONITOR_LAST_ERROR	NVRM_E_NOENT
+_Static_assert(MONITOR_LAST_ERROR + 1 == NVRM_E_AGAIN,
+    "a new error code before NVRM_E_AGAIN needs a new monitor schema version");
 
 #endif

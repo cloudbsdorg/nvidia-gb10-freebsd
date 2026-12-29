@@ -58,6 +58,8 @@ static const struct cn_name_entry names[NVRM_E__COUNT + NVRM_R__COUNT] = {
 	    "the channel is dead"),
 	CN_NAME_ENTRY(NVRM_E_NOENT, "nothing_to_report",
 	    "there is nothing to report"),
+	CN_NAME_ENTRY(NVRM_E_AGAIN, "try_again",
+	    "the module was busy or short of a resource: repeat the call"),
 	/* the reasons */
 	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_NONE, "available",
 	    "the value is available"),

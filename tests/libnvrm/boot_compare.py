@@ -1,7 +1,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# boot_compare.py - the comparison half of boot_nvrm_info.sh (Track #2362).
+# boot_compare.py - the comparison half of boot_nvrm_info.sh.
 # It reads OUTDIR/nvrm-info.json, OUTDIR/sysctl.txt and OUTDIR/pciconf.txt
 # and prints one PASS or FAIL line per check (plus INFO lines), comparing what
 # libnvrm reports with sources that do not go through it: the OS layer's
@@ -14,8 +14,8 @@
 # Versions are compared as integers, never as parsed strings.
 # usage: python3 -I boot_compare.py OUTDIR REPO
 # Exit status 0; the caller counts the FAIL lines.
-# The facts of the amp001 board (the numbers that are examples in the
-# messages and docs) are in board-amp001.env next to this file.
+# The facts of the Ampere Altra test server board (the numbers that are examples in the
+# messages and docs) are in board-altra-rtx5060ti.env next to this file.
 import json
 import os
 import re
@@ -284,6 +284,9 @@ def check_bar1(d, pci, hit):
         say(False, "GPU %d bar1_size cannot be checked: no pciconf -lvb line has %s" % (i, want))
     elif not found:
         say(False, "GPU %d bar1_size cannot be checked: no memory BAR is listed under %s" % (i, name))
+    elif set(found) == {"10"} and found["10"] > 0 and bar1 == 0 and val(d["memory"]["vram_size"]) == 0 and any(
+            c["name"] == "soc" and val(c) is True for c in d["capabilities"]):
+        say(True, "GPU %d bar1_size nvrm-info=0, integrated GPU with shared memory and only BAR0 in pciconf -lvb" % i)
     elif "14" not in found:
         say(False, "GPU %d bar1_size cannot be checked: %s has no memory BAR at config offset 0x14 (BAR1); it lists %s" % (i, name, sorted(found)))
     else:

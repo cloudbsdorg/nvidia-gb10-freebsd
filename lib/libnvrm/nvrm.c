@@ -263,6 +263,16 @@ nvrm_device_info_get(const nvrm_device *dev)
 	return (&dev->info);
 }
 
+bool
+nvrm_device_rm_instance(const nvrm_device *dev, uint32_t *instance)
+{
+	const nvrm_backend_ops *ops = dev->ctx->ops;
+
+	if (instance == NULL || ops->gpu_rm_instance == NULL)
+		return (false);
+	return (ops->gpu_rm_instance(dev->gpu, instance));
+}
+
 int
 nvrm_device_refresh(nvrm_device *dev)
 {

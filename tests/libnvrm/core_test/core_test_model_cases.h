@@ -39,7 +39,8 @@ test_model_ad10x(void)
 	/* a table row with no class of a kind: the table says so */
 	{
 		static const nvrm_family row[] = {
-			{ "row", 1, 2, 3, 0, 0, 0, 0, 0, 0, { 0 }, { 0 } },
+			{ .name = "row", .cls_gpfifo = 1, .cls_compute = 2,
+			    .cls_eng3d = 3 },
 		};
 		nvrm_device_info info;
 

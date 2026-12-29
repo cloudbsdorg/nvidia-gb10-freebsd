@@ -357,3 +357,16 @@ m_open_ctl(int flags)
 		M.ctl_fds[M.nctl_fds++] = fd;
 	return (fd);
 }
+
+/* A device node was opened on this number: a control descriptor that had it
+ * was closed. */
+static void
+forget_ctl_fd(int fd)
+{
+	int i;
+
+	/* Time: O(the control descriptors opened).  Space: O(1). */
+	for (i = 0; i < M.nctl_fds; i++)
+		if (M.ctl_fds[i] == fd)
+			M.ctl_fds[i] = -1;
+}

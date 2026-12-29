@@ -9,6 +9,7 @@
 #define _NVRM_DEVICE_H_
 
 #include <sys/cdefs.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,6 +18,9 @@
 
 typedef struct nvrm_ctx nvrm_ctx;
 typedef struct nvrm_device nvrm_device;
+
+/* NVKMS's exclusive bound for ordinary RM device instances (NV_MAX_DEVICES). */
+#define NVRM_RM_DEVICE_INSTANCE_COUNT	32U
 
 #define NVRM_ENUM_ALLOW_ALLOC		0x2	/* bit 0 was a retired flag: refused */
 #define NVRM_ENUM_KNOWN_FLAGS		NVRM_ENUM_ALLOW_ALLOC
@@ -69,8 +73,16 @@ const nvrm_version *nvrm_schema_version(void);
 unsigned	nvrm_device_count(const nvrm_ctx *ctx);
 nvrm_device	*nvrm_device_get(const nvrm_ctx *ctx, unsigned index);
 const nvrm_device_info *nvrm_device_info_get(const nvrm_device *dev);
+/* Write the RM device instance recorded at attach. Return false without
+ * writing when instance is NULL or the provider has no mapping. */
+bool		nvrm_device_rm_instance(const nvrm_device *dev, uint32_t *instance);
 /* Query again through the already open descriptors (works in capability mode). */
 int		nvrm_device_refresh(nvrm_device *dev);
+/* Video heap or system-wide managed RAM and its free estimate in bytes.
+ * Unified GPUs share these pages. This is not a per-device allocation limit. Outputs change
+ * only on success. Returns NVRM_E_NOTSUP when the source is unavailable. */
+int		nvrm_device_memory_info(const nvrm_device *dev, uint64_t *free_bytes,
+		    uint64_t *total_bytes);
 __END_DECLS
 
 #endif /* _NVRM_DEVICE_H_ */

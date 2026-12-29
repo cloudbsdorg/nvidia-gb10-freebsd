@@ -17,7 +17,7 @@
  *
  * The launch area is system memory the GPU reads: NVRM_COMPUTE_SLOTS slots,
  * each
- * a QMD (384 bytes, at the slot's 256-byte aligned start), the 128 bytes of
+ * a QMD (up to 384 bytes, at the slot's 256-byte aligned start), the 128 bytes of
  * its pushbuffer, and its constant buffer 0 (nvrm_compute_abi.h).  A slot is
  * reused only after the point of the launch that used it has been reached.
  */
@@ -38,6 +38,7 @@
 #include <nvrm/nvrm_compute.h>
 #include <nvrm/nvrm_compute_abi.h>
 #include "nvrm_cs.h"
+#include "nvrm_methods.h"
 
 /* A slot: the QMD and the pushbuffer of a launch (512 bytes), then the
  * constant buffer 0 of the launch, which holds the kernel's parameters. */
@@ -76,9 +77,25 @@ _Static_assert(SLOT_BYTES % NVRM_CS_QMD_ALIGN == 0,
 #define MAX_BLOCK_Z	64
 #define MAX_GRID_YZ	65535
 
-int	nvrm_compute_in_windows(uint64_t va, uint64_t bytes);
+/* The local window ends at 4 GiB. The shared window is either
+ * immediately below it or the next 4 GiB (NVK nvk_cmd_dispatch.c). */
+static inline uint64_t
+window_begin(const nvrm_cs_class *row)
+{
+	return (MIN(row->local_window, row->shared_window));
+}
+
+static inline uint64_t
+window_end(const nvrm_cs_class *row)
+{
+	return (row->shared_window < row->local_window ?
+	    NVRM_SHARED_WINDOW_BASE : NVRM_WINDOW_END);
+}
+
+int	nvrm_compute_in_windows(const nvrm_cs_class *row, uint64_t va,
+	    uint64_t bytes);
 int	nvrm_compute_size_ok(uint32_t size, size_t want);
-int	nvrm_compute_check_desc(const nvrm_compute_desc *k, char *err,
+int	nvrm_compute_check_desc(uint32_t cls, const nvrm_compute_desc *k, char *err,
 	    size_t errlen);
 void	nvrm_compute_msg_clear(nvrm_compute *c);
 int	nvrm_compute_cfail(nvrm_compute *c, int rc, const char *fmt, ...);

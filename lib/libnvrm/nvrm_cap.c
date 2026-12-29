@@ -16,7 +16,7 @@ nvrm_cap_limit_fd(int fd, const unsigned long *cmds, unsigned ncmds)
 {
 	cap_rights_t rights;
 
-	/* Ioctl and event only.  There is no mapping right: S1 maps nothing. */
+	/* Ioctl and event only.  These capabilities grant no mapping right. */
 	cap_rights_init(&rights, CAP_IOCTL, CAP_EVENT);
 	if (cap_rights_limit(fd, &rights) != 0)
 		return (NVRM_E_CAPSICUM);

@@ -136,11 +136,21 @@ test_registered(void)
 static void
 test_refused(void)
 {
+	nvrm_chip orphan = fixture_chip;
+	nvrm_compute_desc desc = { .code_va = NVRM_WINDOW_END };
+	uint32_t qmd;
+	char err[128];
 	nvrm_chip no_rows = { .dir = "no-rows", .nfamilies = 1 };
 	nvrm_chip no_compute = { .dir = "no-compute", .ncompute = 1 };
 	nvrm_chip no_names = { .dir = "no-names" };
 	unsigned chips, rows;
 
+	orphan.nfamilies = 0;
+	nvrm_chip_unregister_all();
+	CHECK_EQ(nvrm_chip_register(&orphan), 0);
+	CHECK(nvrm_cs_class_find(FX_CLS_COMPUTE) != NULL);
+	CHECK_EQ(nvrm_compute_qmd_build(FX_CLS_COMPUTE, &desc, &qmd,
+	    sizeof(qmd), err, sizeof(err)), NVRM_E_NOTSUP);
 	/* the made-up chip is the only one registered */
 	nvrm_chip_unregister_all();
 	CHECK_EQ(nvrm_chip_register(&fixture_chip), 0);

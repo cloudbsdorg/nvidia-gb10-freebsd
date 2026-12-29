@@ -5,7 +5,7 @@
  * nvrm_mem_priv.h - what the files of the memory core share (nvrm_mem_*.c),
  * and the contract of the core, carried from the file they were split out of.
  *
- * The libnvrm memory core (Track #2419): the per-device client, the VA
+ * The libnvrm memory core: the per-device client, the VA
  * reservations, memory objects, GPU and CPU mappings and buffer sharing.
  * Everything here is backend neutral: the core owns the bookkeeping and the
  * argument rules, a backend (nvrm_mem_ops) only talks to the GPU.  The core

@@ -173,36 +173,12 @@ import_with(nvrm_client *b, int fd, NvU32 attr, NvU32 space, uint64_t size,
 #define VID	NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE_VIDMEM
 #define SYSM	NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE_SYSMEM
 
-/* #lizard forgives -- one scripted scenario, steps share state; split tracked as DEBT on #2419 */
 static void
-test_share(void)
+test_share_import_page_sizes(nvrm_client *b, int fd)
 {
-	nvrm_client *a, *b;
-	nvrm_mem *m, *im;
-	nvrm_mem_info mi;
-	int fd, npagesize;
+	nvrm_mem *im;
+	int npagesize;
 
-	up();
-	a = client(0);
-	b = client(NVRM_OPEN_ALLOW_MAP);
-	im = NULL;
-	CHECK_EQ(alloc(a, NVRM_MEM_VRAM, 1 * MiB, 64 * KiB, &m), NVRM_OK);
-	CHECK_EQ(nvrm_mem_export_fd(m, &fd), NVRM_OK);
-	CHECK_EQ(M.nexport, 1);
-	/* as the RM reports it: size, page size, place.  The page size of an
-	 * imported object is the one the RM's own query answers; the surface
-	 * info of an import names the import, not the pages. */
-	CHECK_EQ(nvrm_mem_import_fd(b, fd, &im), NVRM_OK);
-	CHECK_EQ(M.nimport, 1);
-	CHECK_EQ(M.nsurf, 1);
-	CHECK_EQ(M.npagesize, 1);
-	mi = im != NULL ? info_of(im) : (nvrm_mem_info){ 0 };
-	CHECK_EQ(mi.kind, NVRM_MEM_IMPORTED);
-	CHECK_EQ(mi.bytes, 1 * MiB);
-	CHECK_EQ(mi.page_size, 64 * KiB);
-	CHECK_EQ(mi.place, NVRM_PLACE_VIDMEM);
-	if (im != NULL)
-		nvrm_mem_free(im);
 	/* an RM without the page-size query: the import is refused, and the
 	 * refusal says the query is the missing part */
 	M.no_page_query = 1;
@@ -265,6 +241,38 @@ test_share(void)
 	    0, 0, &im), NVRM_E_NOTSUP);
 	HAS(b, "did not report a page size");
 	CHECK(im == NULL);
+}
+
+static void
+test_share(void)
+{
+	nvrm_client *a, *b;
+	nvrm_mem *m, *im;
+	nvrm_mem_info mi;
+	int fd;
+
+	up();
+	a = client(0);
+	b = client(NVRM_OPEN_ALLOW_MAP);
+	im = NULL;
+	CHECK_EQ(alloc(a, NVRM_MEM_VRAM, 1 * MiB, 64 * KiB, &m), NVRM_OK);
+	CHECK_EQ(nvrm_mem_export_fd(m, &fd), NVRM_OK);
+	CHECK_EQ(M.nexport, 1);
+	/* as the RM reports it: size, page size, place.  The page size of an
+	 * imported object is the one the RM's own query answers; the surface
+	 * info of an import names the import, not the pages. */
+	CHECK_EQ(nvrm_mem_import_fd(b, fd, &im), NVRM_OK);
+	CHECK_EQ(M.nimport, 1);
+	CHECK_EQ(M.nsurf, 1);
+	CHECK_EQ(M.npagesize, 1);
+	mi = im != NULL ? info_of(im) : (nvrm_mem_info){ 0 };
+	CHECK_EQ(mi.kind, NVRM_MEM_IMPORTED);
+	CHECK_EQ(mi.bytes, 1 * MiB);
+	CHECK_EQ(mi.page_size, 64 * KiB);
+	CHECK_EQ(mi.place, NVRM_PLACE_VIDMEM);
+	if (im != NULL)
+		nvrm_mem_free(im);
+	test_share_import_page_sizes(b, fd);
 	/* system memory: the CPU attribute follows the coherency the RM keeps */
 	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_CACHED), SYSM, 0,
 	    NOVERRIDE, &im), NVRM_OK);

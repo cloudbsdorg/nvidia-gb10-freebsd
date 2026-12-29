@@ -192,7 +192,7 @@ rm_progress_gen(nvrm_bclient *bc)
 	return (bc->progress);
 }
 
-/* Sleep for a slice: the RM's own event replaces this (TODO #2438). */
+/* Sleep for a slice: an RM completion event can replace this polling delay. */
 static int
 rm_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
 {

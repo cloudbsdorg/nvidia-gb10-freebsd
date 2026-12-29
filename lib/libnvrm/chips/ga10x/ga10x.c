@@ -29,7 +29,7 @@ static const nvrm_family ga10x_families[] = {
 		.cls_copy = AMPERE_DMA_COPY_B,
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_vdec = NVC7B0_VIDEO_DECODER,
-		SM_LIMITS_99K,
+		SM_LIMITS_99K(48),
 		.page_sizes = PAGE_SIZES_TO_2M,
 	},
 	{
@@ -65,4 +65,6 @@ static const nvrm_chipset_chip ga10x_chipset[] = {
 	CHIPSET(GA10B),
 };
 
-NVRM_CHIP_DEFINE(ga10x, GA100);
+NVRM_CHIP_DEFINE(ga10x, GA100,
+	.cs = &nvrm_cs_ga10x,
+);

@@ -220,9 +220,8 @@ test_loop(void)
 
 /* ---- sharing ------------------------------------------------------------- */
 
-/* #lizard forgives -- one scripted scenario, steps share state; split tracked as DEBT on #2419 */
 static void
-test_share(void)
+test_share_readback_and_lifetime(void)
 {
 	nvrm_client *a, *b;
 	nvrm_mem *m, *im;
@@ -232,7 +231,7 @@ test_share(void)
 	nvrm_open_opts o = { 0, NVRM_OPEN_ALLOW_MAP, 0, 0 };
 	char err[100];
 	void *addr;
-	int fd, p[2], n;
+	int fd, p[2];
 
 	setup("discrete", "amd64");
 	CHECK_EQ(nvrm_client_open(nvrm_device_get(ctx, 0), &o, &a, err, sizeof(err)), NVRM_OK);
@@ -294,6 +293,15 @@ test_share(void)
 	nvrm_client_close(b);
 	teardown();
 	expect_clean("share");
+}
+
+static void
+test_share_import_and_export_refusals(void)
+{
+	nvrm_client *b;
+	nvrm_mem *m, *im;
+	char err[100];
+	int fd, n;
 
 	/* a record for another GPU is refused */
 	setup("discrete,unified", "amd64");
@@ -353,4 +361,12 @@ test_share(void)
 	nvrm_client_close(b);
 	teardown();
 	expect_clean("share failures");
+}
+
+static void
+test_share(void)
+{
+
+	test_share_readback_and_lifetime();
+	test_share_import_and_export_refusals();
 }

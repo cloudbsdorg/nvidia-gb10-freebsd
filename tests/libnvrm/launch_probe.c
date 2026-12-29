@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * launch_probe.c - the live check of the compute launch calls (Track #2437)
+ * launch_probe.c - the live check of the compute launch calls
  * for a test boot: on every GPU the library enumerates (no index is assumed;
  * each line names the GPU by its PCI address), open a client, create a compute
  * GPFIFO channel and a compute context, and launch a kernel: one thread that

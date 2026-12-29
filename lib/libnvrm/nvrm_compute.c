@@ -156,14 +156,6 @@ nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 	rc = nvrm_va_reserve(cl, &vp, &c->va);
 	if (rc != NVRM_OK)
 		goto bad;
-	if (nvrm_compute_in_windows(c->va, AREA_BYTES)) {
-		rc = NVRM_E_RANGE;
-		snprintf(why, sizeof(why), "the launch area at 0x%jx is inside "
-		    "the local and shared memory windows (0x%jx to 0x%jx): "
-		    "open the queue again", (uintmax_t)c->va,
-		    (uintmax_t)NVRM_WINDOW_BEGIN, (uintmax_t)NVRM_WINDOW_END);
-		goto bad_msg;
-	}
 	rc = nvrm_chan_create(cl, &chp, &c->ch);
 	if (rc != NVRM_OK)
 		goto bad;
@@ -182,6 +174,14 @@ nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 		goto bad_msg;
 	}
 	c->row = row;
+	if (nvrm_compute_in_windows(row, c->va, AREA_BYTES)) {
+		rc = NVRM_E_RANGE;
+		snprintf(why, sizeof(why), "the launch area at 0x%jx is inside "
+		    "the local and shared memory windows (0x%jx to 0x%jx): "
+		    "open the queue again", (uintmax_t)c->va,
+		    (uintmax_t)window_begin(row), (uintmax_t)window_end(row));
+		goto bad_msg;
+	}
 	rc = nvrm_mem_alloc(cl, &mp, &c->mem);
 	gp.va = c->va;
 	if (rc == NVRM_OK)

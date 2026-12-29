@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# libnvrm_test.sh - the whole libnvrm suite (Track #2378, memory #2419), on a FRESH COPY
+# libnvrm_test.sh - the whole libnvrm suite, on a FRESH COPY
 # of the STAGED content (checkout-index; after a commit that is the commit),
 # built out of tree with base LLD.  Stage new files before running it.  No
 # hardware and no loaded driver are needed: the fake backend and a scripted
@@ -32,11 +32,13 @@ OGKM=${OGKM:-$GB10/sources/open-gpu-kernel-modules-$TAG}
 SYSDIR=${SYSDIR:-/usr/src/sys}
 mkdir -p "$GB10/tmp" || exit 1
 W=$(mktemp -d "$GB10/tmp/libnvrm-test.XXXXXXXX") || exit 1
-trap 'rm -rf "$W"' EXIT INT TERM
+trap 'rm -rf "$W"' EXIT
+trap 'exit 1' HUP INT TERM
 unset NVRM_BACKEND NVRM_FAKE_PROFILE NVRM_FAKE_FAIL NVRM_TEST_SKIP NVRM_TEST_ONLY
 
 PASS=0
 FAIL=0
+SKIPPED=0
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 # covgate FILE...: the coverage gate over an llvm-cov export on stdin.  An empty
@@ -64,39 +66,6 @@ if [ ! -f "$SYSDIR/sys/param.h" ]; then
 	exit 1
 fi
 
-# libfiles DIR: the library's files under DIR, one path per line: its C files and
-# headers, in any subdirectory (the sources sit in chips/<family>/ and platform/<arch>/),
-# but not the public headers, the tools or the nvrm-info source.  The exclusions are relative
-# to DIR, so a DIR that has a tool component in its own path is not emptied.
-# libsrc DIR: the C files.  libcopy FROM TO: the whole library directory, tree and all, for
-# the mutants (a source includes its headers by relative path).  libfind DIR FILE: the path
-# of FILE under DIR, FILE being a path under DIR (it has a /) or a basename that exactly one
-# file has; rc 1 when there is none, rc 2 when several have it.
-libfiles() {
-	(cd "$1" && find . \( -name '*.c' -o -name '*.h' \) -not -path './include/*' \
-	    -not -path './tool/*' -not -path './nvrm-info/*' -not -path './gpu-smi/*' \
-	    -not -name nvrm-info.c | sort | sed "s|^\./|$1/|")
-}
-libsrc() {
-	libfiles "$1" | grep '\.c$' | grep -v '/nvrm_fake_profile_none\.c$'
-	printf '%s\n' "$T/fixtures/nvrm_fake_profiles.c"
-}
-libcopy() {
-	cp -R "$1/." "$2/" || return 1
-}
-libfind() {
-	case "$2" in
-	*/*) [ -f "$1/$2" ] && { printf '%s\n' "$1/$2"; return 0; }; return 1 ;;
-	esac
-	_hits=$(libfiles "$1" | awk -v want="/$2" '{ n = length($0) - length(want) + 1; if (n > 0 && substr($0, n) == want) print }')
-	case "$_hits" in
-	'') return 1 ;;
-	*"
-"*) return 2 ;;
-	esac
-	printf '%s\n' "$_hits"
-}
-
 # ---- fresh copy ----------------------------------------------------------
 SRC=$W/src
 mkdir -p "$SRC"
@@ -109,6 +78,13 @@ expect_rc "the fresh copy holds the library and the tests" $rc 0
 [ $rc -eq 0 ] || exit 98
 L=$SRC/lib/libnvrm
 T=$SRC/tests/libnvrm
+cpus=$(getconf NPROCESSORS_ONLN 2>/dev/null) || cpus=1
+default_limit=16
+[ "$cpus" -le "$default_limit" ] || cpus=$default_limit
+MUTANT_JOBS=${MUTANT_JOBS:-$cpus}
+case $MUTANT_JOBS in ''|0*|*[!0-9]*) echo "libnvrm_test: MUTANT_JOBS=$MUTANT_JOBS is not a number above 0" >&2; exit 64 ;; esac
+. "$T/parallel.sh" || exit 1
+trap_parts
 
 # ---- toolchain -----------------------------------------------------------
 ld --version 2>&1 | grep -q LLD
@@ -118,10 +94,10 @@ expect_rc "base ld is LLD" $rc 0
 # ---- build ---------------------------------------------------------------
 O=$W/obj
 mkdir -p "$O/lib" "$O/info"
-(cd "$L" && MAKEOBJDIR=$O/lib OGKM=$OGKM NVRM_FAKE_FIXTURES=$T/fixtures/nvrm_fake_profiles.c make >"$W/build-lib.log" 2>&1)
+(cd "$L" && MAKEOBJDIR=$O/lib OGKM=$OGKM NVRM_FAKE_FIXTURES=$T/fixtures/nvrm_fake_profiles.c make -j "$MUTANT_JOBS" >"$W/build-lib.log" 2>&1)
 rc=$?
 expect_rc "libnvrm builds (WARNS=3 -Werror)" $rc 0
-(cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make >"$W/build-info.log" 2>&1)
+(cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make -j "$MUTANT_JOBS" >"$W/build-info.log" 2>&1)
 rc=$?
 expect_rc "nvrm-info builds, schema matches the library (drift check)" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/build-info.log"
@@ -132,7 +108,7 @@ expect_rc "libnvrm.so.1 was linked by LLD" $rc 0
 # tests/libnvrm/fixtures/, the build the install step uses does not, and the library
 # of that build holds none of their names, devices or ids.
 mkdir -p "$O/shipped"
-(cd "$L" && MAKEOBJDIR=$O/shipped OGKM=$OGKM make >"$W/build-shipped.log" 2>&1)
+(cd "$L" && MAKEOBJDIR=$O/shipped OGKM=$OGKM make -j "$MUTANT_JOBS" >"$W/build-shipped.log" 2>&1)
 rc=$?
 expect_rc "libnvrm builds without the fake profiles (the installed library)" $rc 0
 strings -a -n 3 "$O/shipped/libnvrm.so.1" >"$W/shipped.strings"
@@ -187,8 +163,8 @@ grep -q "changed" "$M/lib/libnvrm/nvrm_fields.c"
 rc=$?
 expect_rc "drift mutant: the table edit is in place" $rc 0
 mkdir -p "$W/mo-lib" "$W/mo-info"
-(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mo-lib OGKM=$OGKM make >/dev/null 2>&1)
-(cd "$M/lib/libnvrm/nvrm-info" && MAKEOBJDIR=$W/mo-info LIBNVRM_OBJ=$W/mo-lib make >"$W/drift.log" 2>&1)
+(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mo-lib OGKM=$OGKM make -j "$MUTANT_JOBS" >/dev/null 2>&1)
+(cd "$M/lib/libnvrm/nvrm-info" && MAKEOBJDIR=$W/mo-info LIBNVRM_OBJ=$W/mo-lib make -j "$MUTANT_JOBS" >"$W/drift.log" 2>&1)
 rc=$?
 [ $rc -ne 0 ] && grep -q "schema drift" "$W/drift.log"
 rc=$?
@@ -198,16 +174,22 @@ expect_rc "drift mutant: the build fails with 'schema drift'" $rc 0
 CINC="-pthread -I$L -I$L/include -I$L/../cuda-native/fatbin -I$T -I$T/fixtures -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
 LIBSRC=$(libsrc "$L")
 mkdir -p "$W/cov"
-cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/core_test" "$T/core_test.c" $LIBSRC >"$W/cc1.log" 2>&1
+coverage="-fprofile-instr-generate -fcoverage-mapping"
+thread="-Werror -fsanitize=thread -g"
+address="-Werror -fsanitize=address -g"
+prepare plain
+prepare covered -Werror $coverage
+
+cc $CINC $coverage -o "$W/cov/core_test" "$T/core_test.c" @"$W/covered/objects" >"$W/cc1.log" 2>&1
 rc=$?
 expect_rc "core_test compiles" $rc 0
-cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/rm_test" "$T/rm_test.c" $LIBSRC >"$W/cc2.log" 2>&1
+cc $CINC $coverage -o "$W/cov/rm_test" "$T/rm_test.c" @"$W/covered/objects" >"$W/cc2.log" 2>&1
 rc=$?
 expect_rc "rm_test compiles" $rc 0
-cc $CINC -o "$W/cov/cap_test" "$T/cap_test.c" $LIBSRC >"$W/cc3.log" 2>&1
+cc $CINC -o "$W/cov/cap_test" "$T/cap_test.c" @"$W/plain/objects" >"$W/cc3.log" 2>&1
 rc=$?
 expect_rc "cap_test compiles" $rc 0
-cc $CINC -o "$W/cov/chip_test" "$T/chip_test.c" "$T/fixtures/chip_fixture.c" $LIBSRC >"$W/cc-chip.log" 2>&1
+cc $CINC $coverage -o "$W/cov/chip_test" "$T/chip_test.c" "$T/fixtures/chip_fixture.c" @"$W/covered/objects" >"$W/cc-chip.log" 2>&1
 rc=$?
 expect_rc "chip_test compiles" $rc 0
 cc $CINC -o "$W/cov/version_test" "$T/version_test.c" >"$W/cc-version.log" 2>&1
@@ -247,7 +229,7 @@ grep -q 'NFIELDS_1_0	35' "$M/lib/libnvrm/nvrm_support.h"
 rc=$?
 expect_rc "compat mutant: the edit is in place" $rc 0
 mkdir -p "$W/mo-compat"
-(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mo-compat OGKM=${COMPAT_MUTANT_OGKM:-$OGKM} make >"$W/mo-compat.log" 2>&1)
+(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mo-compat OGKM=${COMPAT_MUTANT_OGKM:-$OGKM} make -j "$MUTANT_JOBS" >"$W/mo-compat.log" 2>&1)
 rc=$?
 expect_rc "compat mutant builds" $rc 0
 [ -f "$W/mo-compat/libnvrm.so.1" ]
@@ -273,23 +255,23 @@ expect_rc "rm_test (RM backend against the scripted kernel)" $rc 0
 (cd "$W/cov" && ./cap_test)
 rc=$?
 expect_rc "cap_test (works in Capsicum capability mode, fake, rm and memory)" $rc 0
-(cd "$W/cov" && ./chip_test)
+(cd "$W/cov" && LLVM_PROFILE_FILE=chan.%m.profraw ./chip_test)
 rc=$?
 expect_rc "chip_test (the chip registry with made-up chips: order, lookups, refusals, bounds)" $rc 0
 (cd "$W/cov" && ./version_test)
 rc=$?
 expect_rc "version_test (parser, banner finder and formatter)" $rc 0
 
-cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/mem_test" "$T/mem_test.c" $LIBSRC >"$W/cc4.log" 2>&1
+cc $CINC $coverage -o "$W/cov/mem_test" "$T/mem_test.c" @"$W/covered/objects" >"$W/cc4.log" 2>&1
 rc=$?
 expect_rc "mem_test compiles" $rc 0
-cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/rm_mem_test" "$T/rm_mem_test.c" $LIBSRC >"$W/cc5.log" 2>&1
+cc $CINC $coverage -o "$W/cov/rm_mem_test" "$T/rm_mem_test.c" @"$W/covered/objects" >"$W/cc5.log" 2>&1
 rc=$?
 expect_rc "rm_mem_test compiles" $rc 0
-cc $CINC -Werror -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/chan_test" "$T/chan_test.c" $LIBSRC >"$W/cc6.log" 2>&1
+cc $CINC -Werror $coverage -o "$W/cov/chan_test" "$T/chan_test.c" @"$W/covered/objects" >"$W/cc6.log" 2>&1
 rc=$?
 expect_rc "chan_test compiles" $rc 0
-cc $CINC -Werror -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/compute_test" "$T/compute_test.c" $LIBSRC >"$W/cc6c.log" 2>&1
+cc $CINC -Werror $coverage -o "$W/cov/compute_test" "$T/compute_test.c" @"$W/covered/objects" >"$W/cc6c.log" 2>&1
 rc=$?
 expect_rc "compute_test compiles" $rc 0
 (cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mem.%p.profraw ./mem_test >"$W/mem_test.out" 2>&1)
@@ -308,10 +290,66 @@ expect_rc "chan_test (GPFIFO core, tickets, fake semaphores, copies and faults)"
 rc=$?
 expect_rc "compute_test (QMD against NAK's, kernel validation, compute context, launches on the fake GPU, the fake compute engine's refusals)" $rc 0
 [ $rc -eq 0 ] || grep '^FAIL' "$W/compute_test.out" | head -20
+# the managed session: the fake UVM transport (managed_test) and the native
+# transport against a scripted UVM node and RM (managed_rm_test)
+cc $CINC -Werror $coverage -Wl,--wrap=pthread_mutex_lock -o "$W/cov/managed_test" "$T/managed_test.c" @"$W/covered/objects" >"$W/cc-managed.log" 2>&1
+rc=$?
+expect_rc "managed_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-managed.log"
+cc $CINC -Werror $coverage -o "$W/cov/managed_rm_test" "$T/managed_rm_test.c" @"$W/covered/objects" >"$W/cc-managed-rm.log" 2>&1
+rc=$?
+expect_rc "managed_rm_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-managed-rm.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=managed.%m.profraw ./managed_test >"$W/managed_test.out" 2>&1)
+rc=$?
+expect_rc "managed_test (session order, ownership, status translation, collisions, overflow, rollback, repeated cleanup, coexistence)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/managed_test.out" | head -20
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=managedrm.%m.profraw ./managed_rm_test >"$W/managed_rm_test.out" 2>&1)
+rc=$?
+expect_rc "managed_rm_test (the native transport: request words, parameters, errno and rmStatus apart)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/managed_rm_test.out" | head -20
+# the ABI the library carries against the module's own header (when the
+# module's sources are on this host: UVMSYS=<a uvm-bsd checkout, or its sys
+# directory>, see README; a run without it says "skip" and does not count the
+# check as passed).  The header is under sys/nvidia/ioctl/ in uvm-bsd since
+# 6392d6e; the older layout had it in the sys directory itself.
+UVMHDR=
+for _d in "${UVMSYS:-}" "${UVMSYS:-}/sys/nvidia/ioctl" "${UVMSYS:-}/nvidia/ioctl" "${UVMSYS:-}/sys"; do
+	if [ -n "${UVMSYS:-}" ] && [ -f "$_d/nvidia_uvm_ioctl.h" ]; then
+		UVMHDR=$_d
+		break
+	fi
+done
+if [ -n "$UVMHDR" ]; then
+	cc -std=gnu11 -Wall -Wextra -Werror -I"$UVMHDR" -I"$UVMHDR/../.." -I"$L" -o "$W/cov/uvm_abi_test" "$T/uvm_abi_test.c" >"$W/cc-uvm-abi.log" 2>&1
+	rc=$?
+	expect_rc "uvm_abi_test compiles: every size, offset and number matches the module's header" $rc 0
+	if [ $rc -eq 0 ]; then
+		"$W/cov/uvm_abi_test" >"$W/uvm_abi_test.out" 2>&1
+		rc=$?
+		expect_rc "uvm_abi_test (the native request word is the module's own)" $rc 0
+	else
+		sed -n 1,20p "$W/cc-uvm-abi.log"
+	fi
+else
+	printf 'skip UVMSYS does not name the UVM module'"'"'s sys directory: the ABI cross-check did not run\n'
+	SKIPPED=$((SKIPPED + 1))
+fi
+
+probe_sanitizer() {
+	local sanitizer=$1 probe=$2 flags=$3
+	if echo 'int main(void) { return 0; }' | cc -fsanitize=$sanitizer -x c - -o "$W/$probe" >/dev/null 2>&1; then
+		prepare "$sanitizer" $flags
+	fi
+}
+probe_sanitizer thread tsan_probe "$thread"
+probe_sanitizer address asan_probe "$address"
+
+channel_tsan() {
 # The client's message lock: two threads make failing waits and status queries
 # on one client; ThreadSanitizer must report no race.
-if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan_probe" >/dev/null 2>&1; then
-	cc $CINC -Werror -fsanitize=thread -g -o "$W/cov/chan_tsan" "$T/chan_test.c" $LIBSRC >"$W/cc7.log" 2>&1
+if [ -x "$W/tsan_probe" ]; then
+	cc $CINC $thread -o "$W/cov/chan_tsan" "$T/chan_test.c" @"$W/thread/objects" >"$W/cc7.log" 2>&1
 	rc=$?
 	expect_rc "chan_test compiles with ThreadSanitizer" $rc 0
 	(cd "$W/cov" && NVRM_TEST_ONLY=errmsg_race HOME=$W TMPDIR=$W ./chan_tsan >"$W/tsan.out" 2>&1)
@@ -323,8 +361,11 @@ if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan
 else
 	ok "ThreadSanitizer is not available with this compiler: the errmsg_race run is skipped"
 fi
+}
+part channel_tsan
 
-cc $CINC -Werror -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/sem_test" "$T/sem_test.c" $LIBSRC >"$W/cc8.log" 2>&1
+semaphore_test() {
+cc $CINC -Werror $coverage -o "$W/cov/sem_test" "$T/sem_test.c" @"$W/covered/objects" >"$W/cc8.log" 2>&1
 rc=$?
 expect_rc "sem_test compiles" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/cc8.log"
@@ -334,10 +375,13 @@ expect_rc "sem_test compiles" $rc 0
 rc=$?
 expect_rc "sem_test (semaphore pool, CPU wait, signal, export and the OS event)" $rc 0
 [ $rc -eq 0 ] || grep -E '^(FAIL|not ok)' "$W/sem_test.out" | head -20
+}
+part semaphore_test
+semaphore_tsan() {
 # the semaphore wait and the signal run in threads: ThreadSanitizer must
 # report no race
-if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan_probe2" >/dev/null 2>&1; then
-	cc $CINC -Werror -fsanitize=thread -g -o "$W/cov/sem_tsan" "$T/sem_test.c" $LIBSRC >"$W/cc9.log" 2>&1
+if [ -x "$W/tsan_probe" ]; then
+	cc $CINC $thread -o "$W/cov/sem_tsan" "$T/sem_test.c" @"$W/thread/objects" >"$W/cc9.log" 2>&1
 	rc=$?
 	expect_rc "sem_test compiles with ThreadSanitizer" $rc 0
 	(cd "$W/cov" && HOME=$W TMPDIR=$W ./sem_tsan >"$W/sem-tsan.out" 2>&1)
@@ -349,12 +393,15 @@ if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan
 else
 	ok "ThreadSanitizer is not available with this compiler: the sem_test run is skipped"
 fi
+}
+part semaphore_tsan
 
+semaphore_asan() {
 # a handle that is not alive, a slot that was given back and a peer's length
 # are refused without the library reading what they name: the address
 # sanitizer sees any read of freed or foreign memory
-if echo 'int main(void) { return 0; }' | cc -fsanitize=address -x c - -o "$W/asan_probe" >/dev/null 2>&1; then
-	cc $CINC -Werror -fsanitize=address -g -o "$W/cov/sem_asan" "$T/sem_test.c" $LIBSRC >"$W/cc9a.log" 2>&1
+if [ -x "$W/asan_probe" ]; then
+	cc $CINC $address -o "$W/cov/sem_asan" "$T/sem_test.c" @"$W/address/objects" >"$W/cc9a.log" 2>&1
 	rc=$?
 	expect_rc "sem_test compiles with AddressSanitizer" $rc 0
 	(cd "$W/cov" && HOME=$W TMPDIR=$W ./sem_asan >"$W/sem-asan.out" 2>&1)
@@ -366,12 +413,14 @@ if echo 'int main(void) { return 0; }' | cc -fsanitize=address -x c - -o "$W/asa
 else
 	ok "AddressSanitizer is not available with this compiler: the sem_test run is skipped"
 fi
-
-cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/monitor_test" "$T/monitor_test.c" $LIBSRC >"$W/cc-mon.log" 2>&1
+}
+part semaphore_asan
+finish_parts
+cc $CINC $coverage -o "$W/cov/monitor_test" "$T/monitor_test.c" @"$W/covered/objects" >"$W/cc-mon.log" 2>&1
 rc=$?
 expect_rc "monitor_test compiles" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/cc-mon.log"
-cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/rm_monitor_test" "$T/rm_monitor_test.c" $LIBSRC >"$W/cc-rmmon.log" 2>&1
+cc $CINC $coverage -o "$W/cov/rm_monitor_test" "$T/rm_monitor_test.c" @"$W/covered/objects" >"$W/cc-rmmon.log" 2>&1
 rc=$?
 expect_rc "rm_monitor_test compiles" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/cc-rmmon.log"
@@ -384,7 +433,7 @@ rc=$?
 expect_rc "rm_monitor_test (the NVIDIA provider against the scripted kernel)" $rc 0
 [ $rc -eq 0 ] || grep '^FAIL' "$W/rm_monitor_test.out" | head -20
 
-cc $CINC -I$L/tool -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/tool_test" "$T/tool_test.c" "$L/tool/nvrm_tool.c" $LIBSRC >"$W/cc-tool.log" 2>&1
+cc $CINC -I$L/tool $coverage -o "$W/cov/tool_test" "$T/tool_test.c" "$L/tool/nvrm_tool.c" @"$W/covered/objects" >"$W/cc-tool.log" 2>&1
 rc=$?
 expect_rc "tool_test compiles" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/cc-tool.log"
@@ -393,7 +442,7 @@ rc=$?
 expect_rc "tool_test (the shared options, the open in capability mode, the JSON helpers)" $rc 0
 [ $rc -eq 0 ] || grep '^FAIL' "$W/tool_test.out" | head -20
 
-cc $CINC -I$L/tool -o "$W/cov/info_test" "$T/info_test.c" $LIBSRC "$L/tool/nvrm_tool.c" >"$W/cc-info.log" 2>&1
+cc $CINC -I$L/tool -o "$W/cov/info_test" "$T/info_test.c" @"$W/plain/objects" "$L/tool/nvrm_tool.c" >"$W/cc-info.log" 2>&1
 rc=$?
 expect_rc "scripted nvrm-info test compiles" $rc 0
 [ $rc -eq 0 ] || cat "$W/cc-info.log"
@@ -433,8 +482,7 @@ sed -i '' 's/text_version(nvrm_schema_version());/printf("0.0");/' "$MD/nvrm-inf
 if cmp -s "$MD/nvrm-info.c" "$L/nvrm-info/nvrm-info.c"; then
 	bad "mutant schema-text-source: the edit did not apply"
 else
-	MUTSRC=$(libsrc "$MD")
-	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/tool" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" $MUTSRC "$L/tool/nvrm_tool.c" >"$MD/cc.log" 2>&1
+	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/tool" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" @"$W/plain/objects" "$L/tool/nvrm_tool.c" >"$MD/cc.log" 2>&1
 	rc=$?
 	if [ $rc -ne 0 ]; then
 		bad "mutant schema-text-source: does not compile"
@@ -461,30 +509,62 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 
 # The discovery files carry a few helpers of the memory calls (the Capsicum
 # limit of a spare, the fake GPU's identity, the RM system call table), so
-# their gate counts the discovery tests and the memory tests together.
-(cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw)
+# their gate counts the discovery tests and the memory tests together.  The
+# channel class file meets a subdevice that the managed transport kept: that
+# case is managed_rm_test's.
+(cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw managedrm.*.profraw)
 GATED="nvrm.c nvrm_registry.c nvrm_query.c nvrm_family.c nvrm_cap.c nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c nvrm_monitor_schema.c"
+core_coverage() {
 (cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
+}
+part core_coverage
+rm_coverage() {
+(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -object ./managed_rm_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_memory_info.c nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
+}
+part rm_coverage
 # the memory gate counts mem_test alone: channel tests must not hide a gap
 (cd "$W/cov" && llvm-profdata merge -o mem.profdata mem.*.profraw && llvm-profdata merge -o rmmem.profdata rmmem.*.profraw)
+memory_coverage() {
 (cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_client.c nvrm_fake_mem_va.c nvrm_fake_mem_obj.c nvrm_fake_mem_share.c nvrm_fake_mem_attr.c nvrm_fake_mem_gpu.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
+}
+part memory_coverage
+rm_memory_coverage() {
 (cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan_client.c nvrm_rm_chan_alloc.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_cs.c qmd5.c)
+}
+part rm_memory_coverage
+channel_coverage() {
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw managed.*.profraw && llvm-cov export -object ./chip_test -object ./managed_test -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_cs.c qmd.c "$L/chips/shared")
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
+}
+part channel_coverage
 # the semaphore gate counts sem_test alone: the other tests must not hide a gap
+semaphore_coverage() {
 (cd "$W/cov" && llvm-profdata merge -o sem.profdata sem.*.profraw && llvm-cov export ./sem_test -instr-profile=sem.profdata --summary-only $L/nvrm_sem_pool.c $L/nvrm_sem_slot.c $L/nvrm_sem_wait.c $L/nvrm_event.c $L/nvrm_fake_sem.c | python3 -I "$T/coverage_gate.py" nvrm_sem_pool.c nvrm_sem_slot.c nvrm_sem_wait.c nvrm_event.c nvrm_fake_sem.c)
 rc=$?
 expect_rc "semaphore core, the OS event and the fake event: 100% line and branch coverage" $rc 0
+}
+part semaphore_coverage
+managed_coverage() {
+# each transport is gated by its own test alone: managed_test must not hide a
+# gap of the native transport, nor managed_rm_test one of the core
+(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_chan.c nvrm_mem_managed_handover.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
+rc=$?
+expect_rc "managed session core and fake UVM device: 100% line and branch coverage" $rc 0
+(cd "$W/cov" && llvm-profdata merge -o managedrm.profdata managedrm.*.profraw && llvm-cov export -object ./managed_rm_test -instr-profile=managedrm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_uvm.c)
+rc=$?
+expect_rc "native UVM transport: 100% line and branch coverage by the scripted node" $rc 0
+}
+part managed_coverage
+finish_parts
 # gate plant: skipping the release tests must drop the memory core below 100%
 (cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c >"$W/mplant.out" 2>&1)
 rc=$?
@@ -509,30 +589,26 @@ done
 rc=$?
 if [ $rc -eq 0 ] && tail -2 "$W/core-skipboot.out" | head -1 | grep -Eq '^subset run: ([0-9]+) of \1 entries ran$' && [ "$(tail -1 "$W/core-skipboot.out")" = "$(tail -1 "$W/core-all.out")" ]; then ok "core_test: NVRM_TEST_SKIP=boot still runs boot (required) and says how many entries ran"; else bad "core_test: NVRM_TEST_SKIP=boot changed what ran: $(tail -2 "$W/core-skipboot.out")"; fi
 
+# The workers that run the mutants are tested first: a survivor, a hang, a
+# lost worker and a build that fails must each be reported.
+env TMPDIR="$W" sh "$T/parallel_test.sh" >"$W/workers.out" 2>&1
+rc=$?
+expect_rc "the parallel workers report a survivor, a hang, a lost worker and a broken build" $rc 0
+[ $rc -eq 0 ] || tail -5 "$W/workers.out"
+
 # ---- source mutants: a wrong core must make a test fail ----------------------
-mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
-	MD=$W/mutsrc.$1
-	rm -rf "$MD"; mkdir -p "$MD"; libcopy "$L" "$MD" || { bad "mutant $1: the library copy failed"; return; }
-	# FILE: a path under the library or a unique basename; several joined by + (the edit
-	# is made in each, and has to change each)
-	for _f in $(printf '%s' "$2" | tr + ' '); do
-		_p=$(libfind "$MD" "$_f"); _rc=$?
-		case $_rc in
-		1) bad "mutant $1: no file $_f in the library"; return ;;
-		2) bad "mutant $1: several files are called $_f: name the path"; return ;;
-		esac
-		cp "$_p" "$_p.orig"
-		sed -i '' "$3" "$_p"
-		if cmp -s "$_p" "$_p.orig"; then bad "mutant $1: the edit did not apply to $_f"; return; fi
-	done
-	MUTSRC=$(libsrc "$MD")
-	if [ "$4" = version_test ]; then MUTSRC=; fi
-	if [ "$4" = chip_test ]; then MUTSRC="$MUTSRC $T/fixtures/chip_fixture.c"; fi
-	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$T/fixtures" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
-	# a mutant that hangs the test is killed too: the deadline ends it
-	timeout 300 "$MD/t" >/dev/null 2>&1
-	if [ $? -ne 0 ]; then ok "mutant killed: $1"; else bad "mutant SURVIVED: $1"; fi
-}
+# The test and fixture units participate in dependency tracking too.
+python3 -I "$objects" prepare "$W/fault" "$MUTANT_JOBS" $(mutant_flags "$L") -- \
+    "$T/cap_test.c" "$T/chan_test.c" "$T/compute_test.c" "$T/chip_test.c" "$T/core_test.c" \
+    "$T/managed_test.c" "$T/mem_test.c" "$T/rm_mem_test.c" "$T/rm_test.c" "$T/sem_test.c" "$T/version_test.c" \
+    $LIBSRC "$T/fixtures/chip_fixture.c" >"$W/fault.log" 2>&1 ||
+    { bad "mutant library build"; head "$W/fault.log"; }
+mutant module-buffer-index nvrm_compute_launch.c 's/d.cbufs\[1\].index = 1;/d.cbufs[1].index = 2;/' compute_test
+mutant fake-mmap-errno nvrm_fake_uvm.c 's/nvrm_mmap_range_taken(addr, e)/nvrm_mmap_range_taken(addr, errno)/' managed_test
+mutant qmd-tu10x-barriers qmd.c 's/l->barriers, k->barriers/l->barriers, k->barriers ^ (cls == 0xc5c0U)/' compute_test
+mutant qmd-ga10x-barriers qmd.c 's/l->barriers, k->barriers/l->barriers, k->barriers ^ (cls == 0xc7c0U)/' compute_test
+mutant qmd-ad10x-barriers qmd.c 's/l->barriers, k->barriers/l->barriers, k->barriers ^ (cls == 0xc9c0U)/' compute_test
+mutant qmd-gh100-barriers qmd.c 's/l->barriers, k->barriers/l->barriers, k->barriers ^ (cls == 0xcbc0U)/' compute_test
 mutant dup-appended-row nvrm_fields.c 's/F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/&	F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/' core_test
 mutant nfields-1-0-low nvrm_support.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
 mutant sm-shift nvrm_query.c 's/>>= 8;/>>= 7;/' core_test
@@ -646,7 +722,7 @@ mutant fake-leak-count nvrm_fake_mem_dev.c 's/	nvrm_fake_mem_st.leaked_objects +
 mutant rm-give-back nvrm_rm_mem_obj.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
 mutant rm-writeback-text nvrm_rm_mem_obj.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
 mutant rm-leak nvrm_rm_gpu.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
-# merge-review fixes (Opus A R1 R6, Opus B 1-10): each has a mutant that must die
+# Each regression check rejects a deliberately broken implementation.
 mutant ad10x-copy ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0,/' core_test
 mutant ad10x-copy-wrong ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0xC6B5,/' core_test
 mutant unknown-gpfifo nvrm_family.c 's/nvrm_core_unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_gpfifo, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
@@ -688,7 +764,7 @@ mutant chan-payload-64 nvrm_methods.h 's/NVRM_SEM_RELEASE | NVRM_SEM_WFI | NVRM_
 mutant chan-dead-only-own nvrm_fake_chan.c 's/if (b->error == 0) {/for (b = nvrm_fake_chan_list; b != NULL; b = b->next) if (b->error == 0) {/' chan_test
 mutant chan-acq-geq nvrm_fake_chan_methods.c 's/(int64_t)(value - payload) < 0/(int64_t)(value - payload) <= 0/' chan_test
 mutant chan-copy-on-graphics nvrm_chan_create.c 's/if (ch->runlist == NVRM_RUNLIST_GRAPHICS \&\&/if (0 \&\&/' chan_test
-# review round 1: the wire encoding, the kick before a space wait, fork children,
+# Check the wire encoding, the kick before a space wait, fork children,
 # the semaphore sanity check, a refused destroy, wakeups, deadlines and grants
 mutant chan-addr-lo-encoding nvrm_methods.h 's/seg\[1\] = (uint32_t)sem_va \& 0xfffffffcU;/seg[1] = (uint32_t)((sem_va >> 2) \& 0x3fffffffU);/' chan_test
 mutant chan-no-kick-before-wait nvrm_chan_submit.c '/^submit_step/,/^}/s/if (ch->kick_pending) {/if (0) {/' chan_test
@@ -764,6 +840,7 @@ mutant fake-event-raise nvrm_fake_sem.c 's/if (b->bc != bc)/if (0)/' sem_test
 mutant fake-event-drain nvrm_fake_sem.c 's/total += (int)n;/(void)n;/' sem_test
 
 # ---- JSON modes against the schema --------------------------------------
+finish_parts
 export NVRM_BACKEND=fake
 for p in discrete unified unknown sparse discrete,unified discrete,unified,unknown,sparse; do
 	NVRM_FAKE_PROFILE=$p $INFO --json >"$W/out.json"
@@ -1076,13 +1153,13 @@ expect_rc "identifiers (frozen): a baseline equal to its parent is accepted" $rc
 #   unavailable REF the base cannot be fetched (shallow clone, wrong
 #                   NVRM_IDS_BASE_REF, or an explicit ref without the file): FAIL
 # The base is $NVRM_IDS_BASE_REF if set.  Else it is the merge base of HEAD with
-# origin/agent/2088-build-host, which checks the whole branch; but a merge base
+# origin/main, which checks the whole branch; but a merge base
 # that is HEAD itself (the branch was just pushed, or HEAD is behind it) would
 # compare the baseline with itself, and a merge base that lacks the file (the
 # baseline was born on this branch) would check nothing, so in both cases the
 # local rule applies: HEAD while the baseline has uncommitted changes, else HEAD^
 # (a clean checkout of a commit is checked against its parent).
-MBREF=origin/agent/2088-build-host
+MBREF=origin/main
 ids_ref_local() {
 	if git -C "$1" diff --quiet HEAD -- "$2" >/dev/null 2>&1; then echo 'HEAD^'; else echo HEAD; fi
 }
@@ -1290,7 +1367,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 2.3.0' 'library symbol version NVRM_2.3' 'schema version 2.8'; do
+for v in 'RM API version 580.178.04' 'library version 2.4.0' 'library symbol version NVRM_2.4' 'schema version 2.9'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
@@ -1389,6 +1466,7 @@ expect_rc "nvrm-info calls cap_enter" $rc 0
 # ---- the test-boot proof script ------------------------------------------------
 sh -n "$T/boot_nvrm_info.sh"; rc=$?
 expect_rc "boot_nvrm_info.sh parses" $rc 0
+memory_probe() {
 # the memory probe of the boot kit, built against the library under test and
 # run on the fake software GPU (on the test boot it runs on the driver)
 cc -I"$L/include" -std=gnu11 -Wall -Wextra -Werror -o "$W/mem_probe" "$T/mem_probe.c" -L"$O/lib" -lnvrm -lthr >"$W/cc-probe.log" 2>&1
@@ -1407,7 +1485,10 @@ expect_rc "mem_probe reports every step on each GPU as PASS${_missing:+ (missing
 NVRM_BACKEND=fake NVRM_FAKE_FAIL=nogpu "$W/mem_probe" >"$W/probe-nogpu.out" 2>&1
 rc=$?
 if [ $rc -eq 101 ] && grep -q '^FAIL enumerate: no GPU' "$W/probe-nogpu.out"; then ok "mem_probe plant: no GPU is a FAIL (rc 101), never a pass"; else bad "mem_probe plant: no GPU gave rc=$rc"; fi
+}
+part memory_probe
 
+channel_probe_basic() {
 # the channel probe of the boot kit, built against the library under test and
 # run on the fake software GPU (on the test boot it runs on the driver).  The
 # RM backend of main has no channel backend yet, so this is the only place
@@ -1437,6 +1518,9 @@ expect_rc "chan_probe kills the channel of the bad push" $rc 0
 NVRM_BACKEND=fake NVRM_FAKE_FAIL=nogpu "$W/chan_probe" >"$W/chan-nogpu.out" 2>&1
 rc=$?
 if [ $rc -eq 101 ] && grep -q '^FAIL enumerate: no GPU' "$W/chan-nogpu.out"; then ok "chan_probe plant: no GPU is a FAIL (rc 101), never a pass"; else bad "chan_probe plant: no GPU gave rc=$rc"; fi
+}
+channel_probe() {
+	channel_probe_basic
 # The reason of a refused create must survive the diagnostic call: the probe
 # prints the parameters the RM was given, and that call clears the client's
 # message.  With the create refused, the probe must still report the reason
@@ -1473,6 +1557,87 @@ expect_rc "chan_probe --json validates against the schema" $rc 0
 _gpus=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gpus"]))' "$W/chan.json" 2>/dev/null)
 [ "$_gpus" = 2 ]; rc=$?
 expect_rc "chan_probe --json holds one entry per GPU" $rc 0
+}
+part channel_probe
+managed_probe_checks() {
+# the managed-session probe, which is run by hand on a card: every step of it
+# goes red on the fault it is for (managed_probe_test), and on the fake UVM
+# device it passes on every GPU.  The node steps need the real node.
+cc $CINC -Werror -o "$W/managed_probe_test" "$T/managed_probe_test.c" $LIBSRC -lmd >"$W/cc-managed-probe-test.log" 2>&1
+rc=$?
+expect_rc "managed_probe_test compiles" $rc 0
+if [ $rc -eq 0 ]; then
+	HOME=$W TMPDIR=$W "$W/managed_probe_test" >"$W/managed_probe_test.out" 2>&1
+	rc=$?
+	expect_rc "managed_probe_test (every probe step fails on its own fault, by a scripted node and the fake UVM device)" $rc 0
+	[ $rc -eq 0 ] || grep '^FAIL' "$W/managed_probe_test.out" | head -20
+else
+	sed -n 1,20p "$W/cc-managed-probe-test.log"
+fi
+OGKM=$OGKM sh "$T/build-probes.sh" "$O/lib" "$W" managed_probe >"$W/cc-managed-probe.log" 2>&1
+rc=$?
+expect_rc "managed_probe builds against libnvrm (build-probes.sh, -Werror)" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-managed-probe.log"
+NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/managed_probe" >"$W/managed-probe.out" 2>&1
+rc=$?
+expect_rc "managed_probe passes every step on two fake GPUs" $rc 0
+_missing=
+for g in 0 1; do for s in open gpu_add gpu_remove chan_create gpu_add_with_channel chan_unregister chan_register alloc account free free_again alloc_taken close close_again cleanup; do
+	grep -q "^PASS gpu $g ([^)]*) $s: " "$W/managed-probe.out" || _missing="$_missing gpu$g:$s"
+done; done
+[ -z "$_missing" ] && ! grep -q '^FAIL' "$W/managed-probe.out"; rc=$?
+expect_rc "managed_probe reports every step on each GPU as PASS${_missing:+ (missing:$_missing)}" $rc 0
+[ $rc -eq 0 ] || sed -n 1,40p "$W/managed-probe.out"
+grep -q '^INFO gpu 0 .* node: not run: the fake backend has no device node' "$W/managed-probe.out"; rc=$?
+expect_rc "managed_probe says that the node steps did not run on the fake backend" $rc 0
+NVRM_BACKEND=fake NVRM_FAKE_FAIL=nogpu "$W/managed_probe" >"$W/managed-probe-nogpu.out" 2>&1
+rc=$?
+if [ $rc -eq 101 ] && grep -q '^FAIL enumerate: no GPU' "$W/managed-probe-nogpu.out"; then ok "managed_probe plant: no GPU is a FAIL (rc 101), never a pass"; else bad "managed_probe plant: no GPU gave rc=$rc"; fi
+NVRM_BACKEND=fake NVRM_FAKE_FAIL=chancreate "$W/managed_probe" >"$W/managed-probe-refused.out" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q '^FAIL gpu 0 .* chan_create: .*the channel create failed (injected)' "$W/managed-probe-refused.out" && grep -q '^FAIL gpu 0 .* alloc: not reached' "$W/managed-probe-refused.out"; then
+	ok "managed_probe: a refused channel says why and the steps after it are not reached"
+else
+	bad "managed_probe: the refused channel gave rc=$rc: $(grep -m2 '^FAIL gpu 0' "$W/managed-probe-refused.out")"
+fi
+"$W/managed_probe" --no-such-option >"$W/managed-probe-usage.out" 2>&1
+rc=$?
+expect_rc "managed_probe refuses an unknown option (rc 102)" $rc 102
+NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/managed_probe" --json >"$W/managed-probe.json" 2>&1
+rc=$?
+expect_rc "managed_probe --json prints one document" $rc 0
+python3 -I "$T/schema_validate.py" "$T/schema/managed-probe-1.schema.json" "$W/managed-probe.json" >"$W/managed-probe-schema.log" 2>&1
+rc=$?
+expect_rc "managed_probe --json validates against the schema" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/managed-probe-schema.log"
+_gpus=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gpus"]))' "$W/managed-probe.json" 2>/dev/null)
+[ "$_gpus" = 2 ]; rc=$?
+expect_rc "managed_probe --json holds one entry per GPU" $rc 0
+grep -q '^INFO module nvidia: ' "$W/managed-probe.out" && grep -q '^INFO module nvidia-uvm: ' "$W/managed-probe.out"; rc=$?
+expect_rc "managed_probe names both kernel modules" $rc 0
+grep -q '^INFO module nvidia: version not readable, ' "$W/managed_probe_test.out" && grep -q '^INFO module nvidia-uvm: version not exposed, ' "$W/managed_probe_test.out"; rc=$?
+expect_rc "managed_probe tells a version it could not read from one that does not exist" $rc 0
+# the document of managed_probe_test: both modules loaded (scripted) and the steps of one GPU
+grep '^{"schema"' "$W/managed_probe_test.out" >"$W/managed-probe-modules.json"
+python3 -I - "$W/managed-probe-modules.json" >"$W/managed-probe-modules.log" 2>&1 <<'EOF'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+nvidia, uvm = doc["modules"]
+assert (nvidia["name"], uvm["name"]) == ("nvidia", "nvidia-uvm"), doc["modules"]
+assert nvidia["version"] == "580.1.2" and "version" not in uvm, doc["modules"]
+assert all(m["loaded"] and m["path"] and m["sha256"] for m in (nvidia, uvm)), doc["modules"]
+assert doc["gpus"][0]["steps"], doc
+EOF
+rc=$?
+expect_rc "managed_probe's document of two loaded modules has their values, and no version for the one that exposes none" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/managed-probe-modules.log"
+python3 -I "$T/schema_validate.py" "$T/schema/managed-probe-1.schema.json" "$W/managed-probe-modules.json" >"$W/managed-probe-schema.log" 2>&1
+rc=$?
+expect_rc "that document validates against the schema" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/managed-probe-schema.log"
+}
+part managed_probe_checks
+launch_probe_basic() {
 # the launch probe of the boot kit, built against the library under test and run on the
 # fake software GPU (on the test boot it runs on the driver): a kernel launched
 # through the compute calls, its word read back
@@ -1505,6 +1670,9 @@ if [ $rc -ne 0 ] && grep -q '^FAIL gpu 0 .* create: the compute queue: fake back
 else
 	bad "launch_probe: the refused create gave rc=$rc: $(grep -m2 '^FAIL gpu 0' "$W/launch-refused.out")"
 fi
+}
+launch_probe() {
+	launch_probe_basic
 # a GPU that never finishes the work: the wait fails and says what it waited for, the
 # state of the channel and where the QMD is; the probe exits non-zero and goes on
 NVRM_BACKEND=fake NVRM_FAKE_FAIL=stall BOOT_LAUNCH_WAIT_NS=100000000 BOOT_LAUNCH_REPEAT=3 "$W/launch_probe" >"$W/launch-stall.out" 2>&1
@@ -1516,6 +1684,9 @@ else
 fi
 grep -q ' cleanup: ' "$W/launch-stall.out" && ! grep -q 'cleanup: not reached' "$W/launch-stall.out"; rc=$?
 expect_rc "launch_probe: a failed launch still runs the cleanup" $rc 0
+launch_probe_options
+}
+launch_probe_options() {
 BOOT_LAUNCH_REPEAT=7 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete "$W/launch_probe" >"$W/launch-r7.out" 2>&1
 grep -q '^PASS gpu 0 .* repeat: 7 launches in a row' "$W/launch-r7.out"; rc=$?
 expect_rc "launch_probe: BOOT_LAUNCH_REPEAT sets the number of launches" $rc 0
@@ -1549,13 +1720,16 @@ expect_rc "launch_probe builds with room for two GPUs" $rc 0
 BOOT_LAUNCH_REPEAT=2 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,discrete,discrete "$W/launch_probe_max2" >"$W/launch-max2.out" 2>&1
 rc=$?
 if [ $rc -ne 0 ] && grep -q '^FAIL probe: 3 GPUs enumerated, 2 probed: the other 1 were not covered' "$W/launch-max2.out"; then ok "launch_probe: GPUs beyond its room are a FAIL naming the count, never a quiet pass"; else bad "launch_probe: the truncation was silent or passed (rc=$rc)"; fi
+}
+part launch_probe
+finish_parts
 mkdir -p "$W/bootm"
 BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" BOOT_LAUNCH_PROBE="$W/launch_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootm" "$INFO" "$SCHEMA" >/dev/null 2>&1
 grep -q '^PASS mem_probe: every memory step passed on every GPU' "$W/bootm/results.txt" && grep -q '^PASS gpu 0 .* nothing_left' "$W/bootm/results.txt" && [ -s "$W/bootm/mem_probe.txt" ]; rc=$?
 expect_rc "boot script: runs the memory probe and records its rows" $rc 0
 grep -q '^PASS chan_probe: every channel step passed on every GPU' "$W/bootm/results.txt" && grep -q '^PASS gpu 0 .* isolation:' "$W/bootm/results.txt" && [ -s "$W/bootm/chan_probe.txt" ]; rc=$?
 expect_rc "boot script: runs the channel probe and records its rows" $rc 0
-# NVK step of the boot script (Track #2379): stand-ins for the staged build, the
+# NVK step of the boot script: stand-ins for the staged build, the
 # loader's vulkaninfo and the compute probe; every outcome has its row and its reason.
 mkdir -p "$W/nvkstub/lib" "$W/nvkstub/bin"
 : >"$W/nvkstub/lib/libvulkan_nvk_nvrm.so"
@@ -1820,12 +1994,12 @@ M=$W/mut-version
 mkdir -p "$M" && cp -R "$SRC/lib" "$M/lib" && cp "$SRC/SOURCES" "$M/SOURCES"
 sed -i '' 's/NVRM_RM_VERSION		"[0-9.]*"/NVRM_RM_VERSION		"1.2.3"/' "$M/lib/libnvrm/include/nvrm/nvrm.h"
 mkdir -p "$W/mv-lib"
-(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mv-lib OGKM=$OGKM make >"$W/mv.log" 2>&1); rc=$?
+(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mv-lib OGKM=$OGKM make -j "$MUTANT_JOBS" >"$W/mv.log" 2>&1); rc=$?
 if [ $rc -ne 0 ] && grep -q 'NVRM_RM_VERSION 1.2.3' "$W/mv.log" && grep -q "ogkm_tag says $TAG" "$W/mv.log"; then ok "version plant: a header with another version fails the build"; else bad "version plant: build accepted it (rc=$rc)"; fi
 M=$W/mut-nosources
 mkdir -p "$M" && cp -R "$SRC/lib" "$M/lib"
 mkdir -p "$W/mn-lib"
-(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mn-lib OGKM=$OGKM make >"$W/mn.log" 2>&1); rc=$?
+(cd "$M/lib/libnvrm" && MAKEOBJDIR=$W/mn-lib OGKM=$OGKM make -j "$MUTANT_JOBS" >"$W/mn.log" 2>&1); rc=$?
 if [ $rc -ne 0 ] && grep -q 'has no ogkm_tag line' "$W/mn.log"; then ok "version plant: a tree without SOURCES says so"; else bad "version plant: missing SOURCES not reported (rc=$rc)"; fi
 # the unknown-flag guard and the old positional meaning are core_test cases
 # boot script: a missing schema and a loaded linux kmod are FAILs, the fake backend is not a proof
@@ -1972,7 +2146,7 @@ bootrun() {
 }
 line() { grep -q "$2" "$1/results.txt"; }
 # BOOT_EXPECT_SM is the compute capability (12.0), not the RM numbering (10.4).
-. "$T/board-amp001.env"
+. "$T/board-altra-rtx5060ti.env"
 EXP="BOOT_EXPECT_VRAM_BYTES=$BOARD_VRAM_BYTES BOOT_EXPECT_VRAM_RESERVE_MAX_BYTES=$BOARD_VRAM_RESERVE_MAX_BYTES BOOT_EXPECT_SM=$BOARD_SM"
 # the true values: each of VRAM, SM and BAR1 has a PASS and no FAIL
 bootrun "$W/ba" "$INFO" $EXP STUB_LOG="$W/ba.calls"
@@ -2166,14 +2340,15 @@ expect_rc "NVRM_RM_VERSION equals SOURCES ogkm_tag ($want)" $rc 0
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T"{sub(/@.*/,"",$3); print $3}' | sort -u >"$W/exported.txt"
 # declarations only: a comment line (one that starts with "/*" or " *") may
 # name a manual page, nvrm_mem(3), which is not a function
-grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_info.h" "$L/include/nvrm/nvrm_device.h" "$L/include/nvrm/nvrm_mem.h" "$L/include/nvrm/nvrm_fields.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
+grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_info.h" "$L/include/nvrm/nvrm_device.h" "$L/include/nvrm/nvrm_mem.h" "$L/include/nvrm/nvrm_fields.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" "$L/include/nvrm/nvrm_managed.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
 cmp -s "$W/exported.txt" "$W/declared.txt"; rc=$?
 expect_rc "the library exports exactly the functions its public headers declare" $rc 0
 [ $rc -eq 0 ] || diff "$W/exported.txt" "$W/declared.txt"
 # symbol versions: discovery is NVRM_1.0, memory and VA NVRM_1.1, version
 # numbers NVRM_1.2, channels NVRM_1.3, the version numbers that moved with
 # the major NVRM_2.0, the compute and extended memory calls NVRM_2.1, the
-# monitor NVRM_2.2, the semaphores and the OS event NVRM_2.3, and
+# monitor NVRM_2.2, the semaphores and the OS event NVRM_2.3, the RM
+# device instance accessor NVRM_2.4, and
 # each version's calls are the ones its man page documents
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.0$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported10.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.1$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported11.txt"
@@ -2184,18 +2359,38 @@ nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.0$/
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.1$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported21.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.2$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported22.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.3$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported23.txt"
+nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.4$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported24.txt"
 grep '^nvrm_compute_' "$W/exported21.txt" >"$W/exported21p.txt"
 grep '^nvrm_sem_' "$W/exported23.txt" >"$W/exported23s.txt"
 grep '^nvrm_event_' "$W/exported23.txt" >"$W/exported23e.txt"
-[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
-expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2 or NVRM_2.3, and all are used" $rc 0
-readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_sem_pool_create@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_event_open@@NVRM_2\.3'; rc=$?
+[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ -s "$W/exported24.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" "$W/exported24.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
+expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2, NVRM_2.3 or NVRM_2.4, and all are used" $rc 0
+readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_sem_pool_create@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_event_open@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_managed_open@@NVRM_2\.4'; rc=$?
 expect_rc "readelf: discovery, memory, channel, monitor, semaphore and event symbol versions" $rc 0
+grep -qx nvrm_device_rm_instance "$W/exported24.txt" && grep -qx nvrm_device_memory_info "$W/exported24.txt" && grep -qx nvrm_managed_open "$W/exported24.txt"; rc=$?
+expect_rc "NVRM_2.4 exports the RM device instance accessor, the device memory information and the managed session" $rc 0
 # (LLD does not write the parent of a version node into the object, so the
 # inheritance is checked where it is declared)
-grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map" && grep -q '^} NVRM_2\.0;$' "$L/Version.map" && grep -q '^} NVRM_2\.1;$' "$L/Version.map" && grep -q '^} NVRM_2\.2;$' "$L/Version.map"; rc=$?
-expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2, NVRM_2.0 NVRM_1.3, NVRM_2.1 NVRM_2.0, NVRM_2.2 NVRM_2.1 and NVRM_2.3 NVRM_2.2" $rc 0
-for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3; do
+awk '/^NVRM_[0-9.]+[[:space:]]+\{/ { node = $1 }
+    /^}/ {
+        sub(/^}[[:space:]]*/, "")
+        sub(/[[:space:]]*;[[:space:]]*$/, "")
+        print (length($0) ? node " " $0 : node)
+    }' "$L/Version.map" >"$W/version-parents.txt"
+cat >"$W/expected-version-parents.txt" <<'EOF'
+NVRM_1.0
+NVRM_1.1 NVRM_1.0
+NVRM_1.2 NVRM_1.1
+NVRM_1.3 NVRM_1.2
+NVRM_2.0 NVRM_1.3
+NVRM_2.1 NVRM_2.0
+NVRM_2.2 NVRM_2.1
+NVRM_2.3 NVRM_2.2
+NVRM_2.4 NVRM_2.3
+EOF
+cmp -s "$W/expected-version-parents.txt" "$W/version-parents.txt"; rc=$?
+expect_rc "Version.map: NVRM_1.0 is the root and each successor inherits its immediate predecessor" $rc 0
+for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3 NVRM_2.4; do
 	objdump -T "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q "$v" || readelf -V "$O/lib/libnvrm.so.1" | grep -q "$v"
 	rc=$?
 	expect_rc "symbols carry the version $v" $rc 0
@@ -2322,6 +2517,11 @@ for _pn in $_names; do
 done
 grep -q '8 slots of 4864 bytes' "$SRC/README.md" && grep -q 'A slot is 4864 bytes, and the area holds 8 of them' "$L/man/nvrm_compute.3"; rc=$?
 expect_rc "README and nvrm_compute(3) say what a compute queue's launch area holds" $rc 0
+grep -A1 "^The RM device instance accessor is" "$L/man/nvrm.3" | grep -q "NVRM_2.4" &&
+    grep -A3 "^The RM device instance accessor is" "$L/man/nvrm.3" | grep -q "API minor 2.4"; rc=$?
+expect_rc "nvrm(3) lists the RM device instance accessor under API minor 2.4" $rc 0
+grep -Eq '^\.Vt .* (is|an|of)( |$)' "$L/man/nvrm.3"; rc=$?
+expect_rc "no .Vt line of nvrm(3) carries prose" $rc 1
 mandoc -T ascii "$L/man/nvrm.3" >"$W/nvrm3.raw" 2>"$W/nvrm3.err"; rc=$?
 expect_rc "nvrm(3) renders with mandoc" $rc 0
 col -b <"$W/nvrm3.raw" >"$W/nvrm3.txt"
@@ -2332,26 +2532,27 @@ for _mb in device_name chipset_name mp_per_tpc max_warps_per_mp max_blocks_per_m
 done
 grep -qi "zero-initialize" "$L/man/nvrm.3"; rc=$?
 expect_rc "nvrm(3) tells callers to zero-initialize the options" $rc 0
-cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" | sort >"$W/exported10_12.txt"
-for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVRM_CHAN_FUNCS nvrm_compute:21p:NVRM_COMPUTE_FUNCS nvrm_sem:23s:NVRM_SEM_FUNCS nvrm_event:23e:NVRM_EVENT_FUNCS; do
+for pg in nvrm:discovery:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVRM_CHAN_FUNCS nvrm_compute:21p:NVRM_COMPUTE_FUNCS nvrm_sem:23s:NVRM_SEM_FUNCS nvrm_event:23e:NVRM_EVENT_FUNCS nvrm_managed:24m:NVRM_MANAGED_FUNCS; do
 	_page=${pg%%:*}; _rest=${pg#*:}; _v=${_rest%%:*}; _var=${_rest#*:}
 	case $_v in
-	10_12) _lbl="NVRM_1.0, NVRM_1.2 and NVRM_2.0" ;;
+	discovery) _lbl="NVRM_1.0, NVRM_1.2, NVRM_2.0 and NVRM_2.4" ;;
 	11_21m) _lbl="NVRM_1.1 and the memory calls of NVRM_2.1" ;;
 	13c) _lbl="NVRM_1.3 nvrm_chan_" ;;
 	21p) _lbl="NVRM_2.1 nvrm_compute_" ;;
 	23s) _lbl="NVRM_2.3 nvrm_sem_" ;;
 	23e) _lbl="NVRM_2.3 nvrm_event_" ;;
+	24m) _lbl="NVRM_2.4 nvrm_managed_" ;;
 	*) _lbl="$_v" ;;
 	esac
 	: >"$W/exported-$_v.txt"
 	case $_v in
-	10_12) cat "$W/exported10_12.txt" >>"$W/exported-$_v.txt" ;;
+	discovery) cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" >>"$W/exported-$_v.txt"; grep -v '^nvrm_managed_' "$W/exported24.txt" >>"$W/exported-$_v.txt" ;;
 	11_21m) cat "$W/exported11.txt" >>"$W/exported-$_v.txt"; grep -v '^nvrm_compute_' "$W/exported21.txt" >>"$W/exported-$_v.txt" ;;
 	13c) cat "$W/exported13c.txt" >>"$W/exported-$_v.txt" ;;
 	21p) cat "$W/exported21p.txt" >>"$W/exported-$_v.txt" ;;
 	23s) cat "$W/exported23s.txt" >>"$W/exported-$_v.txt" ;;
 	23e) cat "$W/exported23e.txt" >>"$W/exported-$_v.txt" ;;
+	24m) grep '^nvrm_managed_' "$W/exported24.txt" >>"$W/exported-$_v.txt" ;;
 	esac
 	sort -o "$W/exported-$_v.txt" "$W/exported-$_v.txt"
 	sed -n '/^\.Sh SYNOPSIS/,/^\.Sh DESCRIPTION/p' "$L/man/$_page.3" | grep -oE '^\.Fn nvrm_[a-z_0-9]+' | awk '{print $2}' | sort -u >"$W/man-fn-$_page.txt"
@@ -2476,7 +2677,7 @@ doc_plant arm64-wc man/nvrm.7 's/^is 0;$/is clear;/'
 doc_plant mem-attr-rule man/nvrm.7 's/^\.Ss Memory attributes/.Ss Memory/'
 doc_plant mem-page-name include/nvrm/nvrm_mem.h 's/nvrm(7), Memory attributes/nvrm_mem(7)/'
 doc_plant label-s2 man/nvrm_mem.3 's/^These calls allocate GPU memory/These S2 calls allocate GPU memory/'
-doc_plant label-track include/nvrm/nvrm_mem.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #2419)/'
+doc_plant label-track include/nvrm/nvrm_mem.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #'2419')/'
 doc_plant rfork-gone man/nvrm.3 's/^\.Xr rfork 2/.Xr setsid 2/'
 doc_plant readme-flag README.md 's/NVRM_ENUM_ALLOW_ALLOC/NVRM_ENUM_ALLOW/'
 doc_plant threads-gone man/nvrm.3 's/^\.Sh THREADS AND FORK/.Sh CAVEATS/'
@@ -2505,12 +2706,14 @@ expect_rc "libnvrm installs" $rc 0
 (cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/shipped make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
 rc=$?
 expect_rc "nvrm-info installs" $rc 0
-for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_info.h usr/include/nvrm/nvrm_device.h usr/include/nvrm/nvrm_mem.h usr/include/nvrm/nvrm_fields.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
+for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_info.h usr/include/nvrm/nvrm_device.h usr/include/nvrm/nvrm_mem.h usr/include/nvrm/nvrm_fields.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/include/nvrm/nvrm_managed.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man3/nvrm_managed.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
 	[ -f "$D/$f" ]; rc=$?
 	expect_rc "installed: $f" $rc 0
 done
 cmp -s "$D/usr/share/nvrm/schema/nvrm-info-2.schema.json" "$SCHEMA"; rc=$?
 expect_rc "installed schema is the checked-in schema" $rc 0
 
-printf '\nlibnvrm_test: %d ok, %d FAILED\n' "$PASS" "$FAIL"
-exit $FAIL
+printf '\nlibnvrm_test: %d ok, %d FAILED, %d skipped\n' "$PASS" "$FAIL" "$SKIPPED"
+# A failure count wider than the exit status must not wrap to success.
+[ "$FAIL" -le 255 ] || exit 1
+exit "$FAIL"

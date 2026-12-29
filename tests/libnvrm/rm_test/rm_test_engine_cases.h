@@ -104,5 +104,7 @@ main(void)
 	test_misc();
 	test_running_reason_ids();
 	test_engine_info();
+	test_memory_info();
+	test_system_memory_info();
 	return (t_done("rm_test"));
 }

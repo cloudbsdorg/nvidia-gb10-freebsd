@@ -139,6 +139,7 @@ struct nvrm_chan {
 	uint32_t	state, error;	/* atomic for the same reason */
 	uint64_t	submitted, completed;
 	int		kick_pending;
+	struct nvrm_managed *managed;	/* the session it is registered in */
 };
 
 extern const nvrm_mem_ops nvrm_fake_mem_ops;

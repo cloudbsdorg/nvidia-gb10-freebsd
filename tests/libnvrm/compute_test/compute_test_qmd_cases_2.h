@@ -56,9 +56,9 @@ test_wire(void)
 
 	CHECK(row != NULL);
 	CHECK(nvrm_cs_class_find(nvrm_cs_class_lowest() - 1) == NULL);
-	CHECK(nvrm_cs_class_find(nvrm_cs_class_lowest()) == row);
-	/* the table serves two classes, exactly: not the ones between them */
-	CHECK_EQ(nvrm_cs_class_lowest(), CLASS_A);	/* the list is ascending: the first */
+	CHECK(nvrm_cs_class_find(nvrm_cs_class_lowest()) != NULL);
+	/* the last row serves two classes, exactly: not the ones between them */
+	CHECK_EQ(nvrm_cs_class_lowest(), 0xc5c0U);	/* the list is ascending: the first */
 	CHECK_EQ(nvrm_cs_class_highest(), CLASS_B);
 	CHECK(nvrm_cs_class_find(CLASS_A) == row);
 	CHECK(nvrm_cs_class_find(CLASS_B) == row);
@@ -71,7 +71,7 @@ test_wire(void)
 		char list[64];
 
 		nvrm_cs_class_list(list, sizeof(list));
-		CHECK_STR(list, "0xcdc0, 0xcec0");
+		CHECK_STR(list, "0xc5c0, 0xc6c0, 0xc7c0, 0xc9c0, 0xcbc0, 0xcdc0, 0xcec0");
 		/* a short place is cut, never overrun; none is no place */
 		memset(list, 'q', sizeof(list));
 		nvrm_cs_class_list(list, 8);
@@ -314,7 +314,7 @@ test_qmd_refusals(void)
 	/* a class above the rows is no more served than one below them */
 	CHECK_EQ(nvrm_compute_qmd_build(nvrm_cs_class_highest() + 1, &k, qmd,
 	    sizeof(qmd), err, sizeof(err)), NVRM_E_NOTSUP);
-	CHECK(strstr(err, "knows the classes 0xcdc0, 0xcec0") != NULL);
+	CHECK(strstr(err, "knows the classes 0xc5c0, 0xc6c0, 0xc7c0, 0xc9c0, 0xcbc0, 0xcdc0, 0xcec0") != NULL);
 	CHECK_EQ(nvrm_compute_qmd_build(0xffff, &k, qmd, sizeof(qmd), NULL, 0),
 	    NVRM_E_NOTSUP);
 	CHECK(nvrm_cs_class_find(nvrm_cs_class_highest()) != NULL);

@@ -24,6 +24,7 @@ static struct {
 	int		version_parts;	/* 1 = the version_* sysctls exist */
 	int		ngpus;
 	uint32_t	gpu_id[2];
+	uint32_t	device_instance[2]; /* GET_ID_INFO_V2 deviceInstance */
 	int		have_card[2];
 	int		fn_wc;		/* sysctl wc value; -1 = sysctl fails */
 	int		fn_cache_line;	/* sysctl cache line size; -1 = no answer */
@@ -31,7 +32,7 @@ static struct {
 	int		fail_name;		/* the name control fails */
 	int		fail_zcull;		/* the zcull control fails */
 	uint32_t	max_warps_per_sm;
-	uint64_t	vram_heap, vram_free;
+	uint64_t	vram_size, vram_heap, vram_free;
 	int		fn_ver;		/* 1 = hw.nvidia.version works */
 	int		fail_banner_read; /* probe succeeds, data read fails */
 	int		banner_probe_zero; /* probe reports a zero length */
@@ -124,12 +125,15 @@ reset_kernel(void)
 	K.ngpus = 1;
 	K.gpu_id[0] = 0x0d00;
 	K.gpu_id[1] = 0x0e00;
+	K.device_instance[0] = 0;
+	K.device_instance[1] = 1;
 	K.have_card[0] = K.have_card[1] = 1;
 	K.fn_wc = 1;
 	K.fn_cache_line = 64;
 	K.device_name = "NVIDIA Test Graphics Adapter";
 	K.max_warps_per_sm = 48;
 	K.vram_heap = 16 * 1024 * 1024;
+	K.vram_size = K.vram_heap;
 	K.vram_free = 12 * 1024 * 1024;
 	K.fn_ver = 1;
 	K.numa = -1;

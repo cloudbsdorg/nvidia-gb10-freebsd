@@ -79,7 +79,7 @@ test_json_versions_and_errors(nvrm_ctx *ctx)
 	CHECK_EQ(nvrm_json_schema(fp), 0);
 	fflush(fp);
 	CHECK(strstr(buf, "urn:cloudbsd:nvrm:schema:nvrm-info/2") != NULL);
-	CHECK(strstr(buf, "major version 2, minor 8") != NULL);
+	CHECK(strstr(buf, "major version 2, minor 9") != NULL);
 	CHECK(strstr(buf, "\"version\": {") != NULL);
 	CHECK(strstr(buf, "\"versions\": {") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\": { \"$ref\": "
@@ -177,6 +177,7 @@ test_boot_select(void)
 	X("model", test_model_unified) \
 	X("model", test_model_altra) \
 	X("model", test_model_unknown_and_sparse) \
+	X("model", test_device_rm_instance) \
 	X("model", test_device_versions) \
 	X("model", test_model_injections) \
 	X("model", test_model_engine) \

@@ -130,6 +130,8 @@ nvrm_chan_destroy(nvrm_chan *ch)
 	if (ch == NULL)
 		return;
 	cl = ch->cl;
+	if (nvrm_managed_chan_release(ch) != NVRM_OK)
+		return;
 	(void)pthread_mutex_lock(&cl->errlock);
 	if (nvrm_owner_is_me(&cl->owner) &&
 	    cl->ops->chan->destroy(ch->b, cl->errmsg, sizeof(cl->errmsg)) !=

@@ -5,19 +5,20 @@
 # schema_validate.py - validate JSON against the subset of JSON Schema that
 # the libnvrm schema uses (draft 2020-12 keywords: $ref into #/$defs, oneOf,
 # type, const, enum, required, properties, additionalProperties: false, items,
-# prefixItems, minimum, maximum, minItems, maxItems; a $ref may carry sibling keywords,
+# prefixItems, minimum, maximum, minItems, maxItems, pattern; a $ref may carry sibling keywords,
 # which apply as well, as in draft 2020-12).  An unknown keyword is an error, so the
 # schema cannot start using something this validator silently ignores.
 #
 # usage: schema_validate.py SCHEMA [FILE]   (FILE or stdin: one JSON value per
 #        non-empty line; exit 0 when all validate, 1 otherwise, 2 on usage)
 import json
+import re
 import sys
 
 KNOWN = {"$schema", "$id", "title", "description", "version", "$ref", "$defs", "oneOf",
          "type", "const", "enum", "required", "properties",
          "additionalProperties", "items", "prefixItems", "minimum", "maximum",
-         "minItems", "maxItems"}
+         "minItems", "maxItems", "pattern"}
 
 
 def is_type(v, t):
@@ -58,6 +59,9 @@ def check_scalar(schema, v, path):
         errs.append("%s: below the minimum" % path)
     if "maximum" in schema and isinstance(v, int) and v > schema["maximum"]:
         errs.append("%s: above the maximum" % path)
+    if "pattern" in schema and isinstance(v, str):
+        if not re.search(schema["pattern"], v, re.ASCII):
+            errs.append("%s: does not match the pattern" % path)
     return errs
 
 

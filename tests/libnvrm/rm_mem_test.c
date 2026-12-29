@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * rm_mem_test.c - the RM backend's memory and VA calls (nvrm_rm_mem.c, Track
- * #2419) against a scripted kernel.  The discovery escapes are the ones of
+ * rm_mem_test.c - the RM backend's memory and VA calls (nvrm_rm_mem.c)
+ * against a scripted kernel. The discovery escapes are the ones of
  * scripted_rm.h (rm_test.c); this file stands a memory model in front of
  * them: several RM sessions (one per descriptor, as the RM has them), the
  * VA space, virtual and physical memory objects, GPU and CPU mappings and
@@ -12,7 +12,7 @@
  * making one step of the scripted kernel fail.  No driver and no hardware.
  *
  * The device node of the GPU comes from the card list (minor 1 here, as on
- * amp001, where a BMC display chip is the minor 0): nothing here or in the
+ * the Ampere Altra test server, where a BMC display chip is the minor 0): nothing here or in the
  * library names /dev/nvidia0.
  */
 #include <sys/param.h>

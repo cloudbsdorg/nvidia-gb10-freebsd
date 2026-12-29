@@ -28,7 +28,7 @@ static const nvrm_family gb10x_families[] = {
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_m2mf = BLACKWELL_INLINE_TO_MEMORY_A,
 		.cls_vdec = NVCDB0_VIDEO_DECODER,
-		SM_LIMITS_99K,
+		SM_LIMITS_99K(64),
 		.page_sizes = PAGE_SIZES_TO_512M,
 	},
 };

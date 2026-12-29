@@ -74,6 +74,11 @@ int	nvrm_rm_probe(void);
 int	nvrm_rm_unit_function(const nvrm_backend *be,
 	    const nv_pci_info_t *pci, uint64_t *out);
 void	nvrm_rm_read_sysctls(nvrm_backend *be);
+int	nvrm_rm_system_memory(uint64_t *free_bytes, uint64_t *total_bytes);
+int	nvrm_rm_gpu_memory(nvrm_gpu *g, bool shared, uint64_t *free_bytes,
+	    uint64_t *total_bytes);
+NvU32	nvrm_rm_fb_memory(nvrm_gpu *g, NvU32 size_index, uint64_t *free_kib,
+	    uint64_t *total_kib);
 void	nvrm_rm_read_rm_api_version(nvrm_backend *be);
 void	nvrm_rm_backend_running_version(nvrm_backend *be, nvrm_str *out);
 void	nvrm_rm_driver_version(nvrm_backend *be, nvrm_version *out);
@@ -82,6 +87,7 @@ int	nvrm_rm_list_gpus(nvrm_backend *be, uint32_t *ids, unsigned max,
 	    unsigned *n, char *err, size_t errlen);
 int	nvrm_rm_gpu_open(nvrm_backend *be, uint32_t id, nvrm_gpu **gpup,
 	    char *err, size_t errlen);
+bool	nvrm_rm_gpu_device_instance(const nvrm_gpu *g, uint32_t *instance);
 void	nvrm_rm_gpu_close(nvrm_gpu *g);
 int	nvrm_rm_gpu_u64(nvrm_gpu *g, enum nvrm_prop p, uint32_t arg,
 	    uint64_t *out);

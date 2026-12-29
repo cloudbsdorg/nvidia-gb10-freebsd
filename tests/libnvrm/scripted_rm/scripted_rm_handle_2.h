@@ -29,7 +29,7 @@ handle_alloc(NVOS21_PARAMETERS *p)
 			bad("device not under the client");
 		if (p->paramsSize != sizeof(*a))
 			bad("device alloc parameter size");
-		if (a->deviceId != (NvU32)K.next_dev)
+		if (a->deviceId != K.device_instance[K.next_dev])
 			bad("device instance is not the one from ID_INFO");
 		K.device[K.next_dev] = p->hObjectNew;
 		break;

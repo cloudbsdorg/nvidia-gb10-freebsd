@@ -41,4 +41,6 @@ static const nvrm_chipset_chip tu10x_chipset[] = {
 	CHIPSET(TU116),
 };
 
-NVRM_CHIP_DEFINE(tu10x, TU100);
+NVRM_CHIP_DEFINE(tu10x, TU100,
+	.cs = &nvrm_cs_tu10x,
+);

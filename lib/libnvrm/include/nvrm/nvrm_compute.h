@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvrm_compute.h - compute launches on a GPFIFO channel (Track #2437).
+ * nvrm_compute.h - compute launches on a GPFIFO channel.
  */
 #ifndef _NVRM_NVRM_COMPUTE_H_
 #define _NVRM_NVRM_COMPUTE_H_
@@ -38,13 +38,17 @@ typedef struct nvrm_compute_kernel nvrm_compute_kernel;
 #define NVRM_COMPUTE_MAX_THREADS	1024	/* per block */
 #define NVRM_COMPUTE_MAX_SMEM	(99 * 1024)	/* shared memory per block */
 
-/* The GPU addresses the launch reads as local and shared memory (the
- * windows it sets): the code and the constant buffers must not be in them. */
+/* The local and shared windows for the 4 GiB shared-window layout.
+ * With 16 MiB shared windows the excluded interval is [0xfe000000, 4 GiB).
+ * The launch checks code and constant buffers against its class's interval. */
 #define NVRM_WINDOW_BEGIN	0xff000000ULL
 #define NVRM_WINDOW_END		(2ULL << 32)
 
 #define NVRM_COMPUTE_PARAM_MAX	4096	/* the parameter buffer of a kernel */
 #define NVRM_COMPUTE_CODE_MAX	(1U << 20)	/* the code of a kernel */
+#define NVRM_COMPUTE_CODE_PAD	4096U	/* zero bytes after the code: the
+					 * fetch reads ahead; the constant data
+					 * of a kernel follows them */
 
 /* One constant buffer of a launch: the kernel reads it as c[index][...]. */
 typedef struct nvrm_compute_cbuf {
@@ -97,6 +101,11 @@ typedef struct nvrm_compute_kernel_params {
 	uint32_t shared_bytes;	/* static shared memory */
 	uint32_t local_bytes;	/* per-thread local memory */
 	uint32_t param_bytes;	/* the size of the parameter buffer */
+	const void *const_data;	/* the constant data of the module, or NULL:
+				 * constant buffer 1 of every launch of the
+				 * kernel (nvrm_compute_abi.h); at most
+				 * NVRM_COMPUTE_CBUF_MAX bytes */
+	size_t const_bytes;
 } nvrm_compute_kernel_params;
 
 typedef struct nvrm_compute_launch_params {
@@ -108,6 +117,10 @@ typedef struct nvrm_compute_launch_params {
 				 * .param list says; libnvrm copies them into
 				 * the constant buffer of the launch */
 	size_t param_bytes;
+	uint64_t module_data_va; /* the device address of the module data
+				  * region, 0 when the module has none: the
+				  * library writes it at NVRM_CB0_MODDATA of
+				  * constant buffer 0 */
 } nvrm_compute_launch_params;
 
 typedef struct nvrm_compute_info {

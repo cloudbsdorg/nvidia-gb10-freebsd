@@ -300,6 +300,9 @@ nvrm_client_close(nvrm_client *cl)
 
 	if (cl == NULL)
 		return;
+	/* The managed session first: its descriptors and registrations go
+	 * before the channels and the RM handles they name. */
+	nvrm_managed_client_release(cl);
 	/* The message belongs to the client: the releases below write it. */
 	lock_err(cl);
 	while (cl->channels != NULL)
@@ -353,8 +356,8 @@ nvrm_client_close(nvrm_client *cl)
 #define THREAD_MSG_SLOTS	8
 #define THREAD_MSG_BYTES	NVRM_THREAD_MSG_BYTES
 
-const char *
-nvrm_thread_msg(const void *key, pthread_mutex_t *mu, const char *text)
+char *
+nvrm_thread_buffer(const void *key)
 {
 	static __thread struct {
 		const void	*key;
@@ -369,12 +372,21 @@ nvrm_thread_msg(const void *key, pthread_mutex_t *mu, const char *text)
 	if (i == THREAD_MSG_SLOTS) {
 		i = next++ % THREAD_MSG_SLOTS;
 		slot[i].key = key;
+		slot[i].text[0] = '\0';
 	}
-	(void)pthread_mutex_lock(mu);
-	memcpy(slot[i].text, text, sizeof(slot[i].text));
-	(void)pthread_mutex_unlock(mu);
-	slot[i].text[sizeof(slot[i].text) - 1] = '\0';
 	return (slot[i].text);
+}
+
+const char *
+nvrm_thread_msg(const void *key, pthread_mutex_t *mu, const char *text)
+{
+	char *copy = nvrm_thread_buffer(key);
+
+	(void)pthread_mutex_lock(mu);
+	memcpy(copy, text, THREAD_MSG_BYTES);
+	(void)pthread_mutex_unlock(mu);
+	copy[THREAD_MSG_BYTES - 1] = '\0';
+	return (copy);
 }
 
 /*

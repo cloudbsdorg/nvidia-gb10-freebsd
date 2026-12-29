@@ -71,6 +71,7 @@ void	nvrm_rm_sync_running_version(nvrm_backend *be);
 struct nvrm_gpu {
 	nvrm_backend		*be;
 	uint32_t		id;
+	uint32_t		device_instance;
 	NvHandle		device, subdevice;
 	nv_ioctl_card_info_t	card;
 	int			have_card;

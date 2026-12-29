@@ -24,6 +24,9 @@
 
 #include "nvrm_rm_ops_priv.h"
 
+_Static_assert(NVRM_RM_DEVICE_INSTANCE_COUNT == NV_MAX_DEVICES,
+    "the published RM device instance range must match nvlimits.h");
+
 int
 nvrm_rm_list_gpus(nvrm_backend *be, uint32_t *ids, unsigned max, unsigned *n,
     char *err, size_t errlen)
@@ -125,8 +128,9 @@ nvrm_rm_gpu_open(nvrm_backend *be, uint32_t id, nvrm_gpu **gpup, char *err,
 		free(g);
 		return (NVRM_E_IO);
 	}
+	g->device_instance = info.deviceInstance;
 	memset(&dp, 0, sizeof(dp));
-	dp.deviceId = info.deviceInstance;
+	dp.deviceId = g->device_instance;
 	g->device = nvrm_rm_new_handle(be);
 	st = nvrm_rm_alloc(be, be->client, &g->device, NV01_DEVICE_0, &dp,
 	    sizeof(dp));
@@ -150,6 +154,15 @@ nvrm_rm_gpu_open(nvrm_backend *be, uint32_t id, nvrm_gpu **gpup, char *err,
 	}
 	*gpup = g;
 	return (NVRM_OK);
+}
+
+bool
+nvrm_rm_gpu_device_instance(const nvrm_gpu *g, uint32_t *instance)
+{
+	/* Every enumerated device holds an opened GPU, and the public accessor
+	 * refuses a NULL output. */
+	*instance = g->device_instance;
+	return (true);
 }
 
 void

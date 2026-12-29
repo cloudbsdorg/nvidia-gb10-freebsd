@@ -5,17 +5,29 @@
 # coverage_gate.py - fail unless every named source file has 100% line and
 # 100% branch coverage in an llvm-cov export.  Reads the JSON on stdin.
 #   llvm-cov export BIN -instr-profile=P --summary-only | coverage_gate.py FILE...
+import glob
 import json
 import os
 import sys
 
-want = [os.path.basename(a) for a in sys.argv[1:]]
 data = json.load(sys.stdin)
 seen = {}
 for f in data["data"][0]["files"]:
-    seen[os.path.basename(f["filename"])] = f["summary"]
+    path = os.path.realpath(f["filename"])
+    seen[path] = seen[os.path.basename(path)] = f["summary"]
+
+# LLVM omits data-only translation units. Require a nonempty set of
+# mapped C files for each directory, in addition to mandatory files.
+want = set()
+for arg in sys.argv[1:]:
+    if os.path.isdir(arg):
+        directory = os.path.realpath(arg)
+        mapped = seen.keys() & glob.glob(os.path.join(directory, "*.c"))
+        want.update(mapped or {directory})
+    else:
+        want.add(os.path.basename(arg))
 bad = 0
-for name in want:
+for name in sorted(want):
     s = seen.get(name)
     if s is None:
         print("%s: not in the coverage data" % name)

@@ -47,6 +47,36 @@ read_int_sysctl(const char *name, int *value)
 }
 
 static int
+read_page_count(const char *name, uint32_t *count)
+{
+	size_t len = sizeof(*count);
+
+	return (SYS->sysctlbyname(name, count, &len) == 0 &&
+	    len == sizeof(*count) ? NVRM_OK : NVRM_E_NOTSUP);
+}
+
+/* A shared-memory GPU allocates from managed system pages. Report the
+ * current free queue above the VM reserve. Cache reclamation and swap
+ * do not count as free physical memory. */
+int
+nvrm_rm_system_memory(uint64_t *free_bytes, uint64_t *total_bytes)
+{
+	uint32_t total_pages, free_pages, reserved;
+	uint64_t page_bytes = (uint64_t)getpagesize();
+
+	if (read_page_count("vm.stats.vm.v_page_count", &total_pages) != NVRM_OK ||
+	    read_page_count("vm.stats.vm.v_free_count", &free_pages) != NVRM_OK ||
+	    read_page_count("vm.stats.vm.v_free_reserved", &reserved) != NVRM_OK)
+		return (NVRM_E_NOTSUP);
+	if (total_pages == 0 || free_pages > total_pages || reserved > total_pages)
+		return (NVRM_E_IO);
+	*total_bytes = total_pages * page_bytes;
+	*free_bytes = free_pages > reserved ?
+	    (free_pages - reserved) * page_bytes : 0;
+	return (NVRM_OK);
+}
+
+static int
 read_text_sysctl(const char *name, char *value, size_t size)
 {
 	size_t len = size;

@@ -306,7 +306,7 @@
           "additionalProperties": false,
           "required": ["code", "message"],
           "properties": {
-            "code": { "enum": ["no_backend", "open_failed", "version_mismatch", "rm_call_failed", "out_of_memory", "invalid_argument", "no_gpu", "capsicum_limit_failed", "rm_refused", "denied", "no_spare_descriptor", "range_unavailable", "not_supported", "busy", "timeout", "channel_lost", "nothing_to_report"] },
+            "code": { "enum": ["no_backend", "open_failed", "version_mismatch", "rm_call_failed", "out_of_memory", "invalid_argument", "no_gpu", "capsicum_limit_failed", "rm_refused", "denied", "no_spare_descriptor", "range_unavailable", "not_supported", "busy", "timeout", "channel_lost", "nothing_to_report", "try_again"] },
             "message": { "type": "string" }
           }
         }

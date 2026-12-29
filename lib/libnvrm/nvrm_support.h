@@ -11,12 +11,16 @@
 /* A message of an object copied, under the object's lock, into a buffer of
  * the calling thread that belongs to the object (nvrm_mem.c). */
 #define NVRM_THREAD_MSG_BYTES	160
+char	*nvrm_thread_buffer(const void *key);
 const char *nvrm_thread_msg(const void *key, pthread_mutex_t *mu,
 	    const char *text);
 
 /* Whether a client handle is alive (nvrm_client_open() made it and
  * nvrm_client_close() has not been called on it). */
 int	nvrm_client_is_live(const nvrm_client *cl);
+/* The managed session's hooks of the client and the channel. */
+void	nvrm_managed_client_release(nvrm_client *cl);
+int	nvrm_managed_chan_release(nvrm_chan *ch);
 /* Close every event of a client (the client is closing). */
 void	nvrm_event_release(nvrm_client *cl);
 /* Destroy every semaphore pool of a client that is still live (the client

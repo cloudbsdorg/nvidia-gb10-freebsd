@@ -5,8 +5,8 @@
  * nvrm_fake_mem_priv.h - what the files of the fake backend's memory model
  * share (nvrm_fake_mem*.c): the record types, the state, the shared helpers.
  *
- * The software GPU memory model of the fake backend (libnvrm S2, Track
- * #2419).  No hardware, no driver: every memory test runs anywhere.
+ * The fake backend models GPU memory in software, so its memory tests
+ * can run without GPU hardware or a driver.
  *
  *   - Per GPU one anonymous shared object is the whole "video memory plus
  *     system memory" aperture: the first part is video memory (sized from the

@@ -22,8 +22,10 @@
 
 #include <nvrm/nvrm.h>
 
-#define PROBE_MAX_STEPS		16
+#define PROBE_MAX_STEPS		40
 #define PROBE_DETAIL_LEN	768
+#define PROBE_FAILS_MAX		100	/* the exit status counts up to here */
+#define PROBE_EXIT_NO_GPU	101	/* nothing could be enumerated */
 
 /* One step of a probe: its name, its verdict and the detail of the line. */
 typedef struct probe_step {
@@ -45,6 +47,9 @@ static int probe_fails;		/* the FAIL lines so far */
 static int probe_json;		/* --json: the lines are not printed */
 static char probe_gpu_name[64];	/* "gpu N (dddd:bb:ss.f vvvv:dddd)" */
 static probe_gpu *probe_cur;	/* the GPU whose steps are being kept */
+static char probe_backend[16];	/* the name of the backend in use */
+/* A member of the JSON document before "gpus", or NULL. */
+static void (*probe_json_member)(void);
 
 /* One step, kept for the JSON document. */
 static void
@@ -185,8 +190,10 @@ probe_enumerate(nvrm_ctx **ctxp, unsigned *np, void (*print_json)(void))
 			printf("FAIL enumerate: %s\n", err);
 		else
 			print_json();
-		return (101);
+		return (PROBE_EXIT_NO_GPU);
 	}
+	snprintf(probe_backend, sizeof(probe_backend), "%s",
+	    nvrm_backend_name(*ctxp));
 	*np = nvrm_device_count(*ctxp);
 	return (0);
 }
@@ -196,15 +203,16 @@ static int
 probe_no_gpu(nvrm_ctx *ctx, void (*print_json)(void))
 {
 	if (!probe_json)
-		printf("FAIL enumerate: no GPU\n");
+		printf("FAIL enumerate: no GPU: no NVIDIA GPU that nvidia.ko "
+		    "drives was found (is it loaded and attached?)\n");
 	else
 		print_json();
 	nvrm_close(ctx);
-	return (101);
+	return (PROBE_EXIT_NO_GPU);
 }
 
 /* Order of two samples, for the percentiles. */
-static int
+static inline int
 probe_cmp_u64(const void *a, const void *b)
 {
 	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
@@ -214,7 +222,7 @@ probe_cmp_u64(const void *a, const void *b)
 
 /* The steps after the one named, which are not reached; the cleanup step is
  * left out unless cleanup_too. */
-static void
+static inline void
 probe_not_reached(const char *const *names, unsigned n, const char *from,
     int cleanup_too)
 {
@@ -231,7 +239,7 @@ probe_not_reached(const char *const *names, unsigned n, const char *from,
 }
 
 /* The class bound to each subchannel, the nonzero ones only: "1=3 2=5". */
-static const char *
+static inline const char *
 probe_classes_text(const uint32_t classes[8])
 {
 	static char buf[128];
@@ -295,7 +303,12 @@ probe_json_doc(const char *schema, const void *recs, unsigned n,
 	const char *r = recs;
 	unsigned i;
 
-	(void)printf("{\"schema\":\"%s\",\"version\":1,\"gpus\":[", schema);
+	(void)printf("{\"schema\":\"%s\",\"version\":1,", schema);
+	if (probe_json_member != NULL) {
+		probe_json_member();
+		(void)printf(",");
+	}
+	(void)printf("\"gpus\":[");
 	/* Time: O(gpus x steps); Space: O(1) beyond the records. */
 	for (i = 0; i < n; i++, r += recsize) {
 		if (i != 0)
@@ -350,7 +363,8 @@ probe_run_gpus(nvrm_ctx *ctx, unsigned n, void *recs, size_t recsize,
 static int
 probe_status(void)
 {
-	return (probe_fails > 100 ? 100 : probe_fails);
+	return (probe_fails > PROBE_FAILS_MAX ? PROBE_FAILS_MAX :
+	    probe_fails);
 }
 
 /* The main of a probe, after its own settings: enumerate, say the banner,
@@ -365,7 +379,7 @@ probe_main(void (*banner)(nvrm_ctx *ctx, unsigned n), void (*print_json)(void),
 	unsigned n;
 
 	if (probe_enumerate(&ctx, &n, print_json) != 0)
-		return (101);
+		return (PROBE_EXIT_NO_GPU);
 	if (!probe_json)
 		banner(ctx, n);
 	if (n == 0)

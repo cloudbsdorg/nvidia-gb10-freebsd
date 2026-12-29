@@ -39,6 +39,7 @@
 
 #include "nvrm_internal.h"
 #include "nvrm_rm_priv.h"
+#include "nvrm_rm_ops_priv.h"
 
 /* What an RM refusal means for a value: the control is not supported, or
  * it failed. */
@@ -178,16 +179,11 @@ read_samples(nvrm_gpu *g, nvrm_monitor_stats *out)
 static int
 read_memory(nvrm_gpu *g, nvrm_monitor_stats *out)
 {
-	NV2080_CTRL_FB_GET_INFO_V2_PARAMS p;
 	NvU32 st;
 	uint64_t total_kb, free_kb;
 
-	memset(&p, 0, sizeof(p));
-	p.fbInfoListSize = 2;
-	p.fbInfoList[0].index = NV2080_CTRL_FB_INFO_INDEX_TOTAL_RAM_SIZE;
-	p.fbInfoList[1].index = NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE;
-	st = nvrm_rm_control(g->be, g->subdevice,
-	    NV2080_CTRL_CMD_FB_GET_INFO_V2, &p, sizeof(p));
+	st = nvrm_rm_fb_memory(g, NV2080_CTRL_FB_INFO_INDEX_TOTAL_RAM_SIZE,
+	    &free_kb, &total_kb);
 	if (st != NV_OK) {
 		int reason = refusal_reason(st);
 
@@ -196,8 +192,6 @@ read_memory(nvrm_gpu *g, nvrm_monitor_stats *out)
 		nvrm_monitor_unavail(&out->memory_free, reason, NVRM_S_RM);
 		return (NVRM_OK);
 	}
-	total_kb = p.fbInfoList[0].data;
-	free_kb = p.fbInfoList[1].data;
 	if (free_kb > total_kb) {
 		/* The two numbers contradict each other: the used memory
 		 * would be a guess, so it is not reported. */

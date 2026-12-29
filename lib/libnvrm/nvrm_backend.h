@@ -9,6 +9,8 @@
 #ifndef _NVRM_BACKEND_H_
 #define _NVRM_BACKEND_H_
 
+#include <stdbool.h>
+
 /* ---- the monitor (nvrm_monitor.c) --------------------------------------- */
 
 /* One value of nvrm_monitor_stats: the group it is in, its name, where it
@@ -163,18 +165,24 @@ typedef struct nvrm_backend_ops {
 	 * no monitor.  The provider fills every value, available or with the
 	 * reason it is not; it returns NVRM_OK, or an enum nvrm_error. */
 	int	(*gpu_monitor)(nvrm_gpu *gpu, nvrm_monitor_stats *out);
+	/* Current allocation pool. The shared flag selects system memory. */
+	int	(*gpu_memory)(nvrm_gpu *gpu, bool shared, uint64_t *free_bytes,
+		    uint64_t *total_bytes);
 	/* The processes the provider saw on the GPU.  NULL when the provider
 	 * has no process list.  The provider fills *count (never more than
 	 * max) and *reason (an enum nvrm_reason: NVRM_R_NONE when it
 	 * answered) and returns NVRM_OK, or an enum nvrm_error. */
 	int	(*gpu_processes)(nvrm_gpu *gpu, nvrm_monitor_process *list,
 		    unsigned max, unsigned *count, int *reason);
-	/* Memory and VA (S2); NULL when the backend has none. */
+	/* Memory and VA; NULL when the backend has none. */
 	const struct nvrm_mem_ops *mem;
-	/* GPFIFO channels (S3); NULL when the backend has none. */
+	/* GPFIFO channels; NULL when the backend has none. */
 	const struct nvrm_chan_ops *chan;
-	/* OS events (S4); NULL when the backend has none. */
+	/* OS events; NULL when the backend has none. */
 	const struct nvrm_event_ops *event;
+	/* The RM device instance at attach: false, writing nothing, when this
+	 * GPU has none; NULL when the provider never has one. */
+	bool (*gpu_rm_instance)(const nvrm_gpu *gpu, uint32_t *instance);
 } nvrm_backend_ops;
 
 /* Registry. */

@@ -25,7 +25,7 @@ static const nvrm_family ad10x_families[] = {
 		.cls_copy = AMPERE_DMA_COPY_B,
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_vdec = NVC9B0_VIDEO_DECODER,
-		SM_LIMITS_99K,
+		SM_LIMITS_99K(48),
 		.page_sizes = PAGE_SIZES_TO_2M,
 	},
 };
@@ -45,4 +45,6 @@ static const nvrm_chipset_chip ad10x_chipset[] = {
 	CHIPSET(AD10B),
 };
 
-NVRM_CHIP_DEFINE(ad10x, AD100);
+NVRM_CHIP_DEFINE(ad10x, AD100,
+	.cs = &nvrm_cs_ad10x,
+);

@@ -53,6 +53,9 @@ enum nvrm_error {
 	NVRM_E_LOST,		/* the channel is dead */
 	NVRM_E_NOENT,		/* there is nothing to report: the client has
 				   asked for something it never did */
+	NVRM_E_AGAIN,		/* the module answered EAGAIN (its lock was
+				   busy, or a resource is short for now):
+				   repeat the call */
 	NVRM_E__COUNT
 };
 

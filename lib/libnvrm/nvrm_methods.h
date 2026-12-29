@@ -35,6 +35,9 @@
 #define NVRM_CMTHD_SHARED_WINDOW_A	0x02a0
 #define NVRM_CMTHD_SHARED_WINDOW_B	0x02a4
 #define NVRM_CMTHD_SEND_PCAS_A		0x02b4
+#define NVRM_CMTHD_SEND_SIGNALING_PCAS_B	0x02bc
+#define NVRM_PCAS_INVALIDATE	(1U << 0)
+#define NVRM_PCAS_SCHEDULE	(1U << 1)
 #define NVRM_CMTHD_SEND_SIGNALING_PCAS2_B	0x02c0
 #define NVRM_CMTHD_LOCAL_WINDOW_A	0x07b0
 #define NVRM_CMTHD_LOCAL_WINDOW_B	0x07b4
@@ -49,9 +52,11 @@
 #define NVRM_PCAS_QMD_SHIFT	8
 /* PCAS2_B's action: invalidate the QMD's caches, copy it and schedule it. */
 #define NVRM_PCAS_INVALIDATE_COPY_SCHEDULE	3U
-/* The windows NVK sets for a compute channel of these classes: the shared memory
+/* NVK nvk_cmd_dispatch.c:66-79. Older classes use adjacent 16 MiB
+ * windows. Later classes have the shared memory
  * window at 4 GiB (the window wants 4 GiB alignment on the newer classes) and the local
  * memory window at 0xff000000. */
+#define NVRM_SHARED_WINDOW_SMALL	(0xfeULL << 24)
 #define NVRM_SHARED_WINDOW_BASE		(1ULL << 32)
 #define NVRM_LOCAL_WINDOW_BASE		(0xffULL << 24)
 

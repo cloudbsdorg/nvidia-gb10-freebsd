@@ -6,7 +6,7 @@
  * (nvrm_rm_mem*.c); the design of the backend follows, from the file they
  * were split out of.
  *
- * nvrm_rm_mem.c - the RM backend's memory and VA calls (Track #2419).  Like
+ * nvrm_rm_mem.c - the RM backend's memory and VA calls.  Like
  * nvrm_rm.c it speaks only the RM escape ioctls of the
  * NVIDIA kernel module, with structures and constants from NVIDIA's
  * open-gpu-kernel-modules 580.178.04 (MIT).  No foreign-OS layer is involved.

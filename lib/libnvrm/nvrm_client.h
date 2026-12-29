@@ -112,6 +112,7 @@ struct nvrm_client {
 					 * backend client is gone */
 	nvrm_event	*events;	/* the OS events open on this client */
 	nvrm_sem_pool	*pools;		/* the semaphore pools of this client */
+	struct nvrm_managed *managed;	/* the managed session it is in */
 	nvrm_u64	vram_size;	/* from the device, as enumerated */
 	nvrm_u64	wc_cap;
 	nvrm_list	page_sizes;

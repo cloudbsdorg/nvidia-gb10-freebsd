@@ -38,4 +38,6 @@ static const nvrm_chipset_chip gh100_chipset[] = {
 	CHIPSET_NAMED(GH100_SOC, "GH100"),
 };
 
-NVRM_CHIP_DEFINE(gh100, GH100);
+NVRM_CHIP_DEFINE(gh100, GH100,
+	.cs = &nvrm_cs_gh100,
+);
