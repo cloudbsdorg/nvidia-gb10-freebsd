@@ -136,14 +136,24 @@ cuda_module_destroy(struct CUmod_st *m, int free_globals)
 	    i < m->info.nglobals; i++) {
 		cuda_allocation *a;
 
-		if (m->globals[i] == 0)
-			continue;
+		if (m->globals[i] == 0 || (m->region != 0 &&
+		    m->globals[i] >= m->region &&
+		    m->globals[i] - m->region < m->region_bytes))
+			continue;	/* inside the region: freed with it */
 		a = cuda_registry_take(m->globals[i]);
 		if (a != NULL)
 			cuda_registry_free_allocation(a);
 	}
+	if (free_globals && m->region != 0) {
+		cuda_allocation *r = cuda_registry_take(m->region);
+
+		if (r != NULL)
+			cuda_registry_free_allocation(r);
+	}
 	m->magic = 0;
 	free(m->globals);
+	for (i = 0; m->functions != NULL && i < m->info.nentries; i++)
+		free(m->functions[i].legacy.params);
 	free(m->functions);
 	cuda_code_free(&m->code);
 	cuda_ptx_free(&m->info);
@@ -171,6 +181,8 @@ cuda_module_drop_context(struct CUctx_st *context)
 		/* The registry frees the globals with the context. */
 		cuda_module_destroy(m, 0);
 	}
+	context->profiling = false;
+	context->profile_launches = 0;
 	pthread_mutex_unlock(&cuda_module_lock);
 }
 
@@ -274,6 +286,78 @@ cuModuleUnload(CUmodule hmod)
 }
 
 CUresult
+cuModuleGetLoadingMode(CUmoduleLoadingMode *mode)
+{
+	CUresult result;
+
+	if (mode == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	/* The module builder creates all functions before publishing a handle. */
+	if (result == CUDA_SUCCESS)
+		*mode = CU_MODULE_EAGER_LOADING;
+	return (result);
+}
+
+CUresult
+cuModuleGetFunctionCount(unsigned int *count, CUmodule mod)
+{
+	struct CUmod_st *m;
+	CUresult result;
+
+	if (count == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_module_enter(mod, &m);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	*count = m->info.nentries;
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuModuleEnumerateFunctions(CUfunction *functions, unsigned int capacity,
+    CUmodule mod)
+{
+	CUmodule m;
+	CUresult result;
+
+	if (functions == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_module_enter(mod, &m);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (cuda_current_context() != m->context)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else
+		for (unsigned i = 0; i < capacity && i < m->info.nentries; i++)
+			functions[i] = &m->functions[i];
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+CUresult
+cuFuncGetModule(CUmodule *module, CUfunction function)
+{
+	struct CUfunc_st *func;
+	CUresult result;
+
+	if (module == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(function);
+	if (func == NULL)
+		result = CUDA_ERROR_INVALID_HANDLE;
+	else
+		*module = func->module;
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+CUresult
 cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod, const char *name)
 {
 	struct CUmod_st *m;
@@ -314,6 +398,13 @@ cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
 	result = CUDA_ERROR_NOT_FOUND;
 	for (i = 0; i < m->info.nglobals; i++)
 		if (strcmp(m->info.globals[i].name, name) == 0) {
+			if (m->have_code && m->info.globals[i].is_const) {
+				pthread_mutex_unlock(&cuda_module_lock);
+				cuda_reason_set("a .const global is constant "
+				    "data of the kernels: it has no address "
+				    "that cuModuleGetGlobal can give yet");
+				return (CUDA_ERROR_NOT_SUPPORTED);
+			}
 			if (dptr != NULL)
 				*dptr = m->globals[i];
 			if (bytes != NULL)

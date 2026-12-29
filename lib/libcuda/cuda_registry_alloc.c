@@ -6,10 +6,12 @@
  * that use them, and the free of one with the provider it came from.
  */
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
 #include "cuda_internal.h"
+#include "cuda_array_internal.h"
 #include "cuda_pointer_internal.h"
 #include "cuda_registry_internal.h"
 #include "cuda_vmm_internal.h"
@@ -96,6 +98,7 @@ cuda_registry_release_allocations(struct CUctx_st *context)
 	 * allocations. */
 	cuda_sync_drop_context(context);
 	cuda_module_drop_context(context);
+	cuda_array_drop_context(context);
 	entry = take_allocations(context);
 	while (entry != NULL) {
 		next = entry->next;
@@ -186,20 +189,25 @@ cuda_registry_acquire_at(CUdeviceptr pointer, struct CUctx_st *context,
     CUresult *result)
 {
 	cuda_allocation *entry;
+	bool foreign = false;
 
+	/* Independent address spaces can contain the same numeric VA. */
 	pthread_mutex_lock(&cuda_registry_lock);
-	for (entry = registry.allocations; entry != NULL; entry = entry->next)
-		if (!entry->registered && pointer >= entry->device_ptr &&
-		    (uint64_t)(pointer - entry->device_ptr) < entry->bytes)
+	for (entry = registry.allocations; entry != NULL; entry = entry->next) {
+		if (entry->registered || pointer < entry->device_ptr ||
+		    (uint64_t)(pointer - entry->device_ptr) >= entry->bytes)
+			continue;
+		if (entry->context == context)
 			break;
-	if (entry == NULL) {
+		foreign = true;
+	}
+	if (entry == NULL && foreign) {
+		cuda_reason_set("the allocation belongs to another context");
+		*result = CUDA_ERROR_INVALID_CONTEXT;
+	} else if (entry == NULL) {
 		cuda_reason_set("no allocation of this context holds this "
 		    "device address");
 		*result = CUDA_ERROR_INVALID_VALUE;
-	} else if (entry->context != context) {
-		cuda_reason_set("the allocation belongs to another context");
-		*result = CUDA_ERROR_INVALID_CONTEXT;
-		entry = NULL;
 	} else {
 		entry->busy++;
 		*result = CUDA_SUCCESS;
@@ -396,6 +404,7 @@ describe_fill(const cuda_allocation *entry, int by_host_address,
 	info->context = entry->context;
 	info->ordinal = cuda_registry_ordinal(entry->context->device);
 	info->host = entry->host;
+	info->sync_memops = entry->sync_memops;
 	info->by_host_address = by_host_address;
 	info->bytes = entry->bytes;
 	info->device_base = entry->registered ? 0 : entry->device_ptr;
@@ -407,20 +416,41 @@ describe_fill(const cuda_allocation *entry, int by_host_address,
 	    cuda_vmm_access_get(entry);
 }
 
+/* A unique device address needs no current context. When private
+ * address spaces overlap, only the current owner can disambiguate. */
+static cuda_allocation *
+device_at_locked(uint64_t address)
+{
+	CUcontext current = cuda_current_context_locked();
+	cuda_allocation *match = NULL;
+	bool ambiguous = false;
+
+	for (cuda_allocation *entry = registry.allocations; entry != NULL;
+	    entry = entry->next) {
+		if (entry->registered || address < entry->device_ptr ||
+		    address - entry->device_ptr >= entry->bytes)
+			continue;
+		if (entry->context == current)
+			return (entry);
+		if (match == NULL)
+			match = entry;
+		else
+			ambiguous = true;
+	}
+	return (ambiguous ? NULL : match);
+}
+
 int
 cuda_registry_describe(uint64_t address, cuda_pointer_info *info)
 {
 	const cuda_allocation *entry;
-	int found = 0;
+	int found;
 
 	pthread_mutex_lock(&cuda_registry_lock);
-	for (entry = registry.allocations; entry != NULL && !found;
-	    entry = entry->next)
-		if (!entry->registered && address >= entry->device_ptr &&
-		    address - entry->device_ptr < entry->bytes) {
-			describe_fill(entry, 0, info);
-			found = 1;
-		}
+	entry = device_at_locked(address);
+	found = entry != NULL;
+	if (found)
+		describe_fill(entry, 0, info);
 	for (entry = registry.allocations; entry != NULL && !found;
 	    entry = entry->next)
 		if (entry->host && address >= (uintptr_t)entry->host_address &&
@@ -430,4 +460,22 @@ cuda_registry_describe(uint64_t address, cuda_pointer_info *info)
 		}
 	pthread_mutex_unlock(&cuda_registry_lock);
 	return (found);
+}
+
+/* The policy belongs to the whole device allocation. All provider
+ * transfers already complete before returning to the caller. */
+CUresult
+cuda_registry_sync_memops(CUdeviceptr address, int enabled)
+{
+	cuda_allocation *entry;
+	CUresult result = CUDA_ERROR_INVALID_VALUE;
+
+	pthread_mutex_lock(&cuda_registry_lock);
+	entry = device_at_locked(address);
+	if (entry != NULL) {
+		entry->sync_memops = enabled;
+		result = CUDA_SUCCESS;
+	}
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
 }

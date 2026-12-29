@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * The registry, the contexts: the primary context of a device (retain and
- * release), the contexts the caller created, the current context of the
- * thread and the lookup of a context.
+ * release), the contexts the caller created and the lookup of a context.
+ * The bindings of each thread live in cuda_context_stack.c.
  */
 #include <limits.h>
 #include <pthread.h>
@@ -13,10 +13,8 @@
 #include "cuda_internal.h"
 #include "cuda_registry_internal.h"
 
-static __thread CUcontext current_context;
-
-static cuda_device *
-context_lookup(const void *context)
+cuda_device *
+cuda_context_lookup_locked(const void *context)
 {
 	cuda_context *created;
 	unsigned i;
@@ -39,41 +37,6 @@ context_lookup(const void *context)
 			return (NULL);
 		}
 	return (NULL);
-}
-
-/* The context of the calling thread, or null when it has none. */
-struct CUctx_st *
-cuda_current_context(void)
-{
-	CUcontext context = current_context;
-
-	if (context != NULL) {
-		pthread_mutex_lock(&cuda_registry_lock);
-		if (context_lookup(context) == NULL) {
-			current_context = NULL;
-			context = NULL;
-		}
-		pthread_mutex_unlock(&cuda_registry_lock);
-	}
-	return (context);
-}
-
-CUresult
-cuda_registry_current_set(void *context)
-{
-	CUresult result = CUDA_SUCCESS;
-
-	if (context == NULL) {
-		current_context = NULL;
-		return (CUDA_SUCCESS);
-	}
-	pthread_mutex_lock(&cuda_registry_lock);
-	if (context_lookup(context) == NULL)
-		result = CUDA_ERROR_INVALID_CONTEXT;
-	else
-		current_context = context;
-	pthread_mutex_unlock(&cuda_registry_lock);
-	return (result);
 }
 
 static CUresult primary_retain_body(CUcontext *context, cuda_device *device);
@@ -132,6 +95,64 @@ primary_retain_body(CUcontext *context, cuda_device *device)
 	return (result);
 }
 
+/* Reset the retained primary in place. The caller must quiesce users
+ * before reset. Serialize retain, release and reset across teardown. */
+static CUresult
+primary_reset(cuda_device *device)
+{
+	struct CUctx_st *ctx = &device->primary_state;
+	const cuda_mem_ops *ops = device->provider->mem;
+	void *replacement = NULL, *old;
+	CUresult result = CUDA_SUCCESS;
+
+	pthread_mutex_lock(&cuda_registry_lock);
+	while (device->closing)
+		cuda_registry_wait_nocancel(&cuda_registry_idle, &cuda_registry_lock);
+	if (ctx->references == 0) {
+		pthread_mutex_unlock(&cuda_registry_lock);
+		return (CUDA_SUCCESS);
+	}
+	/* Keep the old context usable if opening its replacement fails. */
+	if (ops != NULL)
+		result = ops->context_create(device->physical_index, &replacement);
+	if (result != CUDA_SUCCESS) {
+		pthread_mutex_unlock(&cuda_registry_lock);
+		return (result);
+	}
+	device->closing = 1;
+	old = ctx->provider_context;
+	pthread_mutex_unlock(&cuda_registry_lock);
+	cuda_registry_release_allocations(ctx);
+	if (old != NULL && ops != NULL)
+		result = ops->context_destroy(old);
+	pthread_mutex_lock(&cuda_registry_lock);
+	ctx->provider_context = replacement;
+	ctx->cache_preference = CU_FUNC_CACHE_PREFER_NONE;
+	ctx->default_stream_id = 0;
+	device->closing = 0;
+	pthread_cond_broadcast(&cuda_registry_idle);
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
+}
+
+CUresult
+cuDevicePrimaryCtxReset(CUdevice dev)
+{
+	CUresult result = cuda_registry_result();
+	cuda_device *device;
+	int old;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	device = cuda_registry_get(dev);
+	if (device == NULL)
+		return (CUDA_ERROR_INVALID_DEVICE);
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+	result = primary_reset(device);
+	(void)pthread_setcancelstate(old, &old);
+	return (result);
+}
+
 static CUresult primary_release_body(cuda_device *device);
 
 /* The teardown is not cancelled half way: the device would stay closing. */
@@ -155,16 +176,20 @@ primary_release_body(cuda_device *device)
 	int teardown = 0;
 
 	pthread_mutex_lock(&cuda_registry_lock);
+	while (device->closing)
+		cuda_registry_wait_nocancel(&cuda_registry_idle, &cuda_registry_lock);
 	if (device->primary_state.references == 0) {
 		result = CUDA_ERROR_INVALID_CONTEXT;
 	} else {
 		device->primary_state.references--;
 		if (device->primary_state.references == 0) {
 			device->primary_state.magic = 0;
+			device->primary_state.id = 0;
+			device->primary_state.default_stream_id = 0;
+			device->primary_state.cache_preference = CU_FUNC_CACHE_PREFER_NONE;
 			provider_context = device->primary_state.provider_context;
 			device->primary_state.provider_context = NULL;
-			if (current_context == &device->primary_state)
-				current_context = NULL;
+			cuda_context_unbind_locked(&device->primary_state);
 			device->closing = 1;
 			teardown = 1;
 		}
@@ -194,6 +219,7 @@ cuda_registry_context_create(cuda_device *device, void *provider_context,
     CUcontext *context)
 {
 	cuda_context *entry;
+	CUresult result;
 
 	if (device == NULL || context == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
@@ -207,7 +233,16 @@ cuda_registry_context_create(cuda_device *device, void *provider_context,
 	pthread_mutex_lock(&cuda_registry_lock);
 	entry->next = registry.created;
 	registry.created = entry;
+	/* Publish the handle only after the caller has a new stack frame.
+	 * On failure cuCtxCreate still owns the provider context. */
+	result = cuda_context_push_locked(&entry->state);
+	if (result != CUDA_SUCCESS)
+		registry.created = entry->next;
 	pthread_mutex_unlock(&cuda_registry_lock);
+	if (result != CUDA_SUCCESS) {
+		free(entry);
+		return (result);
+	}
 	*context = &entry->state;
 	return (CUDA_SUCCESS);
 }
@@ -251,8 +286,7 @@ context_destroy_body(CUcontext context)
 	entry->state.provider_context = NULL;
 	entry->state.magic = 0;
 	entry->state.references = 0;
-	if (current_context == context)
-		current_context = NULL;
+	cuda_context_unbind_locked(context);
 	pthread_mutex_unlock(&cuda_registry_lock);
 	/* The allocations go before the provider's context: the provider
 	 * frees the memory it made. */

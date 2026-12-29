@@ -569,7 +569,7 @@ leak_counters_work(void)
 	free(leak);
 }
 
-/* ---- review findings of #2429: image bounds, racing frees, primary ------- */
+/* ---- image bounds, racing frees, primary ------- */
 
 /* cuModuleLoadData takes no length: the text ends at its NUL.  An image that
  * is cut short, or one that begins like a cubin or a fat binary and stops,
@@ -1257,7 +1257,7 @@ fake_cancel_retain_waiting(void)
 	alarm(0);
 }
 
-/* The review findings, all or one by name (a run of one is the red-green
+/* Run the regression cases, all or one by name (a run of one is the red-green
  * evidence of that finding). */
 static unsigned review_ran;
 

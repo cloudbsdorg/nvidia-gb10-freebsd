@@ -29,6 +29,7 @@ typedef struct fake_profile {
 	int pci_domain;
 	int pci_bus;
 	int pci_device;
+	unsigned pci_function;
 	/* Listed profiles are the ones the library advertises; a profile
 	 * reserved for the library's own tests is accepted but not listed. */
 	unsigned listed;
@@ -45,6 +46,8 @@ extern const char *const fake_default_profile;
 /* The profile of a selected device, or null when the index is past the
  * selection. */
 const fake_profile *cuda_fake_selected(unsigned index);
+
+int cuda_fake_uses_host_pages(void);
 
 /* The memory and launch backends of the provider table. */
 extern const cuda_mem_ops cuda_fake_mem_ops;

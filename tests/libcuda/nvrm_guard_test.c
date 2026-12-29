@@ -33,7 +33,7 @@ issetugid(void)
 
 static nvrm_ctx *const fake_ctx = (nvrm_ctx *)(uintptr_t)0x10;
 static nvrm_device *const fake_dev = (nvrm_device *)(uintptr_t)0x20;
-static const nvrm_device_info fake_info;
+static nvrm_device_info fake_info, other_info;
 static unsigned reported;
 
 static int
@@ -58,15 +58,13 @@ static nvrm_device *
 scripted_device(const nvrm_ctx *ctx, unsigned index)
 {
 	(void)ctx;
-	(void)index;
-	return (fake_dev);
+	return (index == 0 ? fake_dev : (nvrm_device *)&other_info);
 }
 
 static const nvrm_device_info *
 scripted_info(const nvrm_device *dev)
 {
-	(void)dev;
-	return (&fake_info);
+	return (dev == fake_dev ? &fake_info : &other_info);
 }
 
 static void
@@ -80,6 +78,8 @@ check_enumerate(void)
 	};
 	unsigned count = 0;
 	char name[64];
+	CUdevice dev = -1;
+	int slot = -1;
 
 	cudaNvrmBindApi(&api);
 	/* A count at the limit is accepted: the control of the refusal. */
@@ -88,6 +88,38 @@ check_enumerate(void)
 	CHECK_EQ(count, NVRM_MAX_GPUS);
 	CHECK_EQ(cuda_nvrm_provider_name(NVRM_MAX_GPUS - 1, name,
 	    sizeof(name)), CUDA_SUCCESS);
+	/* PCI slot and product ID are different fields. */
+	enum { pair_count = 2 };
+	reported = pair_count;
+	other_info.pci_domain.reason = NVRM_R_OS_NOT_REPORTED;
+	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+	fake_info.pci_device.value = UINT16_MAX;
+	CHECK_EQ(cuDeviceGetAttribute(&slot, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID,
+	    0), CUDA_SUCCESS);
+	CHECK_EQ(slot, 0);
+	fake_info.pci_function.reason = NVRM_R_OS_NOT_REPORTED;
+	CHECK_EQ(cuDeviceGetPCIBusId(name, sizeof(name), 0), CUDA_ERROR_NOT_SUPPORTED);
+	CHECK_EQ(cuDeviceGetByPCIBusId(&dev, "00:00"), CUDA_ERROR_NOT_SUPPORTED);
+	fake_info.pci_function.reason = NVRM_R_NONE;
+	fake_info.pci_slot.value = UINT64_MAX;
+	CHECK_EQ(cuDeviceGetPCIBusId(name, sizeof(name), 0), CUDA_ERROR_NOT_SUPPORTED);
+	fake_info.pci_slot.value = 0;
+	CHECK_EQ(cuDeviceGetPCIBusId(name, sizeof(name), 0), CUDA_SUCCESS);
+	CHECK_STR(name, "0000:00:00.0");
+	CHECK_EQ(cuDeviceGetByPCIBusId(&dev, name), CUDA_SUCCESS);
+	CHECK_EQ(dev, 0);
+	CHECK_EQ(cuDeviceGetByPCIBusId(&dev, "02:00"), CUDA_ERROR_INVALID_DEVICE);
+	other_info.pci_domain.reason = NVRM_R_NONE;
+	fake_info.pci_function.reason = NVRM_R_OS_NOT_REPORTED;
+	CHECK_EQ(cuDeviceGetByPCIBusId(&dev, "02:00"), CUDA_ERROR_INVALID_DEVICE);
+	CHECK_EQ(cuDeviceGetByPCIBusId(&dev, name), CUDA_SUCCESS);
+	CHECK_EQ(dev, 1);
+	int access = -1;
+	CHECK_EQ(cuDeviceCanAccessPeer(&access, 0, 1), CUDA_SUCCESS);
+	CHECK_EQ(access, 0);
+	CHECK_EQ(cuDeviceGetP2PAttribute(&access,
+	    CU_DEVICE_P2P_ATTRIBUTE_ACCESS_SUPPORTED, 1, 0), CUDA_SUCCESS);
+	CHECK_EQ(access, 0);
 	/* One above the limit is refused, and nothing of it is kept. */
 	reported = NVRM_MAX_GPUS + 1;
 	count = 0;

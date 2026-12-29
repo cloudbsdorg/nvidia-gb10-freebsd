@@ -2,11 +2,11 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# build-cuda-stage.sh - add the native CUDA files to a test-boot stage (Track #2429, #2426, #2437).
+# build-cuda-stage.sh - add the native CUDA files to a test-boot stage.
 #
 # usage: build-cuda-stage.sh STAGEDIR COMPILER [OBJDIR]
 #   STAGEDIR  a stage built by build-stage-from.sh: it holds SHA256.txt and libnvrm.so.1
-#   COMPILER  the nvptx-compile program built from the Mesa fork (agent/2426-nvptx-compile or later)
+#   COMPILER  the nvptx-compile program built from the Mesa fork
 #   OBJDIR    where libcuda is built (default: a new directory under TMPDIR)
 #
 # It builds libcuda.so.1 from this checkout, builds cuda_mem_probe, cuda_launch_probe and cuda_stream_vmm_probe against it,

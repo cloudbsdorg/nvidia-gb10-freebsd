@@ -26,6 +26,7 @@ const fake_profile fake_profiles[] = {
 		.pci_domain = 0,
 		.pci_bus = 1,
 		.pci_device = 0,
+		.pci_function = 0,
 		.listed = 1
 	},
 	{
@@ -41,9 +42,15 @@ const fake_profile fake_profiles[] = {
 		.pci_domain = 15,
 		.pci_bus = 1,
 		.pci_device = 0,
+		.pci_function = 0,
 		.listed = 1
 	},
 #ifdef CUDA_NATIVE_TESTING
+	/* Each half of this device spans multiple synthetic address steps. */
+	{ .profile = "tiny", .name = "capacity test", .memory = 16 * 1024,
+	    .compute_major = 12, .multiprocessors = 1,
+	    /* Pinned host memory draws from the same pool. */
+	    .integrated = 1 },
 	{
 		.profile = "utf8",
 		.name = "cuda-native fake \xE2\x84\xA2 \xC3\xA9 \xFF "
@@ -58,6 +65,7 @@ const fake_profile fake_profiles[] = {
 		.pci_domain = 0,
 		.pci_bus = 1,
 		.pci_device = 0,
+		.pci_function = 0,
 		.listed = 0
 	}
 #endif

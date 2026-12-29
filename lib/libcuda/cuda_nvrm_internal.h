@@ -12,6 +12,7 @@
 #define CUDA_NATIVE_CUDA_NVRM_INTERNAL_H_
 
 #include <pthread.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -34,8 +35,6 @@ struct cuda_nvrm_device_state {
 typedef struct nvrm_context {
 	nvrm_device *device;
 	nvrm_client *client;
-	/* The bytes this context holds, for the free count of the device. */
-	size_t in_use;
 	/* The compute queue of the context, opened by the first module: the
 	 * modules of a context load from any thread, and the queue is opened
 	 * once (queue_lock). */
@@ -53,9 +52,6 @@ typedef struct nvrm_object {
 	nvrm_mem *memory;
 	uint64_t va;
 	size_t bytes;
-	/* The count of the context that holds the bytes (the virtual memory
-	 * calls give it back), or null. */
-	size_t *in_use;
 } nvrm_object;
 
 /* The calls of libnvrm (cuda_nvrm_calls.c); filled when the provider is
@@ -86,16 +82,22 @@ CUresult cuda_nvrm_compute_wait_idle(nvrm_context *model);
 void cuda_nvrm_sync_context_close(nvrm_context *model);
 /* The device information of one GPU, or null. */
 const nvrm_device_info *cuda_nvrm_device_info(unsigned index);
+/* The capacity of the device memory; the free part is cuda_nvrm_memory.c's. */
+CUresult cuda_nvrm_total_bytes(const nvrm_device_info *info, size_t *total);
 /* Destroy a context: its compute queue, then its RM client. */
 CUresult cuda_nvrm_context_destroy(void *context);
 
 /* The device calls of the provider table (cuda_nvrm_device.c). */
 CUresult cuda_nvrm_provider_enumerate(unsigned *count);
 CUresult cuda_nvrm_provider_name(unsigned index, char *name, int len);
+CUresult cuda_nvrm_provider_pci(unsigned index, struct cuda_pci *id);
 CUresult cuda_nvrm_provider_uuid(unsigned index, CUuuid *uuid);
 CUresult cuda_nvrm_provider_memory(unsigned index, size_t *bytes);
 CUresult cuda_nvrm_provider_attribute(unsigned index,
     CUdevice_attribute attribute, int *value);
+
+/* Whether the GPU exposes the page size used for native VMM allocations. */
+bool cuda_nvrm_vmm_page_supported(const nvrm_list *pages);
 
 /* The memory and launch backends of the provider table. */
 extern const cuda_mem_ops cuda_nvrm_mem_ops;

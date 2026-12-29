@@ -21,10 +21,26 @@
 struct CUmod_st;
 struct CUfunc_st;
 
+/* Read one file from offset zero. The caller owns the descriptor.
+ * The allocator must return storage compatible with free(). */
+CUresult cuda_module_load_fd(CUmodule *module, int fd,
+    void *(*allocate)(size_t));
+
 /* The magic of a module handle and of a function handle.  A handle whose
  * magic does not match is not a handle of this library. */
 #define CUDA_MODULE_MAGIC 0x4d4f4431U
 #define CUDA_FUNCTION_MAGIC 0x46554e31U
+
+/* The module owns the argument storage until unload or a modern launch. */
+typedef struct cuda_legacy_state {
+	unsigned x, y, z, shared;
+	size_t size;
+	unsigned char *params;
+} cuda_legacy_state;
+
+bool cuda_legacy_shared_fits(CUfunction f, unsigned bytes);
+CUresult cuda_legacy_copy(CUfunction handle, int offset, void *src,
+    unsigned bytes, void *(*allocate)(size_t, size_t));
 
 /* One kernel of a module: the handle the caller holds. */
 struct CUfunc_st {
@@ -36,6 +52,7 @@ struct CUfunc_st {
 	 * may ask for (0 when unset) and the carveout it prefers. */
 	int max_dynamic_shared;
 	int carveout;
+	cuda_legacy_state legacy;
 };
 
 /* One loaded module: the PTX that was scanned, the code the compiler made
@@ -51,6 +68,10 @@ struct CUmod_st {
 	unsigned busy;		/* launches in flight */
 	struct CUfunc_st *functions;
 	CUdeviceptr *globals;	/* one device address per module global */
+	CUdeviceptr region;	/* the module data region of the compiler's
+				 * answer, 0 if none; the globals of the answer
+				 * are inside it */
+	size_t region_bytes;
 	struct CUmod_st *next;
 };
 
@@ -58,6 +79,9 @@ struct CUmod_st {
  * when a launch ends: an unload waits for the launches of its module. */
 extern pthread_mutex_t cuda_module_lock;
 extern pthread_cond_t cuda_module_idle;
+
+/* Device architecture as a numeric module target. */
+CUresult cuda_module_device_version(const struct CUctx_st *context, int *version);
 
 /* The launch backend of the context, or null when the provider has none. */
 const cuda_launch_ops *cuda_module_launch(const struct CUctx_st *context);
@@ -105,6 +129,9 @@ void cuda_module_source_free(cuda_module_source *source);
  * and the handles of the functions (cuda_module_build.c). */
 CUresult cuda_module_build(struct CUmod_st *module, const cuda_launch_ops *ops,
     const cuda_module_source *source, cuda_jit_logs *logs);
+
+CUresult cuda_graph_check_launch(CUcontext context, const cuda_ptx_entry *entry,
+    const CUDA_KERNEL_NODE_PARAMS *params);
 
 /* The parameters of a launch, packed (cuda_module_params.c). */
 CUresult cuda_module_pack_params(const cuda_ptx_entry *entry,

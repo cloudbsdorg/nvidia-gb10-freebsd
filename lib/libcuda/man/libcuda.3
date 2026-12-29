@@ -19,16 +19,33 @@ libcuda
 .Ft CUresult
 .Fn cuDeviceGet "CUdevice *device" "int ordinal"
 .Ft CUresult
+.Fn cuDeviceGetPCIBusId "char *pciBusId" "int len" "CUdevice dev"
+.Ft CUresult
+.Fn cuDeviceGetByPCIBusId "CUdevice *device" "const char *pciBusId"
+.Ft CUresult
+.Fn cuDeviceCanAccessPeer "int *canAccessPeer" "CUdevice dev" "CUdevice peerDev"
+.Ft CUresult
+.Fn cuDeviceGetP2PAttribute "int *value" "CUdevice_P2PAttribute attrib" "CUdevice srcDevice" "CUdevice dstDevice"
+.Ft CUresult
 .Fn cuDeviceGetName "char *name" "int len" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceGetUuid "CUuuid *uuid" "CUdevice dev"
+.Fn cuDeviceGetUuid_v2 "CUuuid *uuid" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceTotalMem "size_t *bytes" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceGetAttribute "int *pi" "CUdevice_attribute attrib" "CUdevice dev"
 .Ft CUresult
+.Fn cuDevicePrimaryCtxSetFlags "CUdevice dev" "unsigned int flags"
+.Fn cuDevicePrimaryCtxGetState "CUdevice dev" "unsigned int *flags" "int *active"
+.Ft CUresult
+.Fn cuCtxPushCurrent "CUcontext ctx"
+.Ft CUresult
+.Fn cuCtxPopCurrent "CUcontext *pctx"
+.Ft CUresult
 .Fn cuDevicePrimaryCtxRetain "CUcontext *pctx" "CUdevice dev"
 .Ft CUresult
+.Fn cuDevicePrimaryCtxReset "CUdevice dev"
 .Fn cuDevicePrimaryCtxRelease "CUdevice dev"
 .Ft CUresult
 .Fn cuCtxGetCurrent "CUcontext *pctx"
@@ -36,13 +53,33 @@ libcuda
 .Fn cuCtxSetCurrent "CUcontext ctx"
 .Ft CUresult
 .Fn cuCtxGetDevice "CUdevice *device"
+.Fn cuCtxSetFlags "unsigned int flags"
+.Fn cuCtxGetSharedMemConfig "CUsharedconfig *pConfig"
+.Fn cuCtxSetSharedMemConfig "CUsharedconfig config"
+.Fn cuFuncSetSharedMemConfig "CUfunction hfunc" "CUsharedconfig config"
+.Fn cuFuncSetCacheConfig "CUfunction hfunc" "CUfunc_cache config"
+.Fn cuCtxGetCacheConfig "CUfunc_cache *pconfig"
+.Fn cuCtxSetCacheConfig "CUfunc_cache config"
+.Fn cuCtxGetFlags "unsigned int *flags"
+.Fn cuCtxGetApiVersion "CUcontext ctx" "unsigned int *version"
+.Fn cuCtxGetId "CUcontext ctx" "unsigned long long *ctxId"
 .Ft CUresult
+.Fn cuDeviceGetExecAffinitySupport "int *supported" "CUexecAffinityType type" "CUdevice dev"
+.Fn cuCtxGetExecAffinity "CUexecAffinityParam *affinity" "CUexecAffinityType type"
+.Fn cuCtxCreate_v3 "CUcontext *pctx" "CUexecAffinityParam *params" "int count" "unsigned int flags" "CUdevice dev"
 .Fn cuCtxCreate "CUcontext *pctx" "unsigned int flags" "CUdevice dev"
 .Ft CUresult
 .Fn cuCtxDestroy "CUcontext ctx"
 .Ft CUresult
 .Fn cuCtxSynchronize void
 .Ft CUresult
+.Fo cuMemAllocPitch
+.Fa "CUdeviceptr *dptr"
+.Fa "size_t *pPitch"
+.Fa "size_t WidthInBytes"
+.Fa "size_t Height"
+.Fa "unsigned int ElementSizeBytes"
+.Fc
 .Fn cuMemAlloc "CUdeviceptr *dptr" "size_t bytesize"
 .Ft CUresult
 .Fn cuMemFree "CUdeviceptr dptr"
@@ -63,20 +100,94 @@ libcuda
 .Ft CUresult
 .Fn cuMemsetD32 "CUdeviceptr dstDevice" "unsigned int ui" "size_t N"
 .Ft CUresult
+.Fn cuMemGetAddressRange "CUdeviceptr *pbase" "size_t *psize" "CUdeviceptr dptr"
+.Ft CUresult
+.Fn cuMemHostGetFlags "unsigned int *pFlags" "void *p"
+.Fn cuMemcpy "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount"
+.Fn cuMemHostGetDevicePointer "CUdeviceptr *pdptr" "void *p" "unsigned int Flags"
+.Ft CUresult
 .Fn cuMemGetInfo "size_t *free" "size_t *total"
 .Ft CUresult
+.Fn cuModuleLoad "CUmodule *module" "const char *fname"
+.Fn cuModuleLoadFatBinary "CUmodule *module" "const void *fatCubin"
 .Fn cuModuleLoadData "CUmodule *module" "const void *image"
 .Ft CUresult
 .Fn cuModuleLoadDataEx "CUmodule *module" "const void *image" "unsigned int numOptions" "CUjit_option *options" "void **optionValues"
 .Ft CUresult
 .Fn cuModuleUnload "CUmodule hmod"
 .Ft CUresult
+.Fn cuModuleEnumerateFunctions "CUfunction *functions" "unsigned int numFunctions" "CUmodule mod"
+.Ft CUresult
+.Fn cuFuncIsLoaded "CUfunctionLoadingState *state" "CUfunction function"
+.Ft CUresult
+.Fn cuModuleGetFunctionCount "unsigned int *count" "CUmodule mod"
+.Ft CUresult
+.Fn cuFuncGetModule "CUmodule *module" "CUfunction function"
+.Fn cuModuleGetLoadingMode "CUmoduleLoadingMode *mode"
+.Fn cuFuncLoad "CUfunction function"
+.Fn cuFuncGetName "const char **name" "CUfunction func"
+.Fo cuFuncGetParamInfo
+.Fa "CUfunction func"
+.Fa "size_t paramIndex"
+.Fa "size_t *paramOffset"
+.Fa "size_t *paramSize"
+.Fc
+.Ft CUresult
 .Fn cuModuleGetFunction "CUfunction *hfunc" "CUmodule hmod" "const char *name"
 .Ft CUresult
 .Fn cuModuleGetGlobal "CUdeviceptr *dptr" "size_t *bytes" "CUmodule hmod" "const char *name"
 .Ft CUresult
+.Fn cuParamSetSize "CUfunction f" "unsigned int bytes"
+.Ft CUresult
+.Fn cuParamSeti "CUfunction f" "int offset" "unsigned int value"
+.Ft CUresult
+.Fn cuParamSetf "CUfunction f" "int offset" "float value"
+.Ft CUresult
+.Fn cuParamSetv "CUfunction f" "int offset" "void *src" "unsigned int bytes"
+.Ft CUresult
+.Fn cuFuncSetBlockShape "CUfunction f" "int x" "int y" "int z"
+.Ft CUresult
+.Fn cuFuncSetSharedSize "CUfunction f" "unsigned int bytes"
+.Ft CUresult
+.Fn cuLaunch "CUfunction f"
+.Ft CUresult
+.Fn cuLaunchGrid "CUfunction f" "int width" "int height"
+.Ft CUresult
+.Fn cuProfilerStart void
+.Ft CUresult
+.Fn cuProfilerStop void
+.Ft CUresult
+.Fn cudaNativeProfileLaunchCount "unsigned long long *count"
+.Ft CUresult
 .Fn cuLaunchKernel "CUfunction f" "unsigned int gridDimX" "unsigned int gridDimY" "unsigned int gridDimZ" "unsigned int blockDimX" "unsigned int blockDimY" "unsigned int blockDimZ" "unsigned int sharedMemBytes" "CUstream hStream" "void **kernelParams" "void **extra"
 .Ft CUresult
+.Fn cuGraphCreate "CUgraph *graph" "unsigned int flags"
+.Fn cuGraphDestroy "CUgraph graph"
+.Fn cuGraphAddEmptyNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *dependencies" "size_t count"
+.Fn cuGraphAddDependencies "CUgraph graph" "const CUgraphNode *from" "const CUgraphNode *to" "size_t count"
+.Fn cuGraphRemoveDependencies "CUgraph graph" "const CUgraphNode *from" "const CUgraphNode *to" "size_t count"
+.Fn cuGraphGetEdges "CUgraph graph" "CUgraphNode *from" "CUgraphNode *to" "size_t *count"
+.Fn cuGraphAddHostNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *dependencies" "size_t count" "const CUDA_HOST_NODE_PARAMS *params"
+.Fn cuGraphInstantiateWithFlags "CUgraphExec *out" "CUgraph graph" "unsigned long long flags"
+.Fn cuGraphExecDestroy "CUgraphExec exec"
+.Fn cuGraphLaunch "CUgraphExec exec" "CUstream stream"
+.Fn cuGraphUpload "CUgraphExec exec" "CUstream stream"
+.Fn cuGraphAddMemcpyNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "const CUDA_MEMCPY3D *params" "CUcontext ctx"
+.Fn cuGraphAddMemsetNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "const CUDA_MEMSET_NODE_PARAMS *params" "CUcontext ctx"
+.Fn cuGraphAddEventRecordNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUevent event"
+.Fn cuGraphAddEventWaitNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUevent event"
+.Fn cuDeviceGetGraphMemAttribute "CUdevice device" "CUgraphMem_attribute attr" "void *value"
+.Fn cuDeviceSetGraphMemAttribute "CUdevice device" "CUgraphMem_attribute attr" "void *value"
+.Fn cuDeviceGraphMemTrim "CUdevice device"
+.Fn cuGraphAddKernelNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "const CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphKernelNodeGetParams "CUgraphNode node" "CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphKernelNodeSetParams "CUgraphNode node" "const CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphExecKernelNodeSetParams "CUgraphExec exec" "CUgraphNode node" "const CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphClone "CUgraph *out" "CUgraph original"
+.Fn cuGraphDebugDotPrint "CUgraph graph" "const char *path" "unsigned int flags"
+.Fn cuGraphAddChildGraphNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUgraph child"
+.Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
+.Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
 .Ft CUresult
 .Fn cuStreamCreateWithPriority "CUstream *phStream" "unsigned int flags" "int priority"
@@ -85,6 +196,11 @@ libcuda
 .Ft CUresult
 .Fn cuStreamSynchronize "CUstream hStream"
 .Ft CUresult
+.Fn cuStreamGetId "CUstream hStream" "unsigned long long *streamId"
+.Fn cuStreamIsCapturing "CUstream hStream" "CUstreamCaptureStatus *captureStatus"
+.Fn cuStreamGetCtx "CUstream hStream" "CUcontext *pctx"
+.Fn cuStreamGetFlags "CUstream hStream" "unsigned int *flags"
+.Fn cuStreamGetPriority "CUstream hStream" "int *priority"
 .Fn cuStreamQuery "CUstream hStream"
 .Ft CUresult
 .Fn cuStreamWaitEvent "CUstream hStream" "CUevent hEvent" "unsigned int flags"
@@ -95,6 +211,8 @@ libcuda
 .Ft CUresult
 .Fn cuEventDestroy "CUevent hEvent"
 .Ft CUresult
+.Fn cuThreadExchangeStreamCaptureMode "CUstreamCaptureMode *mode"
+.Fn cuEventRecordWithFlags "CUevent hEvent" "CUstream hStream" "unsigned int flags"
 .Fn cuEventRecord "CUevent hEvent" "CUstream hStream"
 .Ft CUresult
 .Fn cuEventSynchronize "CUevent hEvent"
@@ -113,12 +231,30 @@ libcuda
 .Ft CUresult
 .Fn cuMemRelease "CUmemGenericAllocationHandle handle"
 .Ft CUresult
+.Fn cuMemGetAllocationPropertiesFromHandle "CUmemAllocationProp *prop" "CUmemGenericAllocationHandle handle"
+.Ft CUresult
+.Fn cuMemRetainAllocationHandle "CUmemGenericAllocationHandle *handle" "void *addr"
+.Ft CUresult
 .Fn cuMemMap "CUdeviceptr ptr" "size_t size" "size_t offset" "CUmemGenericAllocationHandle handle" "unsigned long long flags"
 .Ft CUresult
 .Fn cuMemUnmap "CUdeviceptr ptr" "size_t size"
 .Ft CUresult
+.Fn cuMemGetAccess "unsigned long long *flags" "const CUmemLocation *location" "CUdeviceptr ptr"
 .Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
 .Ft CUresult
+.Fn cuPointerSetAttribute "const void *value" "CUpointer_attribute attribute" "CUdeviceptr ptr"
+.Fn cuMemcpyHtoA "CUarray dst" "size_t offset" "const void *src" "size_t bytes"
+.Fn cuMemcpyAtoH "void *dst" "CUarray src" "size_t offset" "size_t bytes"
+.Fn cuMemcpyDtoA "CUarray dst" "size_t offset" "CUdeviceptr src" "size_t bytes"
+.Fn cuMemcpyAtoD "CUdeviceptr dst" "CUarray src" "size_t offset" "size_t bytes"
+.Fn cuMemcpyAtoA "CUarray dst" "size_t dstOffset" "CUarray src" "size_t srcOffset" "size_t bytes"
+.Fn cuMipmappedArrayCreate "CUmipmappedArray *out" "const CUDA_ARRAY3D_DESCRIPTOR *desc" "unsigned int levels"
+.Fn cuMipmappedArrayGetLevel "CUarray *out" "CUmipmappedArray mip" "unsigned int level"
+.Fn cuMipmappedArrayDestroy "CUmipmappedArray mip"
+.Fn cuArrayCreate "CUarray *out" "const CUDA_ARRAY_DESCRIPTOR *desc"
+.Fn cuArray3DCreate "CUarray *out" "const CUDA_ARRAY3D_DESCRIPTOR *desc"
+.Fn cuArrayGetDescriptor "CUDA_ARRAY_DESCRIPTOR *desc" "CUarray handle"
+.Fn cuArrayDestroy "CUarray handle"
 .Fn cuPointerGetAttribute "void *data" "CUpointer_attribute attribute" "CUdeviceptr ptr"
 .Ft CUresult
 .Fn cuPointerGetAttributes "unsigned int numAttributes" "CUpointer_attribute *attributes" "void **data" "CUdeviceptr ptr"
@@ -133,9 +269,28 @@ libcuda
 .Ft CUresult
 .Fn cuMemcpyDtoDAsync "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemcpy3DPeerAsync "const CUDA_MEMCPY3D_PEER *pCopy" "CUstream stream"
+.Fn cuMemcpyPeerAsync "CUdeviceptr dstDevice" "CUcontext dstContext" "CUdeviceptr srcDevice" "CUcontext srcContext" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpy2D "const CUDA_MEMCPY2D *pCopy"
+.Fn cuMemcpy2DUnaligned "const CUDA_MEMCPY2D *pCopy"
+.Fn cuMemcpy3D "const CUDA_MEMCPY3D *pCopy"
+.Fn cuMemcpy2DAsync "const CUDA_MEMCPY2D *pCopy" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpy3DAsync "const CUDA_MEMCPY3D *pCopy" "CUstream hStream"
+.Ft CUresult
 .Fn cuMemcpyAsync "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemsetD2D8 "CUdeviceptr dst" "size_t pitch" "unsigned char value" "size_t width" "size_t height"
+.Fn cuMemsetD2D8Async "CUdeviceptr dst" "size_t pitch" "unsigned char value" "size_t width" "size_t height" "CUstream stream"
+.Fn cuMemsetD2D16 "CUdeviceptr dst" "size_t pitch" "unsigned short value" "size_t width" "size_t height"
+.Fn cuMemsetD2D16Async "CUdeviceptr dst" "size_t pitch" "unsigned short value" "size_t width" "size_t height" "CUstream stream"
+.Fn cuMemsetD2D32 "CUdeviceptr dst" "size_t pitch" "unsigned int value" "size_t width" "size_t height"
+.Fn cuMemsetD2D32Async "CUdeviceptr dst" "size_t pitch" "unsigned int value" "size_t width" "size_t height" "CUstream stream"
+.Fn cuMemsetD16 "CUdeviceptr dstDevice" "unsigned short us" "size_t N"
+.Fn cuMemsetD16Async "CUdeviceptr dstDevice" "unsigned short us" "size_t N" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD32Async "CUdeviceptr dstDevice" "unsigned int ui" "size_t N" "CUstream hStream"
 .Ft CUresult
@@ -145,6 +300,12 @@ libcuda
 .Ft CUresult
 .Fn cuLaunchKernelEx "const CUlaunchConfig *config" "CUfunction f" "void **kernelParams" "void **extra"
 .Ft CUresult
+.Fo cuOccupancyAvailableDynamicSMemPerBlock
+.Fa "size_t *dynamicSmemSize"
+.Fa "CUfunction func"
+.Fa "int numBlocks"
+.Fa "int blockSize"
+.Fc
 .Fn cuOccupancyMaxActiveBlocksPerMultiprocessor "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize"
 .Ft CUresult
 .Fn cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize" "unsigned int flags"
@@ -189,7 +350,9 @@ libcuda
 .Sh DESCRIPTION
 The
 .Nm
-library provides a small, native FreeBSD subset of the CUDA Driver API.
+library provides a small, native
+.Fx
+subset of the CUDA Driver API.
 It uses neither the Linux compatibility layer nor NVIDIA's CUDA libraries.
 The public header is
 .In cuda.h .
@@ -201,12 +364,79 @@ The C declarations are also enclosed in C++ linkage guards.
 All exported functions have the provisional symbol version
 .Dv CUDA_1.0 .
 .Pp
+.Fn cuDeviceGetPCIBusId
+prints the PCI address of a visible device in lowercase hexadecimal
+using the format
+.Li domain:bus:slot.function .
+A buffer shorter than 13 bytes including the terminator returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuDeviceGetByPCIBusId
+accepts hexadecimal input in either case.
+The domain and function are optional and default to zero.
+An unmatched address returns
+.Dv CUDA_ERROR_INVALID_DEVICE
+if any visible device reports its location or the visible list is empty.
+If no visible device can report its location, use ordinal enumeration after
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Pp
+.Fn cuDeviceCanAccessPeer
+returns zero even for a device paired with itself.
+.Fn cuDeviceGetP2PAttribute
+requires distinct devices and returns
+.Dv CUDA_ERROR_INVALID_DEVICE
+for a self pair.
+Neither provider supports direct peer mappings or peer atomics.
+All device pairs have equal performance rank zero.
+.Pp
+.Fn cuModuleGetLoadingMode
+reports
+.Dv CU_MODULE_EAGER_LOADING
+because the loader builds the entire function table before returning.
+.Fn cuFuncLoad
+validates that the function belongs to a loaded module of the current
+context.
+The module loader has already prepared its code, so repeated calls
+require no further compilation.
+.Fn cuFuncGetName
+returns the entry name, owned by the module until unload.
+.Fn cuFuncGetParamInfo
+reports a zero-based parameter's byte offset and size in the launch buffer.
+The offset includes alignment padding before the parameter.
+The size output is optional.
+.Pp
+.Fn cuModuleGetFunctionCount
+counts the kernel entries in a loaded module.
+.Fn cuFuncGetModule
+returns the module that owns a kernel handle.
+After module unload,
+.Fn cuModuleGetFunctionCount
+and
+.Fn cuFuncGetModule
+reject the invalidated handles.
+.Pp
+.Fn cuModuleEnumerateFunctions
+writes up to the supplied capacity in module order, leaving unused slots alone.
+A short buffer receives a prefix and the call still returns
+.Dv CUDA_SUCCESS
+without a count or truncation indicator.
+To enumerate every function, obtain the capacity first with
+.Fn cuModuleGetFunctionCount .
+.Fn cuFuncIsLoaded
+reports
+.Dv CU_FUNCTION_LOADING_STATE_LOADED
+for every live function because publication is eager.
+Both calls require a non-null output and the owning context to be current.
+They leave the output unchanged on error.
+Unloading the module invalidates its handles.
+.Pp
 The calls that reach the real GPU are the ones of the nvrm provider: the
 device queries
 .Fn cuDeviceGetCount ,
 .Fn cuDeviceGet ,
 .Fn cuDeviceGetName ,
 .Fn cuDeviceGetUuid ,
+.Fn cuDeviceGetPCIBusId ,
+.Fn cuDeviceGetByPCIBusId ,
 .Fn cuDeviceTotalMem
 and
 .Fn cuDeviceGetAttribute ;
@@ -231,7 +461,10 @@ the fills
 .Fn cuMemsetD8
 and
 .Fn cuMemsetD32 ;
-the memory query
+the memory queries
+.Fn cuMemGetAddressRange ,
+.Fn cuMemHostGetDevicePointer
+and
 .Fn cuMemGetInfo ;
 and the modules and kernel launches
 .Fn cuModuleLoadData ,
@@ -272,8 +505,10 @@ and the pointer, registered memory and stream copy calls
 .Fn cuMemcpyHtoDAsync ,
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyPeerAsync ,
 .Fn cuMemcpyAsync ,
-.Fn cuMemsetD8Async
+.Fn cuMemsetD8Async ,
+.Fn cuMemsetD16Async
 and
 .Fn cuMemsetD32Async ;
 and the kernel calls
@@ -347,11 +582,10 @@ An unknown or empty profile is an invalid value.
 Fake names, UUIDs, memory sizes, and attributes are test data, not hardware
 measurements.
 .Pp
-The nvrm provider reports what the resource manager reports, and nothing
-else: a name it does not have is a generation with the board decorators the
-manager names, the UUID is the one the manager reports, the size of the
-video memory is the one the manager reports, and an attribute the manager
-does not report stays unavailable.
+The nvrm provider uses the resource manager's device name when available.
+Otherwise it uses the generation and any board decorators.
+The UUID comes from the resource manager.
+An attribute the manager does not report stays unavailable.
 Every such attribute returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 and leaves the destination unchanged.
@@ -498,6 +732,15 @@ Without a filter the visible set is every provider device, so a provider that
 reports more devices than the limit is an invalid value.
 A visibility list that selects more devices than the limit is an invalid value
 too, and not a silently shortened list.
+.Pp
+The PCI device ID is the slot within the bus.
+The native provider reports the warp width and the block thread limit used
+by the launch implementation.
+Its base shared-memory limit is capped at the default CUDA block limit
+when the device's family reports a shared-memory limit.
+The cooperative launch attribute is zero because the native provider has
+no cooperative launch support.
+.Pp
 .Fn cuDeviceGetName
 always terminates the destination and truncates a name to fit.
 .Fn cuDeviceTotalMem
@@ -532,19 +775,87 @@ reports zero.
 .Dv CUDA_ERROR_NO_DEVICE
 is not returned for an empty device set.
 MIG selectors are not implemented.
+.Fn cuDeviceGetUuid_v2
+returns the same physical device identifier as
+.Fn cuDeviceGetUuid
+on these providers.
 .Ss Context state
+.Fn cuCtxGetApiVersion
+reports the context ABI version 3020 for the size_t interfaces.
+.Fn cuCtxGetId
+returns a process-local identifier that remains unique across context
+destruction and primary context recreation.
+Both calls accept a null context to query the current thread binding.
+A missing binding or inactive handle returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+.Pp
+.Fn cuDevicePrimaryCtxGetState
+reports whether the primary context has any retained references, even
+when it is not current.
+It returns the automatic scheduling flags without retaining the context.
+.Fn cuCtxSetFlags
+accepts automatic scheduling on the current context.
+Other recognized policies return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Fn cuCtxGetSharedMemConfig
+reports fixed four-byte shared memory banks on supported devices.
+.Fn cuCtxSetSharedMemConfig
+and
+.Fn cuFuncSetSharedMemConfig
+accept the legacy default, four-byte and eight-byte preferences.
+The bank width remains fixed.
+.Pp
+.Fn cuCtxSetCacheConfig
+stores a preference for the current context, initially no preference.
+.Fn cuCtxGetCacheConfig
+reads that hint.
+.Fn cuFuncSetCacheConfig
+maps the kernel preference to the native shared memory carveout hint.
+Equal preference requests half, while no preference restores the default.
+Changing a kernel hint leaves the context preference alone.
+The providers do not reconfigure the hardware cache partition.
+.Pp
+.Fn cuCtxGetFlags
+reports the flags of the calling thread's current context or returns
+.Dv CUDA_ERROR_INVALID_CONTEXT
+if there is none.
+.Pp
+.Fn cuDevicePrimaryCtxSetFlags
+selects the automatic scheduling policy before the first retain.
+An active primary context returns
+.Dv CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE .
+Unknown bits or conflicting schedules return
+.Dv CUDA_ERROR_INVALID_VALUE .
+Other recognized policies return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Pp
 .Fn cuDevicePrimaryCtxRetain
 retains one reference-counted primary context per physical device.
 Retaining an already active primary context returns the same handle.
 It does not make that context current.
+.Fn cuDevicePrimaryCtxReset
+discards resources of the device's primary context without consuming
+references or changing thread bindings.
+Callers must ensure no other thread is using those resources during reset.
+A failed replacement leaves the original context intact.
 .Fn cuDevicePrimaryCtxRelease
 releases one reference; releasing an inactive primary context returns
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 The final release invalidates the handle, which may be reused by a later retain.
 .Pp
-The current context is per thread and initially null.
+Each thread starts with an empty context stack.
+.Fn cuCtxPushCurrent
+makes an active context current, saving the previous binding.
+.Fn cuCtxPopCurrent
+returns the top handle and restores the previous binding.
+An empty stack returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
 .Fn cuCtxSetCurrent
-accepts null or an active primary context owned by this library.
+replaces the top binding or creates the first one on an empty stack.
+A null argument removes the top binding if present.
+Binding a context adds no reference.
+Destroying a context or releasing the last primary reference removes every
+binding of that context, including saved bindings in other threads.
 .Fn cuCtxGetCurrent
 returns the calling thread's current handle.
 .Fn cuCtxGetDevice
@@ -553,8 +864,19 @@ returns the visible ordinal associated with that handle, or
 when no active context is current.
 These calls manage user-space state only; they do not submit GPU work.
 .Ss Contexts and memory
+.Fn cuDeviceGetExecAffinitySupport
+reports zero for multiprocessor partitioning.
+.Fn cuCtxGetExecAffinity
+returns the current device's full multiprocessor count.
+.Fn cuCtxCreate_v3
+uses ordinary context creation with an empty parameter list.
+An explicit multiprocessor reservation returns
+.Dv CUDA_ERROR_UNSUPPORTED_EXEC_AFFINITY
+and leaves the context stack unchanged.
+.Pp
 .Fn cuCtxCreate
-creates a context for a device and returns its handle.
+creates a context for a device and pushes it onto the calling thread's stack.
+Popping it restores the previous current context.
 Only
 .Dv CU_CTX_SCHED_AUTO
 is implemented: this library submits no work to the GPU, so a schedule has
@@ -594,6 +916,10 @@ when it has none.
 .Pp
 The memory calls need a current context; without one they return
 .Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemAllocPitch
+rounds the width up to a warp of 4, 8 or 16 byte elements and returns
+the resulting row stride in bytes.
+The allocation includes the padding of the last row.
 .Fn cuMemAlloc
 allocates memory in the video memory of the device of the current context.
 .Fn cuMemAllocHost
@@ -601,12 +927,25 @@ and
 .Fn cuMemHostAlloc
 allocate system memory the caller writes to with ordinary stores.
 .Fn cuMemHostAlloc
-implements no flag: portable, device-mapped, write-combining and
-cache-mapped host memory are not implemented, and a flag returns
+accepts only zero flags.
+Requesting any allocation flag returns
 .Dv CUDA_ERROR_NOT_SUPPORTED .
 The device pointer of an allocation is the address the GPU knows the memory
 by: for the nvrm provider it is a range of the address space of the RM
 client of the context.
+.Fn cuMemHostGetDevicePointer
+returns the corresponding device address of a byte in a host allocation
+of this context.
+Flags must be zero.
+A registered range has no device mapping and returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuMemGetAddressRange
+accepts any byte of a live
+.Fn cuMemAlloc
+allocation of this context and reports the base address and size in bytes.
+Either output may be null.
+A host allocation, module global or virtual memory mapping returns
+.Dv CUDA_ERROR_INVALID_VALUE .
 .Fn cuMemFree
 and
 .Fn cuMemFreeHost
@@ -630,8 +969,14 @@ fills a range of bytes and
 fills a range of 32-bit elements, the count of elements being the count of
 the call.
 .Fn cuMemGetInfo
-reports the size of the video memory of the device of the current context
-and what this library's own allocations hold of it.
+reports free and total bytes for the device of the current context.
+For dedicated video memory the native provider returns the resource
+manager's device-wide live free count, accounting for all clients.
+For an SoC with zero dedicated memory, both this call and
+.Fn cuDeviceTotalMem
+use the physical pages managed by FreeBSD as total capacity.
+Free bytes are a snapshot of system-wide free pages, excluding swap.
+Other clients can change this value at any time.
 .Pp
 Several threads may use one context and its memory, as long as no thread
 releases or destroys the context while another is using it.
@@ -667,6 +1012,25 @@ gives a valid one again.
 .Ss Modules and kernel launches
 A module is PTX text or a cuda-native cubin
 .Pq see Xr nvptxas 5 .
+.Fn cuModuleLoad
+reads PTX or a native cubin from a regular file.
+It checks the declared cubin length against the file size.
+A missing file returns
+.Dv CUDA_ERROR_FILE_NOT_FOUND .
+An empty file or a truncated native cubin returns
+.Dv CUDA_ERROR_INVALID_IMAGE .
+.Pp
+.Fn cuModuleLoadFatBinary
+loads a cuda-native OffloadBinary container embedded in a loaded object.
+It bounds the read by the containing segment and checks member digests.
+An exact native cubin takes priority over compatible PTX.
+The highest compatible PTX target is selected for compilation.
+Architecture suffixes require an exact numeric match.
+An unbounded pointer or malformed image returns
+.Dv CUDA_ERROR_INVALID_IMAGE .
+A container without a compatible member returns
+.Dv CUDA_ERROR_NO_BINARY_FOR_GPU .
+.Pp
 .Fn cuModuleLoadData
 and
 .Fn cuModuleLoadDataEx
@@ -698,13 +1062,47 @@ The library scans the PTX for the kernels, the layout of the parameters of
 each kernel and the globals of the module.
 The parameters are laid out as the PTX ISA says: each at the next offset
 that is a multiple of its alignment.
-The globals are device memory of the context, zeroed at load and owned by the
+The globals are device memory of the context, initialized at load and owned by the
 module: freeing one with
 .Fn cuMemFree
 fails;
 .Fn cuModuleGetGlobal
 returns the address and the size.
-A global with an initializer is not supported yet.
+The module loader accepts integer and floating-point literals for scalar
+and one-dimensional array definitions in
+.Li .global
+and
+.Li .const .
+It infers an omitted array extent from the list of initial values.
+Any remaining elements start at zero.
+Symbolic addresses and constant expressions are unsupported.
+With a compiler whose answer describes the module data region: one device allocation that
+holds every
+.Li .global
+object of the module, with the values the PTX gave them (zeros for the
+others), whose address the code reads from constant buffer 0 at every launch,
+a global with an initializer takes its values from the answer.
+The module's own values are written into that region when the answer has none.
+The globals of such a module are inside that allocation, and the module owns
+it.
+The values of a
+.Li .const
+object are constant data of the answer, which every kernel of the module
+binds as constant buffer 1; such a global has no memory of its own, and
+.Fn cuModuleGetGlobal
+refuses it with
+.Dv CUDA_ERROR_NOT_SUPPORTED
+for a module that runs compiled code.
+A module whose
+.Li .global
+object has values and whose answer has no module data is refused with
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+A module whose
+.Li .global
+object has no values and is not one of the objects of an answer that has a
+region is refused with
+.Dv CUDA_ERROR_INVALID_IMAGE ,
+for such an answer holds every such object.
 .Pp
 A provider that runs compiled code gets the code from a helper program, the
 PTX compiler of the Mesa fork (PTX to NIR to NAK).
@@ -721,6 +1119,76 @@ Without it a module load returns
 .Dv CUDA_ERROR_JIT_COMPILER_NOT_FOUND .
 The fake provider needs no compiler, and a launch on it succeeds and runs
 nothing: device memory is unchanged unless a test installs an executor.
+.Pp
+.Fn cuLaunch
+submits one block and
+.Fn cuLaunchGrid
+submits a grid of blocks on the default stream.
+Both width and height must be positive and within the device grid limits.
+A zero height, for example, returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+Set the block shape and dynamic shared bytes with
+.Fn cuFuncSetBlockShape
+and
+.Fn cuFuncSetSharedSize .
+Use
+.Fn cuParamSeti ,
+.Fn cuParamSetf
+or
+.Fn cuParamSetv
+to copy values at byte offsets within the kernel parameter layout.
+.Fn cuParamSetSize
+sets the total size, including any trailing padding.
+For kernels with parameters, supply both the argument data and the total
+before launch or the call
+returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+By default, static and dynamic shared bytes together must fit within
+.Dv CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK .
+A positive
+.Dv CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES
+override limits the dynamic portion separately.
+Exceeding the applicable limit in
+.Fn cuFuncSetSharedSize
+returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+If lowering the limit causes
+.Dv CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES ,
+reduce the dynamic size with
+.Fn cuFuncSetSharedSize
+before launching again.
+The settings persist per function until module unload or dispatch by
+.Fn cuLaunchKernel .
+Reconfigure after dispatch even if the provider reports a launch failure.
+A request rejected before dispatch leaves the settings intact.
+.Pp
+.Fn cuProfilerStart
+and
+.Fn cuProfilerStop
+enable and disable kernel submission counting for the current context.
+Repeated calls leave the collection state unchanged.
+.Fn cudaNativeProfileLaunchCount
+reads only the calling thread's current context.
+It returns the cumulative number of launches submitted to the provider
+while collection was enabled, including submissions that later failed.
+The counter saturates at
+.Dv ULLONG_MAX .
+Collection starts disabled.
+Reset and final release clear the counter and disable collection.
+This native profiler measures submissions only.
+For
+.Dv CUDA_ERROR_NOT_INITIALIZED ,
+call
+.Fn cuInit
+first.
+For
+.Dv CUDA_ERROR_INVALID_CONTEXT ,
+wait for any primary reset to finish and make a live context current
+on the calling thread.
+Before checking initialization or context, the query rejects a null
+count pointer with
+.Dv CUDA_ERROR_INVALID_VALUE .
+Provide writable storage for the result.
 .Pp
 .Fn cuLaunchKernel
 packs the parameters of
@@ -760,6 +1228,83 @@ The nvrm provider hands the launch to the compute interface of libnvrm; where
 libnvrm has none, a module load returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 with that reason.
+.Ss Graphs
+.Fn cuDeviceGetGraphMemAttribute
+reports zero current and peak device bytes used and reserved by graphs.
+Snapshots live on the host and reference caller-owned buffers.
+.Fn cuDeviceSetGraphMemAttribute
+allows resetting the two peaks to zero.
+.Fn cuDeviceGraphMemTrim
+has no graph-owned device pages to release.
+.Pp
+.Fn cuGraphCreate
+creates an empty graph with zero flags and needs no current context.
+.Fn cuGraphAddEmptyNode
+copies a list of distinct dependencies from the same graph.
+.Fn cuGraphAddDependencies
+and
+.Fn cuGraphRemoveDependencies
+validate the entire batch before changing any dependency.
+Both endpoints must belong to the graph.
+.Fn cuGraphGetEdges
+counts edges when both arrays are null.
+Otherwise it returns paired endpoints and clears unused slots.
+.Fn cuGraphAddChildGraphNode
+takes a private snapshot of an acyclic child graph.
+Later edits or destruction of the source leave that node unchanged.
+Parent instantiation expands nested actions in dependency order.
+.Fn cuGraphClone
+copies graph nodes and dependencies into a separately owned graph.
+Callbacks, referenced buffers and events retain their original lifetimes.
+.Fn cuGraphDebugDotPrint
+writes DOT topology and node kinds with zero flags.
+Additional detail flags are unsupported.
+.Fn cuGraphGetNodes
+returns the node count for a null array.
+Otherwise it writes up to the supplied capacity, clears unused slots
+and returns the number copied.
+.Fn cuGraphNodeGetType
+reports the kind of a live node.
+.Fn cuGraphDestroy
+releases the graph, its nodes and their dependencies.
+.Pp
+.Fn cuGraphAddMemcpyNode
+and
+.Fn cuGraphAddMemsetNode
+validate and copy linear memory descriptors without touching the data.
+.Fn cuGraphAddEventRecordNode
+and
+.Fn cuGraphAddEventWaitNode
+order the graph against events in the current context.
+Keep buffers and events live through replay in that context.
+.Pp
+.Fn cuGraphAddKernelNode
+uses the original function-based node layout.
+It checks the launch dimensions and copies argument values.
+Keep the module loaded through replay.
+.Fn cuGraphKernelNodeGetParams
+returns borrowed pointers valid until replacement or graph destruction.
+.Fn cuGraphKernelNodeSetParams
+replaces the graph parameters for future snapshots.
+.Fn cuGraphExecKernelNodeSetParams
+updates the corresponding node of an idle executable.
+An outstanding submission returns
+.Dv CUDA_ERROR_NOT_READY .
+.Pp
+.Fn cuGraphAddHostNode
+copies the callback and its argument pointer.
+The caller keeps argument storage alive for every launch.
+.Fn cuGraphInstantiateWithFlags
+accepts zero flags and snapshots nodes in dependency order.
+It rejects cycles and the executable survives destruction of the graph.
+.Fn cuGraphUpload
+waits for earlier stream work.
+Native actions are already resident and upload runs no graph nodes.
+.Fn cuGraphLaunch
+runs actions in order before returning.
+Callbacks must not call CUDA APIs.
+.Fn cuGraphExecDestroy
+retires the executable and releases it after outstanding submissions finish.
 .Ss Streams and events
 A stream is a queue of work of one context that runs in the order it was
 queued.
@@ -835,11 +1380,40 @@ the range given to
 .Fn cuStreamCreateWithPriority
 is taken into it.
 .Pp
+.Fn cuStreamGetId
+returns a process-wide unique identifier for each stream lifetime.
+Each context owns its default stream.
+.Fn cuThreadExchangeStreamCaptureMode
+swaps the calling thread's capture policy with the supplied mode.
+Each thread starts in global mode.
+.Fn cuEventRecordWithFlags
+accepts default and external recording.
+Outside capture both use the same event timeline.
+.Pp
+.Fn cuStreamIsCapturing
+reports
+.Dv CU_STREAM_CAPTURE_STATUS_NONE
+for valid streams because graph capture is unavailable.
+.Pp
+.Fn cuStreamGetCtx ,
+.Fn cuStreamGetFlags
+and
+.Fn cuStreamGetPriority
+report the owning context, creation flags and effective priority.
+An explicit stream can be inspected without binding its owner.
+The null stream requires a current context and uses default flags
+and priority.
+.Pp
 A handle names a stream or an event only while it lives: a destroyed handle,
 a handle that was never made and a second destroy return
 .Dv CUDA_ERROR_INVALID_HANDLE ,
-and a handle of another context returns
-.Dv CUDA_ERROR_INVALID_CONTEXT .
+and for operations requiring a current owner, a handle of another context returns
+.Dv CUDA_ERROR_INVALID_CONTEXT
+except for
+.Fn cuEventQuery
+and
+.Fn cuEventSynchronize ,
+which observe the event in its owning context.
 The streams and the events of a context are destroyed with it.
 A destroy waits for the calls that use the handle.
 .Ss Virtual memory
@@ -922,6 +1496,9 @@ or the call returns
 .Dv CUDA_ERROR_INVALID_VALUE
 and the reason names
 .Fn cuMemSetAccess .
+.Fn cuMemGetAccess
+reports the current device's protection at any byte within a mapping.
+It rejects unmapped addresses and does not query peer devices.
 The access of a descriptor list is the one of its last descriptor, for the
 device of the current context; another device is
 .Dv CUDA_ERROR_NOT_SUPPORTED
@@ -931,11 +1508,22 @@ refuses the address of a mapping: only
 .Fn cuMemUnmap
 ends it.
 .Pp
-A physical allocation is freed when its handle is released and its last
-mapping is gone, so
-.Fn cuMemRelease
-leaves the mappings of the memory as they are, and the handle cannot be
-named again.
+.Fn cuMemGetAllocationPropertiesFromHandle
+reports the effective allocation properties of a live handle.
+.Fn cuMemRetainAllocationHandle
+takes a reference to the allocation at any byte of a mapping, including a
+mapping with no access rights or one whose original handle was released.
+A reservation hole or an expired handle returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+Both calls require the owning context to be current.
+A reference count at its limit returns
+.Dv CUDA_ERROR_OUT_OF_MEMORY .
+Each successful create or retain needs one
+.Fn cuMemRelease .
+Releasing the last handle reference invalidates that handle and leaves
+mappings intact.
+A later retain through a surviving mapping returns a fresh handle.
+The physical memory is freed when the last reference and mapping are gone.
 The ranges and the memory of a context that are left when it is destroyed go
 with it.
 The nvrm provider reserves the range in the address space of its client,
@@ -943,7 +1531,45 @@ makes video memory with a page size of two mebibytes, and fills the page
 tables of the GPU when the access is set: read only for a read access and
 whole for a read and write access.
 The fake provider keeps ranges of synthetic addresses of its own.
+.Ss Arrays
+.Fn cuArrayCreate
+and
+.Fn cuArray3DCreate
+allocate private device storage for ordinary arrays in the current context.
+The native layouts support one, two or four channels of integer,
+half or single precision elements with zero flags.
+.Fn cuArrayGetDescriptor
+reports the flat descriptor for one or two dimensions.
+.Fn cuArrayDestroy
+or context teardown frees the backing object.
+Texture and surface binding remain unsupported.
+.Pp
+.Fn cuMipmappedArrayCreate
+clamps the requested level count to at least one and at most the number
+of halvings of the longest dimension including the base level.
+.Fn cuMipmappedArrayGetLevel
+returns a borrowed array indexed from zero.
+.Fn cuMipmappedArrayDestroy
+releases every level.
+Individual levels cannot be destroyed separately.
+.Pp
+.Fn cuMemcpyHtoA ,
+.Fn cuMemcpyAtoH ,
+.Fn cuMemcpyDtoA ,
+.Fn cuMemcpyAtoD
+and
+.Fn cuMemcpyAtoA
+transfer whole elements of one-dimensional arrays on the default stream.
+Offsets and lengths are in bytes.
+Copies between arrays require equal element sizes.
 .Ss Pointers, registered memory and calls on a stream
+.Fn cuPointerSetAttribute
+accepts zero or one for
+.Dv CU_POINTER_ATTRIBUTE_SYNC_MEMOPS
+at any address within a device allocation.
+Both query calls report the policy across the entire allocation.
+Native memory transfers already complete before returning.
+.Pp
 .Fn cuPointerGetAttribute
 and
 .Fn cuPointerGetAttributes
@@ -990,19 +1616,74 @@ refuses registered memory.
 .Fn cuMemcpyHtoDAsync ,
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyPeerAsync ,
 .Fn cuMemcpyAsync ,
-.Fn cuMemsetD8Async
+.Fn cuMemsetD8Async ,
+.Fn cuMemsetD16Async
 and
 .Fn cuMemsetD32Async
 wait for the work queued on the stream, as a launch does, and then make the
-copy or the fill of the call without a stream: nothing is pending when they
-return.
+copy or fill before returning.
+.Fn cuMemsetD16Async
+fills a count of 16-bit elements.
+A misaligned destination or a fill extending past the allocation returns
+.Dv CUDA_ERROR_INVALID_VALUE
+without writing any bytes.
 A stream that was destroyed is
 .Dv CUDA_ERROR_INVALID_HANDLE
 and one of another context is
 .Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemcpy3DPeerAsync
+copies pitched volumes between linear device allocations in two contexts.
+It orders the entire transfer on the supplied stream and checks both
+volumes before staging the first row.
+Array and host endpoints are unsupported.
+.Fn cuMemcpyPeerAsync
+uses the stream of the calling thread's current context and resolves each
+address in its specified context.
+The copy uses a host staging buffer and completes before returning.
+It does not enable direct device access to another context's memory.
+.Fn cuMemcpy
+and
 .Fn cuMemcpyAsync
-takes the direction from the addresses.
+take the direction from the addresses.
+.Fn cuMemcpy
+uses the default stream and completes before returning.
+.Fn cuMemHostGetFlags
+reports the default flags for a host allocation owned by the current
+context and rejects caller-registered storage.
+.Pp
+.Fn cuMemsetD16
+fills a halfword-aligned range on the default stream before returning.
+The count is in halfwords.
+.Pp
+.Fn cuMemsetD2D8 ,
+.Fn cuMemsetD2D16
+and
+.Fn cuMemsetD2D32
+fill rows on the default stream.
+Their Async variants wait for earlier work on the supplied stream.
+Width counts elements and pitch counts bytes.
+The address and pitch must be aligned to the element size.
+The entire rectangle must fit in one writable allocation.
+Row padding is preserved.
+.Pp
+.Fn cuMemcpy2D ,
+.Fn cuMemcpy2DUnaligned
+and
+.Fn cuMemcpy3D
+complete on the default stream before returning.
+The native row copier accepts arbitrary byte pitches that fit the row.
+.Fn cuMemcpy2DAsync
+and
+.Fn cuMemcpy3DAsync
+wait for earlier work on the stream and copy pitched rows of linear
+host or device memory, including known unified addresses.
+Row widths and horizontal offsets are in bytes.
+An array operand returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+The three-dimensional copy requires zero levels of detail and null
+reserved pointers.
 .Ss Kernel attributes, occupancy and the launch with attributes
 .Fn cuFuncGetAttribute
 reports the maximum threads of a block (the device, the
@@ -1022,6 +1703,11 @@ sets the dynamic shared memory (within the opt-in limit of the device, less
 the static shared memory) and the carveout (-1 or 0 to 100); the launch
 checks the opt-in limit of the device as before.
 .Pp
+.Fn cuOccupancyAvailableDynamicSMemPerBlock
+reports the remaining dynamic shared memory per block after accounting
+for the per-block reserve, allocation granularity and static storage.
+It reports zero if the requested blocks cannot be resident together.
+.Pp
 .Fn cuOccupancyMaxActiveBlocksPerMultiprocessor
 and its
 .Dq WithFlags
@@ -1036,6 +1722,10 @@ and its
 form find the block size with the most resident threads, a warp at a time
 from the largest the kernel and the limit allow, and the grid that fills the
 device.
+The Runtime bridge
+.Fn cudaNativeDriverOccupancyVariableSMem
+passes callback data through the same candidate search and scores active
+warps for the public C++ occupancy query.
 .Pp
 .Fn cuLaunchKernelEx
 launches like
@@ -1089,8 +1779,8 @@ An unknown name returns
 .Dv CUDA_ERROR_NOT_FOUND ,
 sets the function pointer to null, and sets a supplied status to
 .Dv CU_GET_PROC_ADDRESS_SYMBOL_NOT_FOUND .
-The unknown-name result is intentionally stricter than the success-with-null-pointer
-behavior in the current public reference.
+The unknown-name result is intentionally stricter than the
+success-with-null-pointer behavior in the current public reference.
 Every failed entry-point query sets
 .Va *pfn
 to null when that pointer is supplied; the current form also updates a supplied
@@ -1113,6 +1803,6 @@ changed on failure.
 .Xr nvrm_mem 3 ,
 .Xr pthread 3
 .Sh HISTORY
-This clean-room subset first appeared in cuda-native 0.1.0.
+This subset first appeared in cuda-native 0.1.0.
 Its provider ABI and symbol version remain provisional until the first package
 release.

@@ -156,6 +156,8 @@ body_shared(cuda_ptx_scan_state *sc, cuda_ptx_entry *entry)
 
 	if (cuda_ptx_read_decl(sc, &d, &endt) != 0)
 		return (-1);
+	if (d.initialized)
+		return (cuda_ptx_fail(sc, endt.line, "shared initializer"));
 	if (d.unsized || d.extern_)
 		return (0);
 	if (d.count > CUDA_PTX_SHARED_TOTAL_MAX / d.elem)

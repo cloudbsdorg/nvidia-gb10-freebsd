@@ -13,14 +13,15 @@
 
 #include "cuda_internal.h"
 #include "cuda_kernel_internal.h"
+#include "cuda_module_internal.h"
 
 /* The most the carveout is, as a percentage of the shared memory. */
 #define CARVEOUT_PERCENT_MAX	100
 
 /* The architecture the code of a kernel is for: major * 10 + minor, the
  * binary version of the reference. */
-static CUresult
-binary_version(const struct CUctx_st *context, int *version)
+CUresult
+cuda_module_device_version(const struct CUctx_st *context, int *version)
 {
 	const cuda_provider *provider = context->device->provider;
 	unsigned index = context->device->physical_index;
@@ -89,7 +90,7 @@ attribute_value(const cuda_function_info *info, CUfunction_attribute attribute,
 		*value = (int)info->ptx_version;
 		return (CUDA_SUCCESS);
 	case CU_FUNC_ATTRIBUTE_BINARY_VERSION:
-		return (binary_version(info->context, value));
+		return (cuda_module_device_version(info->context, value));
 	case CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES:
 		*value = info->max_dynamic_shared;
 		return (CUDA_SUCCESS);
@@ -193,4 +194,158 @@ cuFuncSetAttribute(CUfunction hfunc, CUfunction_attribute attrib, int value)
 		return (CUDA_ERROR_INVALID_VALUE);
 	}
 	return (cuda_function_set_carveout(hfunc, value));
+}
+
+/* The entry and its parameter table belong to the module. Copy the
+ * requested layout while unload is excluded by the module lock. */
+CUresult
+cuFuncGetParamInfo(CUfunction func, size_t paramIndex, size_t *paramOffset,
+    size_t *paramSize)
+{
+	const cuda_ptx_param *param;
+	CUresult result;
+
+	if (paramOffset == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(func);
+	if (func == NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else if (paramIndex >= func->entry->nparams)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else {
+		param = &func->entry->params[paramIndex];
+		*paramOffset = param->offset;
+		if (paramSize != NULL)
+			*paramSize = param->size;
+	}
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+CUresult
+cuFuncIsLoaded(CUfunctionLoadingState *state, CUfunction function)
+{
+	cuda_function_info info;
+	CUresult result;
+
+	if (state == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_function_info_get(function, &info);
+	if (result == CUDA_SUCCESS)
+		*state = CU_FUNCTION_LOADING_STATE_LOADED;
+	return (result);
+}
+
+CUresult
+cuFuncLoad(CUfunction function)
+{
+	cuda_function_info info;
+
+	/* Eager module publication guarantees that a live function already
+	 * has all code its provider needs. Repeated loads are idempotent. */
+	return (cuda_function_info_get(function, &info));
+}
+
+CUresult
+cuFuncGetName(const char **name, CUfunction func)
+{
+	CUresult result;
+
+	if (name == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(func);
+	if (func == NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else
+		*name = func->entry->name;
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+/* Use the native carveout hint for the kernel's cache preference.
+ * The providers retain the hint but do not change the hardware split. */
+CUresult
+cuFuncSetCacheConfig(CUfunction hfunc, CUfunc_cache config)
+{
+	int carveout;
+
+	switch (config) {
+	case CU_FUNC_CACHE_PREFER_NONE:
+		carveout = CU_SHAREDMEM_CARVEOUT_DEFAULT;
+		break;
+	case CU_FUNC_CACHE_PREFER_SHARED:
+		carveout = CU_SHAREDMEM_CARVEOUT_MAX_SHARED;
+		break;
+	case CU_FUNC_CACHE_PREFER_L1:
+		carveout = CU_SHAREDMEM_CARVEOUT_MAX_L1;
+		break;
+	case CU_FUNC_CACHE_PREFER_EQUAL:
+		carveout = CARVEOUT_PERCENT_MAX / 2;
+		break;
+	default:
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	return (cuFuncSetAttribute(hfunc,
+	    CU_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT, carveout));
+}
+
+/* All supported architectures have fixed four-byte banks. The legacy
+ * setters validate the request but cannot alter the bank width. */
+static CUresult
+bank_preference(CUsharedconfig config)
+{
+	switch (config) {
+	case CU_SHARED_MEM_CONFIG_DEFAULT_BANK_SIZE:
+	case CU_SHARED_MEM_CONFIG_FOUR_BYTE_BANK_SIZE:
+	case CU_SHARED_MEM_CONFIG_EIGHT_BYTE_BANK_SIZE:
+		return (CUDA_SUCCESS);
+	default:
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+}
+
+CUresult
+cuCtxGetSharedMemConfig(CUsharedconfig *pConfig)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (pConfig == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (cuda_current_context() == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	*pConfig = CU_SHARED_MEM_CONFIG_FOUR_BYTE_BANK_SIZE;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuCtxSetSharedMemConfig(CUsharedconfig config)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (cuda_current_context() == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	return (bank_preference(config));
+}
+
+CUresult
+cuFuncSetSharedMemConfig(CUfunction hfunc, CUsharedconfig config)
+{
+	cuda_function_info info;
+	CUresult result = cuda_function_info_get(hfunc, &info);
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	return (bank_preference(config));
 }

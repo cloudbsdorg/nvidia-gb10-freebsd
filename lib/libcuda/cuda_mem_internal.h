@@ -15,6 +15,35 @@
 
 #include "cuda_internal.h"
 
+#ifdef CUDA_NATIVE_TESTING
+void cuda_test_copy_oom(void);
+#endif
+
+/* Fill on an already ordered stream, with cancellation disabled. */
+CUresult cuda_mem_fill16(CUdeviceptr dst, unsigned short value, size_t count);
+
+/* Checked extents relative to each base. The copy holds every device
+ * allocation before it moves any row. A host box is a plain address the
+ * caller keeps alive; at least one box of a copy is a device box. */
+struct cuda_mem_box {
+	CUdeviceptr base;
+	CUcontext context;
+	size_t first, end, pitch, plane;
+	cuda_allocation *held;
+	bool host;
+};
+CUresult cuda_mem_copy_boxes(struct cuda_mem_box dst, struct cuda_mem_box src,
+    const CUDA_MEMCPY3D *volume);
+CUresult cuda_mem_peer_begin(CUcontext srcContext, CUcontext dstContext,
+    CUstream stream, struct CUstream_st **held);
+
+enum cuda_mem_operation { CUDA_MEM_VALIDATE, CUDA_MEM_EXECUTE };
+CUresult cuda_mem_volume(const CUDA_MEMCPY3D *copy, enum cuda_mem_operation op);
+
+/* An ordered pitched fill with a null value only validates the region. */
+CUresult cuda_mem_fill_rows(CUdeviceptr dst, size_t pitch, const void *value,
+    size_t size, size_t width, size_t height);
+
 /* The memory backend of the device of a context, or null. */
 static inline const cuda_mem_ops *
 cuda_mem_backend(const struct CUctx_st *context)

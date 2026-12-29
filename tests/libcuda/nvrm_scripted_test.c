@@ -19,6 +19,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,6 +72,32 @@
 
 #include "scripted_rm.h"
 #include "scripted_mem.h"
+#include "nvrm_scripted_attributes.h"
+#include "nvrm_scripted_heap.h"
+
+enum pci_report_mode {
+	PCI_REPORT_NATIVE,
+	PCI_REPORT_MISSING_FUNCTION,
+	PCI_REPORT_UNREPRESENTABLE_FUNCTION,
+};
+
+static enum pci_report_mode pci_report;
+
+static const nvrm_device_info *
+pci_device_info(const nvrm_device *device)
+{
+	static nvrm_device_info changed;
+	const nvrm_device_info *info = nvrm_device_info_get(device);
+
+	if (info == NULL || pci_report == PCI_REPORT_NATIVE)
+		return (info);
+	changed = *info;
+	if (pci_report == PCI_REPORT_MISSING_FUNCTION)
+		changed.pci_function.reason = NVRM_R_OS_NOT_REPORTED;
+	else
+		changed.pci_function.value = UINT64_MAX;
+	return (&changed);
+}
 
 /* The calls of the copy of libnvrm that is compiled into this program. */
 static const cuda_nvrm_api api = {
@@ -78,7 +105,8 @@ static const cuda_nvrm_api api = {
 	.close = nvrm_close,
 	.device_count = nvrm_device_count,
 	.device_get = nvrm_device_get,
-	.device_info_get = nvrm_device_info_get,
+	.device_info_get = pci_device_info,
+	.device_memory_info = nvrm_device_memory_info,
 	.client_open = nvrm_client_open,
 	.client_close = nvrm_client_close,
 	.client_errmsg = nvrm_client_errmsg,
@@ -132,7 +160,15 @@ check_devices(void)
 	CHECK_EQ(cuDeviceGetCount(&count), CUDA_SUCCESS);
 	CHECK_EQ(count, 1);
 	CHECK_EQ(cuDeviceGet(&device, 0), CUDA_SUCCESS);
-	/* The name is the generation the resource manager reported. */
+	/* Scripted card at slot zero, with a nonzero PCI function. */
+	CHECK_EQ(cuDeviceGetPCIBusId(name, sizeof(name), device), CUDA_SUCCESS);
+	CHECK_STR(name, "0000:0d:00.3");
+	CHECK_EQ(cuDeviceGetByPCIBusId(&device, "0000:0d:00.3"), CUDA_SUCCESS);
+	CHECK_EQ(device, 0);
+	CHECK_EQ(cuDeviceGetAttribute(&value, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID,
+	    device), CUDA_SUCCESS);
+	CHECK_EQ(value, 0);
+	/* Use the generation when the RM cannot report a device name. */
 	CHECK_EQ(cuDeviceGetName(name, sizeof(name), device), CUDA_SUCCESS);
 	CHECK_STR(name, "NVIDIA GB20x");
 	/* The video memory is the one the resource manager reported. */
@@ -146,13 +182,39 @@ check_devices(void)
 	CHECK_EQ(cuDeviceGetAttribute(&value,
 	    CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, device), CUDA_SUCCESS);
 	CHECK_EQ(value, SCRIPTED_SM_COUNT);
-	/* An attribute the resource manager does not report stays
-	 * unavailable, and the library says why. */
-	value = -1;
-	CHECK_EQ(cuDeviceGetAttribute(&value, CU_DEVICE_ATTRIBUTE_WARP_SIZE,
-	    device), CUDA_ERROR_NOT_SUPPORTED);
-	CHECK(value == -1);
-	CHECK(cudaNativeFailureReason()[0] != '\0');
+	check_device_attributes(&api, device);
+}
+
+/* The scripted bus driver reports function three at domain zero, decimal
+ * bus thirteen and slot zero (the default reset_all() fixture). */
+static void
+check_pci_location(void)
+{
+	static const char expected[] = "0000:0d:00.3";
+	CUdevice device = -1, matched = -1;
+	char pci_id[sizeof(expected)] = { 0 };
+
+	CHECK_EQ(cuDeviceGet(&device, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuDeviceGetPCIBusId(pci_id, sizeof(pci_id), device),
+	    CUDA_SUCCESS);
+	CHECK_EQ(memcmp(pci_id, expected, sizeof(expected)), 0);
+	CHECK_EQ(cuDeviceGetByPCIBusId(&matched, expected), CUDA_SUCCESS);
+	CHECK_EQ(matched, device);
+
+	pci_report = PCI_REPORT_MISSING_FUNCTION;
+	CHECK_EQ(cuDeviceGetPCIBusId(pci_id, sizeof(pci_id), device),
+	    CUDA_ERROR_NOT_SUPPORTED);
+	CHECK_EQ(cuDeviceGetByPCIBusId(&matched, expected),
+	    CUDA_ERROR_NOT_SUPPORTED);
+
+	pci_report = PCI_REPORT_UNREPRESENTABLE_FUNCTION;
+	CHECK_EQ(cuDeviceGetPCIBusId(pci_id, sizeof(pci_id), device),
+	    CUDA_ERROR_NOT_SUPPORTED);
+	CHECK_EQ(cuDeviceGetByPCIBusId(&matched, expected),
+	    CUDA_ERROR_NOT_SUPPORTED);
+	CHECK_EQ(memcmp(pci_id, expected, sizeof(expected)), 0);
+
+	pci_report = PCI_REPORT_NATIVE;
 }
 
 static void
@@ -174,7 +236,8 @@ check_memory(void)
 	CHECK(pointer != 0);
 	CHECK_EQ(cuMemGetInfo(&free_bytes, &total_bytes), CUDA_SUCCESS);
 	CHECK_EQ(total_bytes, SCRIPTED_VRAM_BYTES);
-	CHECK(free_bytes < total_bytes);
+	CHECK_EQ(free_bytes, K.vram_free * BYTES_PER_KIB);
+	check_memory_heap(&api);
 	/* The copy in and the copy out. */
 	for (i = 0; i < sizeof(pattern); i++)
 		pattern[i] = (unsigned char)(i * 7 + 3);
@@ -362,17 +425,38 @@ check_events(void)
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
+	nvrm_rm_sys heap_sys = mem_sys;
+	bool system_memory = argc == 2 && strcmp(argv[1], "system-memory") == 0;
+	static const char expected[] = "0000:0d:00.3";
+	char pci_id[sizeof(expected)];
+	CUdevice device;
+
+	CHECK_EQ(cuDeviceGetPCIBusId(pci_id, sizeof(pci_id), 0),
+	    CUDA_ERROR_NOT_INITIALIZED);
+	CHECK_EQ(cuDeviceGetByPCIBusId(&device, expected),
+	    CUDA_ERROR_NOT_INITIALIZED);
 	/* The scripted kernel stands in front of the resource manager, and
 	 * the provider of libcuda talks to the copy of libnvrm that is
 	 * compiled into this program. */
-	nvrm_rm_set_sys(&mem_sys);
+	if (system_memory)
+		heap_sys.sysctlbyname = scripted_heap_sysctl;
+	nvrm_rm_set_sys(&heap_sys);
 	cudaNvrmBindApi(&api);
 	cudaNvrmBindSemApi(&sem_api);
 	reset_all();
+	K.fail_name = 1;
+	if (system_memory)
+		K.vram_size = 0;
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+	if (system_memory) {
+		check_system_memory_heap();
+		CHECK_EQ(K.bad, 0);
+		return (t_done("native provider shared system memory"));
+	}
 	check_devices();
+	check_pci_location();
 	check_memory();
 	check_vmm_copies();
 	check_events();

@@ -8,6 +8,7 @@
  * runs without the module lock: a long kernel blocks no other module call,
  * and an unload of its module waits for it.
  */
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -17,6 +18,7 @@
 #include "cuda_internal.h"
 #include "cuda_kernel_internal.h"
 #include "cuda_module_internal.h"
+#include "cuda_registry_internal.h"
 #include "cuda_sync_internal.h"
 
 /* The configuration of a launch: the grid, the block and the dynamic
@@ -152,6 +154,19 @@ config_check(const struct CUctx_st *context, const cuda_ptx_entry *entry,
 	return (CUDA_SUCCESS);
 }
 
+CUresult
+cuda_graph_check_launch(CUcontext context, const cuda_ptx_entry *entry,
+    const CUDA_KERNEL_NODE_PARAMS *params)
+{
+	cuda_launch_config cfg = {
+		{ params->gridDimX, params->gridDimY, params->gridDimZ },
+		{ params->blockDimX, params->blockDimY, params->blockDimZ },
+		params->sharedMemBytes
+	};
+
+	return (config_check(context, entry, &cfg));
+}
+
 /* A launch that is checked, packed and counted as in flight: what the
  * provider needs to run it once the module lock is let go. */
 typedef struct launch_job {
@@ -194,10 +209,13 @@ launch_prepare(struct CUctx_st *context, struct CUfunc_st *func,
 	job->request.shared_bytes = cfg->shared;
 	job->request.params = job->packed;
 	job->request.param_bytes = func->entry->param_bytes;
+	job->request.module_data = func->module->region;
 	job->module = func->module;
 	job->ops = ops;
 	job->provider_context = context->provider_context;
 	job->backend = func->module->backend;
+	if (context->profiling && context->profile_launches != ULLONG_MAX)
+		context->profile_launches++;
 	job->module->busy++;
 	return (CUDA_SUCCESS);
 }
@@ -258,9 +276,153 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 	else
 		result = launch_prepare(context, func, &cfg, kernelParams,
 		    extra, &job);
+	if (result == CUDA_SUCCESS) {
+		free(func->legacy.params);
+		func->legacy = (cuda_legacy_state){ 0 };
+	}
 	pthread_mutex_unlock(&cuda_module_lock);
 	if (result == CUDA_SUCCESS)
 		result = launch_run(&job);
 	cuda_stream_release(held);
 	return (result);
+}
+
+/* Collection and submission share the module lock. Count each accepted
+ * kernel at dispatch, independently of the provider's eventual result. */
+static void
+profile_unlock(void)
+{
+	pthread_mutex_unlock(&cuda_registry_lock);
+	pthread_mutex_unlock(&cuda_module_lock);
+}
+
+/* Take locks in module -> registry order. Keep the binding live until
+ * the caller finishes accessing the counter or collection flag. */
+static CUresult
+profile_lock(CUcontext *ctx)
+{
+	cuda_device *device;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	pthread_mutex_lock(&cuda_registry_lock);
+	*ctx = cuda_current_context_locked();
+	device = cuda_context_lookup_locked(*ctx);
+	if (device == NULL || (*ctx == &device->primary_state && device->closing)) {
+		profile_unlock();
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	}
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+profile_set_enabled(bool enabled)
+{
+	CUcontext ctx;
+	CUresult result = profile_lock(&ctx);
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	ctx->profiling = enabled;
+	profile_unlock();
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuProfilerStart(void)
+{
+	return (profile_set_enabled(true));
+}
+
+CUresult
+cuProfilerStop(void)
+{
+	return (profile_set_enabled(false));
+}
+
+CUresult
+cudaNativeProfileLaunchCount(unsigned long long *count)
+{
+	CUcontext ctx;
+	CUresult result;
+
+	if (count == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = profile_lock(&ctx);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	*count = ctx->profile_launches;
+	profile_unlock();
+	return (CUDA_SUCCESS);
+}
+
+
+/* The lock protects the legacy settings until launch_prepare copies the
+ * parameter buffer. The provider then runs without the lock. */
+static CUresult
+legacy_prepare(CUcontext ctx, CUfunction f, unsigned width, unsigned height,
+    launch_job *job)
+{
+	cuda_legacy_state *state = &f->legacy;
+	cuda_launch_config cfg = {
+		{ width, height, 1 }, { state->x, state->y, state->z },
+		state->shared
+	};
+	/* The declared total may include padding that was never allocated. */
+	size_t packed = state->size < f->entry->param_bytes ?
+	    state->size : f->entry->param_bytes;
+	void *extra[] = {
+		CU_LAUNCH_PARAM_BUFFER_POINTER, state->params,
+		CU_LAUNCH_PARAM_BUFFER_SIZE, &packed,
+		CU_LAUNCH_PARAM_END
+	};
+
+	if (f->module->context != ctx)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	/* A size declaration cannot substitute for the kernel arguments. */
+	if (packed != 0 && state->params == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (!cuda_legacy_shared_fits(f, state->shared))
+		return (CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES);
+	return (launch_prepare(ctx, f, &cfg, NULL, extra, job));
+}
+
+CUresult
+cuLaunchGrid(CUfunction handle, int width, int height)
+{
+	CUcontext context;
+	CUfunction f;
+	struct CUstream_st *held = NULL;
+	launch_job job = { 0 };
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	if (width <= 0 || height <= 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_stream_run_begin(NULL, context, &held);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	f = cuda_module_function_find_locked(handle);
+	if (f == NULL)
+		result = CUDA_ERROR_INVALID_HANDLE;
+	else
+		result = legacy_prepare(context, f, width, height, &job);
+	pthread_mutex_unlock(&cuda_module_lock);
+	if (result == CUDA_SUCCESS)
+		result = launch_run(&job);
+	cuda_stream_release(held);
+	return (result);
+}
+
+CUresult
+cuLaunch(CUfunction handle)
+{
+	return (cuLaunchGrid(handle, 1, 1));
 }

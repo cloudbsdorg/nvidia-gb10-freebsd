@@ -121,6 +121,14 @@ host_copy(CUdeviceptr dst, CUdeviceptr src, size_t bytes, enum side to,
 	return (result);
 }
 
+/* This provider completes the copy before returning. The default stream
+ * also orders it after the context's earlier blocking work. */
+CUresult
+cuMemcpy(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount)
+{
+	return (cuMemcpyAsync(dst, src, ByteCount, NULL));
+}
+
 CUresult
 cuMemcpyAsync(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount,
     CUstream hStream)
@@ -174,6 +182,28 @@ cuMemsetD8Async(CUdeviceptr dstDevice, unsigned char uc, size_t N,
 }
 
 CUresult
+cuMemsetD16(CUdeviceptr dstDevice, unsigned short us, size_t N)
+{
+	return (cuMemsetD16Async(dstDevice, us, N, NULL));
+}
+
+CUresult
+cuMemsetD16Async(CUdeviceptr dstDevice, unsigned short us, size_t N,
+    CUstream hStream)
+{
+	struct CUstream_st *held = NULL;
+	int old = cuda_mem_cancel_off();
+	CUresult result = async_begin(hStream, &held);
+
+	if (result == CUDA_SUCCESS) {
+		result = cuda_mem_fill16(dstDevice, us, N);
+		cuda_stream_release(held);
+	}
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
 cuMemsetD32Async(CUdeviceptr dstDevice, unsigned int ui, size_t N,
     CUstream hStream)
 {
@@ -185,4 +215,65 @@ cuMemsetD32Async(CUdeviceptr dstDevice, unsigned int ui, size_t N,
 	result = cuMemsetD32(dstDevice, ui, N);
 	cuda_stream_release(held);
 	return (result);
+}
+
+static CUresult
+pitched_fill(CUdeviceptr dst, size_t pitch, const void *value, size_t size,
+    size_t width, size_t height, CUstream stream)
+{
+	struct CUstream_st *held = NULL;
+	int old = cuda_mem_cancel_off();
+	CUresult result = async_begin(stream, &held);
+
+	if (result == CUDA_SUCCESS) {
+		result = cuda_mem_fill_rows(dst, pitch, value, size, width, height);
+		cuda_stream_release(held);
+	}
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemsetD2D8(CUdeviceptr dst, size_t pitch, unsigned char value,
+    size_t width, size_t height)
+{
+	return (cuMemsetD2D8Async(dst, pitch, value, width, height, NULL));
+}
+
+CUresult
+cuMemsetD2D8Async(CUdeviceptr dst, size_t pitch, unsigned char value,
+    size_t width, size_t height, CUstream stream)
+{
+	return (pitched_fill(dst, pitch, &value, sizeof(value), width,
+	    height, stream));
+}
+
+CUresult
+cuMemsetD2D16(CUdeviceptr dst, size_t pitch, unsigned short value,
+    size_t width, size_t height)
+{
+	return (cuMemsetD2D16Async(dst, pitch, value, width, height, NULL));
+}
+
+CUresult
+cuMemsetD2D16Async(CUdeviceptr dst, size_t pitch, unsigned short value,
+    size_t width, size_t height, CUstream stream)
+{
+	return (pitched_fill(dst, pitch, &value, sizeof(value), width,
+	    height, stream));
+}
+
+CUresult
+cuMemsetD2D32(CUdeviceptr dst, size_t pitch, unsigned int value,
+    size_t width, size_t height)
+{
+	return (cuMemsetD2D32Async(dst, pitch, value, width, height, NULL));
+}
+
+CUresult
+cuMemsetD2D32Async(CUdeviceptr dst, size_t pitch, unsigned int value,
+    size_t width, size_t height, CUstream stream)
+{
+	return (pitched_fill(dst, pitch, &value, sizeof(value), width,
+	    height, stream));
 }

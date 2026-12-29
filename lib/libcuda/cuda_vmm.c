@@ -313,7 +313,11 @@ cuMemCreate(CUmemGenericAllocationHandle *handle, size_t size,
 		free(entry);
 		return (result);
 	}
-	entry->live = 1;
+	entry->handle_refs = 1;
+	/* Keep the effective properties, excluding caller metadata and padding. */
+	entry->prop.type = prop->type;
+	entry->prop.location = prop->location;
+	entry->prop.requestedHandleTypes = prop->requestedHandleTypes;
 	entry->bytes = size;
 	entry->context = context;
 	entry->object = object;
@@ -334,7 +338,7 @@ cuda_vmm_physical_find(CUmemGenericAllocationHandle handle)
 	struct cuda_vmm_physical *entry;
 
 	for (entry = physicals; entry != NULL; entry = entry->next)
-		if (entry->handle == handle && entry->live)
+		if (entry->handle == handle && entry->handle_refs != 0)
 			return (entry);
 	return (NULL);
 }
@@ -375,8 +379,10 @@ cuMemRelease(CUmemGenericAllocationHandle handle)
 		result = cuda_vmm_refuse(CUDA_ERROR_INVALID_VALUE, "no "
 		    "physical allocation has this handle, or it was released");
 	else {
-		/* The mappings of the memory keep it until they are gone. */
-		entry->live = 0;
+		/* A later retain through a surviving mapping must not revive
+		 * an expired handle. Reserve a fresh name under the VMM lock. */
+		if (--entry->handle_refs == 0 && entry->refs > 1)
+			entry->handle = next_handle++;
 		cuda_vmm_physical_unref(entry);
 	}
 	pthread_mutex_unlock(&cuda_vmm_lock);

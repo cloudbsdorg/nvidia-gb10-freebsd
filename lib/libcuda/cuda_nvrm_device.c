@@ -6,11 +6,19 @@
  * about each GPU (name, UUID, memory, attributes) and the enumeration of the
  * devices.
  */
+#include <sys/types.h>
+#include <sys/sysctl.h>
+
+#include <stdbool.h>
 #include <stdint.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "cuda_internal.h"
+#include "cuda_pci.h"
+
+#include "cuda_kernel_internal.h"
 #include "cuda_nvrm.h"
 #include "cuda_nvrm_internal.h"
 
@@ -137,9 +145,11 @@ cuda_nvrm_provider_name(unsigned index, char *name, int len)
 	info = cuda_nvrm_device_info(index);
 	if (info == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	/* The RM does not report the board's marketing name: the name is
-	 * the generation the RM reports, followed by the board decorators
-	 * it reports. */
+	if (NVRM_HAVE(info->device_name) && info->device_name.value[0] != '\0') {
+		(void)strlcpy(name, info->device_name.value, (size_t)len);
+		return (CUDA_SUCCESS);
+	}
+	/* Fall back to the family and board decorators. */
 	used = snprintf(text, sizeof(text), "NVIDIA %s",
 	    NVRM_HAVE(info->family) ? info->family.value : "GPU");
 	if (used < 0)
@@ -152,6 +162,23 @@ cuda_nvrm_provider_name(unsigned index, char *name, int len)
 	}
 	if (snprintf(name, (size_t)len, "%s", text) < 0)
 		return (CUDA_ERROR_UNKNOWN);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_nvrm_provider_pci(unsigned index, struct cuda_pci *id)
+{
+	const nvrm_device_info *info = cuda_nvrm_device_info(index);
+
+	if (info == NULL || !NVRM_HAVE(info->pci_domain) ||
+	    !NVRM_HAVE(info->pci_bus) || !NVRM_HAVE(info->pci_slot) ||
+	    !NVRM_HAVE(info->pci_function) ||
+	    !cuda_pci_valid(info->pci_domain.value, info->pci_bus.value,
+	    info->pci_slot.value, info->pci_function.value))
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	*id = (struct cuda_pci){ .domain = info->pci_domain.value,
+	    .bus = info->pci_bus.value, .slot = info->pci_slot.value,
+	    .function = info->pci_function.value };
 	return (CUDA_SUCCESS);
 }
 
@@ -192,13 +219,71 @@ cuda_nvrm_provider_memory(unsigned index, size_t *bytes)
 	info = cuda_nvrm_device_info(index);
 	if (info == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	if (!NVRM_HAVE(info->vram_size)) {
+	return (cuda_nvrm_total_bytes(info, bytes));
+}
+
+/* FreeBSD VM counts managed DRAM pages. Only the total is answered here: the
+ * free part of the pool is read by cuda_nvrm_memory.c through libnvrm, which
+ * leaves out the pages the VM reserves. CUDA for Tegra, section 3.3,
+ * excludes swap. */
+static CUresult
+shared_memory_bytes(size_t *total)
+{
+	unsigned pages = 0;
+	size_t len = sizeof(pages), page_size = (size_t)getpagesize();
+
+	if (sysctlbyname("vm.stats.vm.v_page_count", &pages, &len, NULL, 0)
+	    != 0 || len != sizeof(pages) || pages == 0 ||
+	    pages > SIZE_MAX / page_size) {
+		cuda_reason_set("FreeBSD did not report usable shared memory counts");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	*total = pages * page_size;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_nvrm_total_bytes(const nvrm_device_info *info, size_t *total)
+{
+	int soc;
+
+	if (info == NULL || !NVRM_HAVE(info->vram_size)) {
 		cuda_reason_set("the resource manager did not report the size "
 		    "of the video memory of this device");
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
-	*bytes = (size_t)info->vram_size.value;
+	if (info->vram_size.value == 0) {
+		soc = nvrm_capability_index("soc");
+		if (soc >= 0 && NVRM_HAVE(info->caps[soc]) &&
+		    info->caps[soc].value != 0)
+			return (shared_memory_bytes(total));
+	}
+	*total = (size_t)info->vram_size.value;
 	return (CUDA_SUCCESS);
+}
+
+/* Attributes supplied directly by the native device information. */
+static const nvrm_u64 *
+nvrm_attribute_field(const nvrm_device_info *info, CUdevice_attribute attribute)
+{
+	switch (attribute) {
+	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK:
+		return (&info->max_smem_per_wg);
+	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
+		return (&info->sm_count);
+	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR:
+		return (&info->compute_capability_major);
+	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR:
+		return (&info->compute_capability_minor);
+	case CU_DEVICE_ATTRIBUTE_PCI_BUS_ID:
+		return (&info->pci_bus);
+	case CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID:
+		return (&info->pci_slot);
+	case CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID:
+		return (&info->pci_domain);
+	default:
+		return (NULL);
+	}
 }
 
 CUresult
@@ -218,24 +303,23 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 	if (info == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	switch (attribute) {
-	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
-		source = &info->sm_count;
-		break;
-	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR:
-		source = &info->compute_capability_major;
-		break;
-	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR:
-		source = &info->compute_capability_minor;
-		break;
-	case CU_DEVICE_ATTRIBUTE_PCI_BUS_ID:
-		source = &info->pci_bus;
-		break;
-	case CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID:
-		source = &info->pci_device;
-		break;
-	case CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID:
-		source = &info->pci_domain;
-		break;
+	case CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK:
+		*value = NVRM_COMPUTE_MAX_THREADS;
+		return (CUDA_SUCCESS);
+	case CU_DEVICE_ATTRIBUTE_WARP_SIZE:
+		*value = CUDA_WARP_SIZE;
+		return (CUDA_SUCCESS);
+	case CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH:
+		/* The native launch path does not support cooperative grids. */
+		*value = false;
+		return (CUDA_SUCCESS);
+	case CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED:
+		*value = cuda_nvrm_vmm_page_supported(&info->page_sizes);
+		return (CUDA_SUCCESS);
+	case CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS:
+	case CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS_USES_HOST_PAGE_TABLES:
+		*value = 0;
+		return (CUDA_SUCCESS);
 	case CU_DEVICE_ATTRIBUTE_INTEGRATED:
 		/* A GPU that is part of a system on a chip. */
 		soc = nvrm_capability_index("soc");
@@ -247,11 +331,13 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 		source = &info->caps[soc];
 		break;
 	default:
-		/* The RM does not report the other attributes: they stay
-		 * unavailable rather than guessed. */
-		cuda_reason_set("the resource manager does not report this "
-		    "attribute");
-		return (CUDA_ERROR_NOT_SUPPORTED);
+		source = nvrm_attribute_field(info, attribute);
+		if (source == NULL) {
+			cuda_reason_set("the resource manager does not report this "
+			    "attribute");
+			return (CUDA_ERROR_NOT_SUPPORTED);
+		}
+		break;
 	}
 	if (!NVRM_HAVE(*source)) {
 		cuda_reason_set("the resource manager did not report this "
@@ -259,6 +345,9 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
 	number = source->value;
+	if (attribute == CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK &&
+	    number > CUDA_DEFAULT_MAX_SHARED)
+		number = CUDA_DEFAULT_MAX_SHARED;
 	*value = (int)number;
 	return (CUDA_SUCCESS);
 }

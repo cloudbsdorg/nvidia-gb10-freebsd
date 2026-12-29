@@ -100,6 +100,13 @@ cuDeviceGetUuid(CUuuid *uuid, CUdevice dev)
 	return (device->provider->uuid(device->physical_index, uuid));
 }
 
+/* Both interfaces identify the physical device on our non-MIG providers. */
+CUresult
+cuDeviceGetUuid_v2(CUuuid *uuid, CUdevice dev)
+{
+	return (cuDeviceGetUuid(uuid, dev));
+}
+
 CUresult
 cuDeviceTotalMem(size_t *bytes, CUdevice dev)
 {

@@ -97,6 +97,9 @@ nvrm_load(void)
 	BIND(library_version, const nvrm_version *(*)(void),
 	    "nvrm_library_version");
 #undef	BIND
+	/* This query is optional so older libnvrm builds still open devices. */
+	cuda_nvrm_calls.device_memory_info = (int (*)(const nvrm_device *,
+	    uint64_t *, uint64_t *))dlsym(handle, "nvrm_device_memory_info");
 	if (failed) {
 		cuda_reason_set("the native library does not have the calls "
 		    "this provider needs: it is another version");

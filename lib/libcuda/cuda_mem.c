@@ -18,6 +18,7 @@
 
 #include "cuda_internal.h"
 #include "cuda_mem_internal.h"
+#include "cuda_kernel_internal.h"
 
 static CUresult cuMemFree_body(CUdeviceptr dptr);
 static CUresult cuMemFreeHost_body(void *p);
@@ -41,6 +42,36 @@ cuMemAlloc(CUdeviceptr *dptr, size_t bytesize)
 		return (result);
 	*dptr = allocation->device_ptr;
 	return (CUDA_SUCCESS);
+}
+
+/* Driver API row elements are words, double words or 16-byte vectors. */
+enum { PITCH_WORD = 4, PITCH_DOUBLE_WORD = 8, PITCH_VECTOR = 16 };
+
+CUresult
+cuMemAllocPitch(CUdeviceptr *dptr, size_t *pPitch, size_t WidthInBytes,
+    size_t Height, unsigned int ElementSizeBytes)
+{
+	size_t alignment, pitch;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (dptr == NULL || pPitch == NULL || WidthInBytes == 0 || Height == 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (ElementSizeBytes != PITCH_WORD && ElementSizeBytes != PITCH_DOUBLE_WORD &&
+	    ElementSizeBytes != PITCH_VECTOR)
+		return (CUDA_ERROR_INVALID_VALUE);
+	/* Start every row on a full warp of the requested element width. */
+	alignment = CUDA_WARP_SIZE * ElementSizeBytes;
+	if (WidthInBytes > SIZE_MAX - (alignment - 1))
+		return (CUDA_ERROR_INVALID_VALUE);
+	pitch = (WidthInBytes + alignment - 1) & ~(alignment - 1);
+	if (Height > SIZE_MAX / pitch)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuMemAlloc(dptr, pitch * Height);
+	if (result == CUDA_SUCCESS)
+		*pPitch = pitch;
+	return (result);
 }
 
 static CUresult
@@ -71,13 +102,11 @@ cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags)
 
 	if (pp == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	/* The memory handed out is ordinary system memory: it is neither
-	 * write-combining nor cache-mapped, and it is not registered with
-	 * the device. */
+	/* Both providers give a host allocation a device address. The
+	 * caller cannot select additional allocation attributes. */
 	if (flags != 0) {
-		cuda_reason_set("the host memory is ordinary system memory: no "
-		    "portable, device-mapped, write-combining or cache-mapped "
-		    "host memory is implemented");
+		cuda_reason_set("host allocation flags are unsupported: use "
+		    "zero and query the address with cuMemHostGetDevicePointer");
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
 	context = cuda_current_context();
@@ -183,6 +212,79 @@ cuMemHostUnregister(void *p)
 		cuda_registry_free_allocation(entry);
 	cuda_mem_cancel_restore(old);
 	return (result);
+}
+
+CUresult
+cuMemGetAddressRange(CUdeviceptr *pbase, size_t *psize, CUdeviceptr dptr)
+{
+	struct CUctx_st *context;
+	cuda_allocation *allocation;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	allocation = cuda_registry_acquire_at(dptr, context, &result);
+	if (allocation == NULL)
+		return (result);
+	if (allocation->host || allocation->module_owned ||
+	    allocation->vmm != NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else {
+		if (pbase != NULL)
+			*pbase = allocation->device_ptr;
+		if (psize != NULL)
+			*psize = allocation->bytes;
+	}
+	cuda_registry_release(allocation);
+	return (result);
+}
+
+/* Query one live byte while holding the host allocation. Registration
+ * alone creates neither a host allocation nor a device alias. */
+static CUresult
+host_allocation_info(void *p, CUdeviceptr *alias, unsigned int *flags)
+{
+	struct CUctx_st *context;
+	cuda_allocation *allocation;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	if ((alias == NULL && flags == NULL) || p == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	allocation = cuda_registry_acquire_host(p, 1);
+	if (allocation == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (allocation->context != context)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else if (allocation->registered)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else if (alias != NULL)
+		*alias = allocation->device_ptr +
+		    ((uintptr_t)p - (uintptr_t)allocation->host_address);
+	else
+		/* cuMemHostAlloc accepts only the default flags. */
+		*flags = 0;
+	cuda_registry_release(allocation);
+	return (result);
+}
+
+CUresult
+cuMemHostGetFlags(unsigned int *pFlags, void *p)
+{
+	return (host_allocation_info(p, NULL, pFlags));
+}
+
+CUresult
+cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags)
+{
+	return (host_allocation_info(p, Flags == 0 ? pdptr : NULL, NULL));
 }
 
 CUresult

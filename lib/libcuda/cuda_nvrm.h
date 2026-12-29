@@ -27,6 +27,8 @@ typedef struct cuda_nvrm_api {
 	unsigned (*device_count)(const nvrm_ctx *ctx);
 	nvrm_device *(*device_get)(const nvrm_ctx *ctx, unsigned index);
 	const nvrm_device_info *(*device_info_get)(const nvrm_device *dev);
+	int	(*device_memory_info)(const nvrm_device *dev, uint64_t *free_bytes,
+		    uint64_t *total_bytes);
 	int	(*client_open)(const nvrm_device *dev,
 		    const nvrm_open_opts *opts, nvrm_client **clp, char *err,
 		    size_t errlen);

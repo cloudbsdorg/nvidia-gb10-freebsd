@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Native CUDA C1.4a (Track #2428).  Build and test a FRESH COPY OF THE INDEX,
+# Native CUDA C1.4a.  Build and test a FRESH COPY OF THE INDEX,
 # never the working tree.  Stage every new file and every edit before running.
 # TMPDIR must name an existing scratch directory; never use the system /tmp.
 
@@ -77,8 +77,14 @@ libcuda_copy() {	# libcuda_copy TREE
 			exit 98
 		}
 	done
+	# Flatten the assembler source with its header. The libcuda compiler
+	# also includes that header relative to its own source directory.
+	mkdir -p "$1/../cuda-native/ptxas" &&
+	    cp "$SRC/lib/cuda-native/ptxas/ptx_lower.h" "$1/../cuda-native/ptxas/" &&
+	    cp "$SRC/lib/cuda-native/ptxas/ptx_lower.h" \
+	    "$SRC/lib/cuda-native/ptxas/ptx_lower_ops.h" "$1/" || exit 98
 	# The headers of the cubin reader the sources include.
-	for _f in cncubin.h cnfatbin.h cnfatbin_wire.h; do
+	for _f in cncubin.h cnfatbin.h cnfatbin_wire.h cn_names.h; do
 		cp "$SRC/lib/cuda-native/fatbin/$_f" "$1" || {
 			echo "libcuda_test: the copy of $_f into $1 failed" >&2
 			exit 98
@@ -193,9 +199,9 @@ expect_rc "man-link exports match Version.map" "$rc" 0
 EM=$W/export-map-mutant
 mkdir -p "$EM"
 cp "$L/Makefile" "$L/version_map.awk" "$EM/"
-awk '{ print } $0 == "\t\tcuInit;" { print "\t\tcuCtxPushCurrent;" }' \
+awk '{ print } $0 == "\t\tcuInit;" { print "\t\tcuSyntheticExportProbe;" }' \
     "$L/Version.map" >"$EM/Version.map"
-grep -q '^		cuCtxPushCurrent;$' "$EM/Version.map" &&
+grep -q '^		cuSyntheticExportProbe;$' "$EM/Version.map" &&
     ! cmp -s "$EM/Version.map" "$L/Version.map"
 rc=$?
 expect_rc "an added Version.map global was planted for the man-link check" "$rc" 0
@@ -203,7 +209,7 @@ expect_rc "an added Version.map global was planted for the man-link check" "$rc"
 rc=$?
 if [ "$rc" -eq 0 ]; then
 	tr -s '[:space:]' '\n' <"$EM/make-funcs.raw" | sed '/^$/d' |
-	    grep -Fxq cuCtxPushCurrent
+	    grep -Fxq cuSyntheticExportProbe
 	rc=$?
 fi
 expect_rc "man-link exports follow an added Version.map global" "$rc" 0
@@ -444,6 +450,10 @@ awk '/NEEDED/ { print $NF }' "$W/info-dynamic.out" 2>/dev/null |
 
 # ---- C, C++ and version oracles ------------------------------------------
 CFLAGS="-std=gnu11 -Wall -Wextra -Werror -I$NVRM_INC -I$SRC/lib/cuda-native/fatbin"
+cc $CFLAGS -I"$L" "$T/ptx_upload_test.c" "$O/lib/libcuda.a" -lthr \
+    -o "$W/bin/ptx_upload_test" && "$W/bin/ptx_upload_test" >"$W/upload.ptx"
+expect_rc "PTX upload keeps the initializer bytes and hides them from the compiler" "$?" 0
+
 cc $CFLAGS -pthread -I"$W" -I"$SDK" -I"$T" "$T/api_test.c" -L"$O/lib" -lcuda -lthr \
     -o "$W/bin/api_test" >"$W/build-api.log" 2>&1
 rc=$?
@@ -1191,6 +1201,12 @@ if [ -f "$W/nvrm/libnvrm.so.1" ]; then
 	run_case "the memory API against the native provider" env \
 	    LD_LIBRARY_PATH="$O/lib:$W/nvrm" CUDA_NATIVE_BACKEND=nvrm \
 	    NVRM_BACKEND=fake "$API" memory
+	cc $CFLAGS -pthread -I"$SDK" -o "$W/bin/unified_test" \
+	    "$T/unified_test.c" -L"$O/lib" -lcuda -lthr
+	expect_rc "the shared memory test builds" "$?" 0
+	run_case "shared and dedicated memory on the same host" env \
+	    LD_LIBRARY_PATH="$O/lib:$W/nvrm" CUDA_NATIVE_BACKEND=nvrm \
+	    NVRM_BACKEND=fake NVRM_FAKE_PROFILE=unified,discrete,untabled "$W/bin/unified_test"
 	# The tool reports the devices of the native provider as well.
 	env LD_LIBRARY_PATH="$O/lib:$W/nvrm" CUDA_NATIVE_BACKEND=nvrm \
 	    NVRM_BACKEND=fake "$INFO" >"$W/nvrm-info.txt" 2>&1
@@ -1231,6 +1247,8 @@ if [ -d "$OGKM/src/common/sdk/nvidia/inc" ]; then
 		cat "$W/scripted.out"
 		expect_rc "the native provider works against the scripted kernel" \
 		    "$rc" 0
+		run_case "the native provider estimates shared system memory" \
+		    env NVRM_BACKEND=rm "$W/bin/nvrm_scripted_test" system-memory
 	fi
 else
 	skip "the native provider against the scripted kernel: the NVIDIA headers are not at $OGKM"
@@ -2050,15 +2068,9 @@ expect_rc "the shared backend-default mutant changed the library default" "$rc" 
     # replaces: the list is the SRCS of the Makefile, so the test and the
     # real build cannot name different files and a split adds no line here.
     set --
-    for _src in $(cd "$L" && make -V SRCS); do
-        [ "$_src" = cuda_backend.c ] && continue
-        if [ -f "$L/$_src" ]; then
-            set -- "$@" "$L/$_src"
-        elif [ -f "$SRC/lib/cuda-native/fatbin/$_src" ]; then
-            set -- "$@" "$SRC/lib/cuda-native/fatbin/$_src"
-        else
-            set -- "$@" "$L/test/fixtures/$_src"
-        fi
+    for _src in $LIBCUDA_SRCS; do
+        [ "$_src" = "$L/cuda_backend.c" ] && continue
+        set -- "$@" "$_src"
     done
     cc $CFLAGS -fPIC -shared -Wl,-Bsymbolic-functions \
         -Wl,--version-script="$L/Version.map" -I"$O/lib" -I"$L" -I"$SDK" \
@@ -2752,6 +2764,8 @@ text = " ".join(text.split())
 required = ("When no devices remain visible, cuInit returns CUDA_SUCCESS and "
     "cuDeviceGetCount reports zero. CUDA_ERROR_NO_DEVICE is not returned for "
     "an empty device set.")
+if "device-wide live free count" not in text:
+    raise SystemExit("the live memory scope is missing")
 if required not in text:
     raise SystemExit("missing explicit empty-system success documentation")
 if "matching the public CUDA environment-variable contract" in text:
@@ -3484,24 +3498,98 @@ if [ -x "$W/bin/stream_nvrm_test" ]; then
 	run_case "streams and events on the nvrm backend against scripted semaphores" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
 fi
+# Compile with the registry to exercise its allocation failure path.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/context_stack_test.c" \
+    $LIBCUDA_SRCS -lthr -o "$W/bin/context_stack_test" \
+    >"$W/build-context-stack.log" 2>&1
+rc=$?
+expect_rc "context stack test builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "per-thread context bindings and primary flags" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/context_stack_test"
+else
+	cat "$W/build-context-stack.log"
+fi
+
+# Internal fixtures need a private registry for ID exhaustion and
+# provider failure injection.
+for probe in legacy_launch_test profiler_test graph_child_test graph_copy_test pointer_policy_test graph_kernel_test graph_test graph_exec_test module_fatbin_test context_identity_test stream_identity_test primary_reset_test; do
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$probe.c" \
+	    $LIBCUDA_SRCS -lthr -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
+	rc=$?
+	expect_rc "$probe builds" "$rc" 0
+	if [ "$rc" -eq 0 ]; then
+		run_case "$probe with isolated registry" env \
+		    CUDA_NATIVE_BACKEND=fake "$W/bin/$probe"
+	else
+		cat "$W/build-$probe.log"
+	fi
+done
+
+# Public queries through the shared library.
+for probe in pitched_test module_info_test function_metadata_test \
+    stream_metadata_test unified_memory_test device_state_test device_bus_test \
+    peer_access_test capture_mode_test context_config_test available_shared_test \
+    function_cache_test pitched_fill_test affinity_test graph_actions_test graph_memory_test array_test array_copy_test \
+    mipmapped_test kernel_state_test; do
+	cc $CFLAGS -pthread -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \
+	    -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
+	rc=$?
+	expect_rc "$probe builds" "$rc" 0
+	[ "$rc" -eq 0 ] || cat "$W/build-$probe.log"
+	run_case "$probe with two devices" env LD_LIBRARY_PATH="$O/lib" \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/$probe"
+done
+run_case "PCI lookup respects visibility" env LD_LIBRARY_PATH="$O/lib" \
+    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1 "$W/bin/device_bus_test" filtered
+# The build of a program of the library: the sources of the library are
+# compiled into it, so the test reaches the counts of the calls and the
+# backend of the provider.  The include of the program is the fourth
+# argument: the copy of the tests in the teeth case needs its own.
+build_program() {	# build_program OUT LOG INCLUDE SOURCE...
+	_bp_out=$1
+	_bp_log=$2
+	_bp_inc=$3
+	shift 3
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$_bp_inc" "$@" $LIBCUDA_SRCS -lthr \
+	    -o "$_bp_out" >"$_bp_log" 2>&1
+}
+
 # Virtual memory management: the contract of each call and every error path
 # of it on the fake backend, and the backend of the nvrm provider against a
 # scripted libnvrm.  The library sources are compiled into each program, so
 # the tests reach the counts of the calls and the backend of the provider.
-for _vt in vmm_test vmm_nvrm_test; do
-	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_vt.c" $LIBCUDA_SRCS -lthr \
-	    -o "$W/bin/$_vt" >"$W/build-$_vt.log" 2>&1
+for _vt in peer_volume_test peer_copy_test vmm_test vmm_handles_test vmm_nvrm_test; do
+	build_program "$W/bin/$_vt" "$W/build-$_vt.log" "$T" "$T/$_vt.c"
 	rc=$?
 	expect_rc "$_vt compiles with the library sources" "$rc" 0
 	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-$_vt.log"
 done
+if [ -x "$W/bin/peer_volume_test" ]; then
+	run_case "pitched peer volumes" env CUDA_NATIVE_BACKEND=fake \
+	    CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 "$W/bin/peer_volume_test"
+fi
+if [ -x "$W/bin/peer_copy_test" ]; then
+	run_case "peer transfers across independent address spaces" env \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/peer_copy_test"
+fi
 if [ -x "$W/bin/vmm_test" ]; then
 	run_case "virtual memory calls before cuInit" env \
 	    CUDA_NATIVE_BACKEND=fake "$W/bin/vmm_test" preinit
 	run_case "virtual memory calls: every call and every error path" env \
 	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
 	    "$W/bin/vmm_test" main
+fi
+if [ -x "$W/bin/vmm_handles_test" ]; then
+	run_case "allocation properties and retained VMM handles" env \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/vmm_handles_test"
 fi
 if [ -x "$W/bin/vmm_nvrm_test" ]; then
 	run_case "virtual memory backend of the nvrm provider against a scripted libnvrm" \
@@ -3540,13 +3628,24 @@ vmm_mutant offset-ignored cuda_mem_copy.c \
     's/offset += allocation->object_offset;//'
 vmm_mutant unmap-keeps-memory cuda_vmm.c \
     's/cuda_vmm_physical_unref(mapping->physical);//'
+# Public allocation ranges, host aliases and stream-ordered halfword fills.
+cc $CFLAGS -pthread -I"$SDK" -I"$T" -I"$L" "$T/memory_ranges_test.c" -L"$O/lib" -lcuda \
+    -o "$W/bin/memory_ranges_test" >"$W/build-memory_ranges_test.log" 2>&1
+rc=$?
+expect_rc "memory_ranges_test builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "device allocation ranges, host aliases and halfword fills" \
+	    env LD_LIBRARY_PATH="$O/lib" CUDA_NATIVE_BACKEND=fake \
+	    "$W/bin/memory_ranges_test"
+else
+	sed -n '1,40p' "$W/build-memory_ranges_test.log"
+fi
 # Pointers, registered host memory and the copies and fills on a stream: the
 # contract of each call and every error path of it on the fake backend.  The
 # library sources are compiled into the program, so it holds and releases the
 # timeline of the fake backend to show that a copy waits for its stream.
-cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/ptr_test.c" $LIBCUDA_SRCS -lthr \
-    -o "$W/bin/ptr_test" >"$W/build-ptr_test.log" 2>&1
+build_program "$W/bin/ptr_test" "$W/build-ptr_test.log" "$T" \
+    "$T/ptr_test.c"
 rc=$?
 expect_rc "ptr_test compiles with the library sources" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-ptr_test.log"
@@ -3559,9 +3658,8 @@ fi
 # The attributes of a kernel, its occupancy and the launch with attributes:
 # the contract of each call and every error path of it on the fake backend
 # (a GB206 of compute capability 12.0).
-cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/kernel_test.c" $LIBCUDA_SRCS -lthr \
-    -o "$W/bin/kernel_test" >"$W/build-kernel_test.log" 2>&1
+build_program "$W/bin/kernel_test" "$W/build-kernel_test.log" "$T" \
+    "$T/kernel_test.c"
 rc=$?
 expect_rc "kernel_test compiles with the library sources" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-kernel_test.log"
@@ -3571,6 +3669,112 @@ if [ -x "$W/bin/kernel_test" ]; then
 	run_case "kernel attributes, occupancy and the launch with attributes: every call and every error path" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/kernel_test" main
 fi
+# The split files have teeth: a check that is false in one of them fails the
+# program that includes it.  Without this case a split that moved the checks
+# out of the file that reports the run would hide every failure of them.
+# The case runs the program without the planted check first: a program that
+# fails for another reason must not pass the case.
+split_check_fails() {	# split_check_fails PROGRAM FRAGMENT SED-EXPR [ENV]
+	_sc=$W/split-check.$1
+	mkdir -p "$_sc"
+	rm -f "$_sc"/*.c "$_sc"/*.h
+	cp "$T"/*.c "$T"/*.h "$_sc"/
+	build_program "$_sc/$1" "$_sc/build.log" "$_sc" "$_sc/$1.c"
+	rc=$?
+	expect_rc "the program of the split file $2 builds" "$rc" 0
+	[ "$rc" -eq 0 ] || { sed -n '1,40p' "$_sc/build.log"; return; }
+	env CUDA_NATIVE_BACKEND=fake ${4:+"$4"} "$_sc/$1" main >"$_sc/plain.log" 2>&1
+	rc=$?
+	expect_rc "the program of the split file $2 passes without the false check" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,20p' "$_sc/plain.log"
+	[ "$rc" -eq 0 ] || return
+	sed -i '' "$3" "$_sc/$2"
+	if cmp -s "$_sc/$2" "$T/$2"; then
+		bad "the sed expression of the false check of $2 no longer matches the file: update the expression in tests/libcuda_test.sh"
+		return
+	fi
+	ok "the false check of $2 was planted"
+	build_program "$_sc/$1" "$_sc/build.log" "$_sc" "$_sc/$1.c"
+	rc=$?
+	expect_rc "the program of the false check of $2 builds" "$rc" 0
+	[ "$rc" -eq 0 ] || { sed -n '1,40p' "$_sc/build.log"; return; }
+	env CUDA_NATIVE_BACKEND=fake ${4:+"$4"} "$_sc/$1" main >"$_sc/run.log" 2>&1
+	rc=$?
+	if [ "$rc" -ne 0 ] && grep -qF "FAIL $_sc/$2:" "$_sc/run.log"; then
+		ok "a false check in $2 fails the program that includes it"
+	else
+		bad "a false check in $2 fails the program that includes it (rc=$rc)"
+		sed -n '1,20p' "$_sc/run.log"
+	fi
+}
+split_check_fails kernel_test kernel_launch_test.c \
+    's/CHECK_EQ(seen.grid\[0\], 3);/CHECK_EQ(seen.grid[0], 4);/'
+split_check_fails kernel_test kernel_test.c \
+    's/CHECK_EQ(attribute_of(plain, CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES), 0);/CHECK_EQ(attribute_of(plain, CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES), 1);/'
+split_check_fails ptr_test ptr_register_test.c \
+    's/CHECK_EQ(cuMemHostRegister(NULL, BYTES, 0), CUDA_ERROR_INVALID_VALUE);/CHECK_EQ(cuMemHostRegister(NULL, BYTES, 0), CUDA_SUCCESS);/'
+split_check_fails ptr_test ptr_copy_test.c \
+    's/CHECK_EQ(cuMemsetD8Async(a, 0, BYTES, NULL), CUDA_SUCCESS);/CHECK_EQ(cuMemsetD8Async(a, 0, BYTES, NULL), CUDA_ERROR_INVALID_VALUE);/'
+# The virtual memory test runs with two devices: the location of another
+# device must be refused, and one device cannot name another.  Every case of
+# the program runs with that profile, the one the run of the suite uses.
+split_check_fails vmm_test vmm_map_test.c \
+    's/CHECK_EQ(cuMemUnmap(r, 0), CUDA_ERROR_INVALID_VALUE);/CHECK_EQ(cuMemUnmap(r, 0), CUDA_SUCCESS);/' \
+    'CUDA_NATIVE_FAKE_PROFILE=gb206,gb10'
+split_check_fails vmm_test vmm_data_test.c \
+    's/CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_ERROR_INVALID_VALUE);/CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_SUCCESS);/' \
+    'CUDA_NATIVE_FAKE_PROFILE=gb206,gb10'
+# The module data region of the compiler's answer (NVPTXIMG 2): placed, filled,
+# found by cuModuleGetGlobal, handed to the launch and freed with the module.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
+    -I"$T" "$T/moddata_test.c" $LIBCUDA_SRCS -lthr -o "$W/bin/moddata_test" \
+    >"$W/build-moddata.log" 2>&1
+rc=$?
+expect_rc "moddata_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-moddata.log"
+if [ "$rc" -eq 0 ]; then
+	run_case "the module data region: placement, values, globals inside it, the launch, the unload, and the refusals" \
+	    env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$W/bin/moddata_test"
+fi
+# A fault in the library, and the test that owns the behaviour: it must fail.
+source_mutant() {	# source_mutant NAME FILE SED-EXPR TEST
+	_md=$W/source-mutant.$1
+	mkdir -p "$_md"
+	libcuda_copy "$_md"/ && cp "$L"/*.h "$_md"/ || return
+	cp "$_md/$2" "$_md/$2.orig"
+	sed -i '' "$3" "$_md/$2"
+	if cmp -s "$_md/$2" "$_md/$2.orig"; then
+		bad "source mutant $1: the source edit did not apply"
+		return
+	fi
+	cc -std=gnu11 -w -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" \
+	    -I"$_md" -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/$4" "$_md"/*.c -lthr \
+	    -o "$_md/test" >"$_md/build.log" 2>&1
+	if [ "$?" -ne 0 ]; then
+		bad "source mutant $1: does not compile (not an oracle)"
+		return
+	fi
+	env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$_md/test" >"$_md/run.log" 2>&1
+	if [ "$?" -ne 0 ]; then
+		ok "source mutant killed: $1"
+	else
+		bad "source mutant SURVIVED: $1"
+	fi
+}
+source_mutant file-offset cuda_module_file.c \
+    's/pread(fd, data + done, size - done, (off_t)done)/read(fd, data + done, size - done)/' \
+    cubin_test.c
+source_mutant global-outside-answer cuda_module_build.c \
+    's/if (m->have_code \&\& m->code.nvars != 0 \&\& !g->is_const)/if (0)/' moddata_test.c
+source_mutant graph-add-two-contexts cuda_graph.c \
+    's/context_conflict(graph, action)/0/' graph_actions_test.c
+source_mutant graph-instantiate-two-contexts cuda_graph_exec.c \
+    's/!one_context(exec)/0/' graph_actions_test.c
+source_mutant memory-free-over-total cuda_nvrm_memory.c \
+    's/ || free > total//' vmm_nvrm_test.c
+source_mutant volume-lifetime cuda_mem_copy.c \
+    's/box->first += offset;/box->first += offset; cuda_registry_release(box->held);/' \
+    memory_ranges_test.c
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches
 # from several threads, and what is left after N and after 10N repetitions.

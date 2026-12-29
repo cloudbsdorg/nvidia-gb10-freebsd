@@ -29,7 +29,7 @@ skip_to_end(cuda_ptx_scan_state *sc, const cuda_ptx_token *endt)
 }
 
 static int
-scan_global(cuda_ptx_scan_state *sc, int is_extern)
+scan_global(cuda_ptx_scan_state *sc, int is_extern, int is_const)
 {
 	cuda_ptx_decl d;
 	cuda_ptx_token endt;
@@ -38,13 +38,9 @@ scan_global(cuda_ptx_scan_state *sc, int is_extern)
 
 	if (cuda_ptx_read_decl(sc, &d, &endt) != 0)
 		return (-1);
-	if (is_extern || d.extern_ || d.unsized)
+	if (is_extern || d.extern_ || (d.unsized && !d.initialized))
 		return (skip_to_end(sc, &endt));
-	if (d.initialized)
-		return (cuda_ptx_fail(sc, endt.line, "the global %s has an "
-		    "initializer: initialized globals are not supported yet",
-		    d.name));
-	if (endt.punct != ';')
+	if (!d.initialized && endt.punct != ';')
 		return (cuda_ptx_fail(sc, endt.line, "';' is expected after the "
 		    "global %s", d.name));
 	for (i = 0; i < sc->info->nglobals; i++)
@@ -61,6 +57,12 @@ scan_global(cuda_ptx_scan_state *sc, int is_extern)
 	memset(g, 0, sizeof(*g));
 	memcpy(g->name, d.name, sizeof(d.name));
 	g->size = (size_t)d.elem * d.count;
+	g->initialized = d.initialized;
+	g->is_const = is_const;
+	if (d.initialized) {
+		g->init_begin = endt.s - sc->start;
+		return (cuda_ptx_initializer(sc, &d, g));
+	}
 	return (0);
 }
 
@@ -194,7 +196,13 @@ dir_func(cuda_ptx_scan_state *sc, cuda_ptx_module_state *st)
 static int
 dir_global(cuda_ptx_scan_state *sc, cuda_ptx_module_state *st)
 {
-	return (scan_global(sc, st->is_extern));
+	return (scan_global(sc, st->is_extern, 0));
+}
+
+static int
+dir_const(cuda_ptx_scan_state *sc, cuda_ptx_module_state *st)
+{
+	return (scan_global(sc, st->is_extern, 1));
 }
 
 /* .file has no ';': it ends with its line. */
@@ -217,6 +225,8 @@ dir_shared(cuda_ptx_scan_state *sc, cuda_ptx_module_state *st)
 	(void)st;
 	if (cuda_ptx_read_decl(sc, &d, &endt) != 0)
 		return (-1);
+	if (d.initialized)
+		return (cuda_ptx_fail(sc, endt.line, "shared initializer"));
 	if (d.unsized || d.extern_)
 		return (0);
 	if (!cuda_ptx_shared_add(&sc->module_shared, &d))
@@ -245,7 +255,7 @@ static const struct {
 	{ ".version", dir_version }, { ".target", dir_target },
 	{ ".address_size", dir_address_size }, { ".entry", dir_entry },
 	{ ".func", dir_func }, { ".global", dir_global },
-	{ ".const", dir_global }, { ".pragma", dir_pragma },
+	{ ".const", dir_const }, { ".pragma", dir_pragma },
 	{ ".file", dir_file }, { ".shared", dir_shared },
 	{ ".section", dir_func }
 };

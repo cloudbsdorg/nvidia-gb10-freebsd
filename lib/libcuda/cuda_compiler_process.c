@@ -27,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../cuda-native/ptxas/ptx_lower.h"
 #include "cuda_compiler_internal.h"
 #include "cuda_internal.h"
 
@@ -361,6 +362,7 @@ cuda_compiler_compile(const char *ptx, size_t len, unsigned sm,
     cuda_code *code, char *diag, size_t diag_size)
 {
 	const char *path = compiler_path();
+	char *lowered;
 	helper h = { -1, -1, -1 };
 	io s;
 	CUresult result;
@@ -375,17 +377,24 @@ cuda_compiler_compile(const char *ptx, size_t len, unsigned sm,
 		return (CUDA_ERROR_JIT_COMPILER_NOT_FOUND);
 	}
 	memset(&s, 0, sizeof(s));
-	s.in = ptx;
-	s.in_len = len;
+	lowered = ptx_lower(ptx, len, &s.in_len);
+	if (lowered == NULL) {
+		cuda_compiler_diag_set(diag, diag_size,
+		    "out of memory preparing PTX, try a smaller module");
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
+	s.in = lowered;
 	s.path = path;
 	s.timeout_ms = compiler_timeout_ms();
 	clock_gettime(CLOCK_MONOTONIC, &s.start);
 	if (helper_start(&h, path, sm) != 0) {
+		free(lowered);
 		cuda_compiler_diag_set(diag, diag_size, "the PTX compiler "
 		    "could not be started");
 		return (CUDA_ERROR_UNKNOWN);
 	}
 	result = io_pump(&h, &s, diag, diag_size);
+	free(lowered);
 	if (result == CUDA_SUCCESS)
 		result = helper_result(&h, &s, code, diag, diag_size);
 	helper_close(&h);

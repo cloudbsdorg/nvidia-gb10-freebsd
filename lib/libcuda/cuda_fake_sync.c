@@ -353,6 +353,8 @@ fake_event_time(void *event, uint64_t *nanoseconds)
 }
 
 const cuda_sync_ops cuda_fake_sync_ops = {
+	.least_priority = CU_STREAM_PRIORITY_LEAST,
+	.greatest_priority = CU_STREAM_PRIORITY_GREATEST,
 	.stream_create = fake_stream_create,
 	.stream_destroy = fake_stream_destroy,
 	.stream_synchronize = fake_stream_synchronize,
