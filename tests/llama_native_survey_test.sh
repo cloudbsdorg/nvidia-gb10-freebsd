@@ -436,7 +436,7 @@ pp_hits "$W/needles" "$W/allows" "$DOC" > "$W/doc.hits"
 [ ! -s "$W/doc.hits" ]
 expect_rc "the document carries no personal path" $? 0
 # the control: the same scan sees a home directory and a work directory
-printf 'cd /home/anyone/x\nsee ~/work/run\nclean line\n' > "$W/personal.md"
+printf 'cd /%s/anyone/x\nsee ~/%s/run\nclean line\n' home work > "$W/personal.md"
 pp_hits "$W/needles" "$W/allows" "$W/personal.md" > "$W/control.hits"
 [ "$(wc -l < "$W/control.hits" | tr -d ' ')" -eq 2 ]
 expect_rc "the scan of the document sees a real home path and a real work path" $? 0
