@@ -267,10 +267,16 @@ nvkms_device_alloc(nvkms_ctx *ctx, unsigned gpu_index, nvkms_device **devp,
 	nvkms_device *dev;
 	int rc;
 
-	if (devp == NULL || ctx == NULL)
-		return (NVKMS_E_INVAL);
-	*devp = NULL;
 	nvkms_set_err(err, errlen, "");
+	if (devp == NULL) {
+		nvkms_set_err(err, errlen, "a device output pointer is needed");
+		return (NVKMS_E_INVAL);
+	}
+	*devp = NULL;
+	if (ctx == NULL) {
+		nvkms_set_err(err, errlen, "a context is needed");
+		return (NVKMS_E_INVAL);
+	}
 	if (gpu_index >= ctx->ngpu) {
 		nvkms_set_err(err, errlen, "no such GPU");
 		return (NVKMS_E_NODEV);

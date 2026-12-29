@@ -427,18 +427,19 @@ expect_rc "the document's reference to the ladder resolves to a heading" $? 0
 LIST=$REAL_REPO/tests/lib/personal-paths.txt
 [ -r "$LIST" ]
 expect_rc "the list of the personal-path needles is readable" $? 0
-NEEDLES=0
-while IFS= read -r NEEDLE || [ -n "$NEEDLE" ]; do
-	NEEDLE=$(printf '%s' "$NEEDLE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-	case $NEEDLE in
-	'' | '#'*) continue ;;
-	esac
-	NEEDLES=$((NEEDLES + 1))
-	! grep -qF -e "$NEEDLE" "$DOC"
-	expect_rc "the document carries no personal path ($NEEDLE)" $? 0
-done < "$LIST"
-[ "$NEEDLES" -gt 0 ]
+# pp_load writes the needles as they are meant ({home} and {work} are the
+# names of a directory in test data), so a real path is a hit.
+. "$REAL_REPO/tests/lib/personal-paths.sh"
+pp_load "$LIST" "$W/needles" "$W/allows"
 expect_rc "the list of the personal-path needles holds a needle" $? 0
+pp_hits "$W/needles" "$W/allows" "$DOC" > "$W/doc.hits"
+[ ! -s "$W/doc.hits" ]
+expect_rc "the document carries no personal path" $? 0
+# the control: the same scan sees a home directory and a work directory
+printf 'cd /home/anyone/x\nsee ~/work/run\nclean line\n' > "$W/personal.md"
+pp_hits "$W/needles" "$W/allows" "$W/personal.md" > "$W/control.hits"
+[ "$(wc -l < "$W/control.hits" | tr -d ' ')" -eq 2 ]
+expect_rc "the scan of the document sees a real home path and a real work path" $? 0
 # ---- refusals -------------------------------------------------------------
 rc=0
 sh "$SURVEY" "$SRC" "$SDK" "$W/work" > "$W/refuse-work.log" 2>&1 || rc=$?

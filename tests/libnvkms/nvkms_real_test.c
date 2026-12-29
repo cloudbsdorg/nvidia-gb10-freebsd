@@ -62,7 +62,7 @@ static unsigned opens, rm_calls;
 static bool close_on_exec, pinned_rm, wrong_fd, denied_open, denied_stat;
 static bool missing_stat;
 static const char blocked_path[] = "/blocked/nvidia-modeset";
-static int opened_fd = -1;
+static int opened_fd = -1, opened_flags = -1;
 
 int __real_open(const char *, int, ...);
 int __real_stat(const char *, struct stat *);
@@ -101,6 +101,7 @@ __wrap_open(const char *path, int flags, ...)
 		errno = EACCES;
 		return (-1);
 	}
+	opened_flags = flags;
 	opened_fd = __real_open("/dev/null", flags);
 	assert(opened_fd >= 0);
 	close_on_exec = (fcntl(opened_fd, F_GETFD) & FD_CLOEXEC) != 0;
@@ -436,6 +437,25 @@ main(void)
 	} else {
 		puts("ok real open uses CLOEXEC, pins RM, and closes after RM refusal");
 	}
+
+	/* the flag is what the manual promises: read-only, unless the caller
+	 * did not ask for it */
+	if ((opened_flags & O_ACCMODE) != O_RDONLY) {
+		puts("FAIL NVKMS_OPEN_READONLY must open the modeset node read-only");
+		failures++;
+	} else {
+		puts("ok NVKMS_OPEN_READONLY opens the modeset node read-only");
+	}
+	opts.flags = 0;
+	opens = rm_calls = 0;
+	rc = nvkms_open(&ctx, &opts, err, sizeof(err));
+	if (opens != 1 || (opened_flags & O_ACCMODE) != O_RDWR) {
+		puts("FAIL a default open must open the modeset node read-write");
+		failures++;
+	} else {
+		puts("ok a default open opens the modeset node read-write");
+	}
+	opts.flags = NVKMS_OPEN_READONLY;
 
 	wrong_fd = true;
 	opens = rm_calls = 0;

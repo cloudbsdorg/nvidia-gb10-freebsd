@@ -78,6 +78,9 @@
 #   (v) modeset core:     the core may also be named by its bare word as
 #                         the first argument (nvidia-modeset), the form
 #                         the README and the round brief use
+#   (x) job cap:          RMCORE_JOBS must be a positive decimal integer of at
+#                         most six digits; anything else, 30 digits too, is
+#                         refused with the message before anything is built
 #   (w) unknown core:     an unknown core name is refused, exit 1, and
 #                         nothing is built
 #
@@ -689,6 +692,40 @@ if [ "$rc" -eq 1 ] && grep -q 'usage:' "$TESTROOT/err-w" \
 else
 	fail "(w) unknown core: rc=$rc err=$(cat "$TESTROOT/err-w" 2>/dev/null)"
 fi
+
+# (x) the job cap is a positive decimal integer that the shell can compare:
+# a number with too many digits is refused with the same message, before
+# anything is built, and not left to break the comparison.
+for jobs in 0 007 x 1.5 -1 '' 1000000 999999999999999999999999999999 \
+    9223372036854775808; do
+	rc=0
+	rm -f "$TESTROOT/gmake-cwd" "$TESTROOT/out-x.o"
+	RMCORE_JOBS=$jobs GB10_WORK="$TESTROOT" SOURCES="$TESTROOT/SOURCES-good" \
+		GMAKE="$TESTROOT/fake-gmake-ok" \
+		sh "$SCRIPT" "$TESTROOT/out-x.o" "$TESTROOT/log-x" \
+		>"$TESTROOT/out-x" 2>"$TESTROOT/err-x" || rc=$?
+	if [ "$rc" -eq 1 ] && grep -q 'RMCORE_JOBS must be a positive decimal integer' "$TESTROOT/err-x" \
+	    && ! grep -qi 'illegal number' "$TESTROOT/err-x" \
+	    && [ ! -e "$TESTROOT/gmake-cwd" ] && [ ! -e "$TESTROOT/out-x.o" ]; then
+		ok "(x) RMCORE_JOBS='$jobs' is refused with the message"
+	else
+		fail "(x) RMCORE_JOBS='$jobs': rc=$rc err=$(cat "$TESTROOT/err-x" 2>/dev/null)"
+	fi
+done
+for jobs in 1 12 999999; do
+	rc=0
+	rm -f "$TESTROOT/gmake-cwd" "$TESTROOT/out-x.o"
+	RMCORE_JOBS=$jobs GB10_WORK="$TESTROOT" SOURCES="$TESTROOT/SOURCES-good" \
+		GMAKE="$TESTROOT/fake-gmake-ok" \
+		sh "$SCRIPT" "$TESTROOT/out-x.o" "$TESTROOT/log-x" \
+		>"$TESTROOT/out-x" 2>"$TESTROOT/err-x" || rc=$?
+	if [ "$rc" -eq 0 ] && [ -e "$TESTROOT/gmake-cwd" ] && [ -f "$TESTROOT/out-x.o" ] \
+	    && ! grep -q 'RMCORE_JOBS must be' "$TESTROOT/err-x"; then
+		ok "(x) RMCORE_JOBS=$jobs passes the check and builds"
+	else
+		fail "(x) RMCORE_JOBS=$jobs: rc=$rc err=$(cat "$TESTROOT/err-x" 2>/dev/null)"
+	fi
+done
 
 echo "passed: $PASSED failed: $FAILED"
 if [ "$FAILED" -gt 0 ]; then

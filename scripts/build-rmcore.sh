@@ -100,9 +100,11 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
 
+# a cap of more than six digits is far above any core count and would not
+# survive the shell's own comparison
 case ${RMCORE_JOBS-1} in
-''|0*|*[!0-9]*)
-	echo "build-rmcore: RMCORE_JOBS must be a positive decimal integer" >&2
+''|0*|*[!0-9]*|???????*)
+	echo "build-rmcore: RMCORE_JOBS must be a positive decimal integer of at most six digits" >&2
 	exit 1 ;;
 esac
 

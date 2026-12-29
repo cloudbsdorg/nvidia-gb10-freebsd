@@ -307,9 +307,19 @@ fi
 # difference between a card that attaches and a card that does not, so the
 # manual page and the README name it.
 check_man 'hw.nvidia.enforce_floor' 'the switch that enforces the floor'
+# The wordings that say the opposite; the control lines prove the pattern sees
+# each of them, in either word order.
+STALE_FLOOR='attaches to nothing older|attaches to GA10x.*only|attaches only to GA10x|only attaches to GA10x'
+for _line in 'it attaches to nothing older than GA10x' 'it attaches to GA10x and later only' \
+    'nvidia.ko attaches only to GA10x and later' 'nvidia.ko only attaches to GA10x'; do
+	if ! printf '%s\n' "$_line" | grep -iqE "$STALE_FLOOR"; then
+		echo "FAIL the pattern of the stale below-floor wording does not see: $_line" >&2
+		FAILED=$((FAILED + 1))
+	fi
+done
 if grep -qF 'attach if it has the required firmware' "$REPO/README.md" &&
     grep -qF 'A recognized GPU below the floor can attach by default' "$REPO/man/nvidia.4" &&
-    ! grep -iqE 'attaches to nothing older|attaches to GA10x.*only' \
+    ! grep -iqE "$STALE_FLOOR" \
         "$REPO/README.md" "$REPO/man/nvidia.4" "$REPO/scripts/prepare-tree.sh" "$REPO/scripts/make.sh"; then
 	printf 'ok   the build guides and manual describe the default below-floor attach\n'
 else

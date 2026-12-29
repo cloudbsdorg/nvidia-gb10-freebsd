@@ -356,6 +356,50 @@ check_fake_cleanup(void)
 	return (0);
 }
 
+/* A null device pointer with a good context is refused and says so. */
+static unsigned
+check_null_device_pointer(void)
+{
+	nvkms_open_opts opts = { .backend = "fake" };
+	nvkms_ctx *ctx;
+	char err[64] = "an old message";
+	unsigned failures = 0;
+
+	assert(unsetenv("NVKMS_FAKE_FAIL") == 0);
+	assert(nvkms_open(&ctx, &opts, err, sizeof(err)) == NVKMS_OK);
+	(void)snprintf(err, sizeof(err), "an old message");
+	if (nvkms_device_alloc(ctx, 0, NULL, err, sizeof(err)) != NVKMS_E_INVAL ||
+	    strstr(err, "old") != NULL || strstr(err, "device output pointer") == NULL) {
+		puts("FAIL a null device pointer must be refused with its own message");
+		failures++;
+	} else {
+		puts("ok a null device pointer is refused with its own message");
+	}
+	nvkms_close(ctx);
+	return (failures);
+}
+
+/* A refused allocation leaves no stale device and no stale message. */
+static unsigned
+check_alloc_arguments(void)
+{
+	nvkms_device sentinel = {0};
+	nvkms_device *dev = &sentinel;
+	char err[64] = "an old message";
+	int rc = nvkms_device_alloc(NULL, 0, &dev, err, sizeof(err));
+	unsigned failures = 0;
+
+	if (rc != NVKMS_E_INVAL || dev != NULL || strstr(err, "old") != NULL ||
+	    err[0] == '\0') {
+		puts("FAIL a null context must clear the device and say why");
+		failures++;
+	} else {
+		puts("ok a null context clears the device and says why");
+	}
+	failures += check_null_device_pointer();
+	return (failures);
+}
+
 /* The public error values already shipped must keep their numbers. */
 _Static_assert(NVKMS_OK == 0 && NVKMS_E_NOBACKEND == 1 && NVKMS_E_OPEN == 2 &&
     NVKMS_E_VERSION == 3 && NVKMS_E_IO == 4 && NVKMS_E_NOMEM == 5 &&
@@ -546,6 +590,7 @@ main(void)
 	failures += check_query_errors(&real);
 	failures += check_connector_mismatch(&real);
 	failures += check_fake_cleanup();
+	failures += check_alloc_arguments();
 	failures += check_fake_instances();
 	failures += check_fake_instance_validation_order();
 	failures += check_widest_refusal();

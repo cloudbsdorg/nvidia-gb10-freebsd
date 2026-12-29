@@ -57,7 +57,7 @@ cd nvidia-gb10-freebsd
 make install ACCEPT_NVIDIA_LICENSE=1
 ```
 
-Set `RMCORE_JOBS` to a positive integer to cap parallel RM compilation.
+Set `RMCORE_JOBS` to a positive integer of at most six digits to cap parallel RM compilation.
 For a manual arm64 build, run `sh scripts/build-rmcore.sh`, then
 `GB10_SHIM_PASS=compile sh scripts/build-shim.sh` to compile the OS layer
 (the first link exits 3). Run `sh scripts/build-stubs.sh` to produce
