@@ -35,6 +35,7 @@ PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+skip() { printf 'skip %s\n' "$1"; }
 
 TOOL=$REPO/tools/coverage-report
 INV=docs/coverage/native-cuda.jsonl
@@ -54,13 +55,25 @@ reset() {
 
 # EXTRA: the options of the call (the default is the base directory)
 # rules: the rules of the red set and of the ids that the tool reports
+# a tool that ends with 2, or whose answer cannot be read, is reported as
+# tool-status-N, never as "no rule fired"
 rules() {
-	python3 -I "$TOOL" --check --json --root "$R" --file "$R/$INV" \
+	python3 -I "${CHECKER:-$TOOL}" --check --json --root "$R" --file "$R/$INV" \
 	    ${EXTRA---base-dir "$B"} >"$W/out.json" 2>"$W/err"
+	_rc=$?
+	if [ "$_rc" -ge 2 ]; then
+		echo "tool-status-$_rc"
+		return
+	fi
 	python3 -I -c '
 import json, sys
-d = json.load(open(sys.argv[1]))
-for r in sorted({v["rule"] for v in d["check"]["violations"]
+try:
+    d = json.load(open(sys.argv[1]))
+    viols = d["check"]["violations"]
+except (OSError, ValueError, KeyError, TypeError):
+    print("tool-unreadable")
+    sys.exit(0)
+for r in sorted({v["rule"] for v in viols
                  if v["rule"].startswith(("red-", "missing-test-not-red", "id-changed", "duplicate-id"))}):
     print(r)' "$W/out.json"
 }
@@ -190,6 +203,19 @@ for dir in qa/red 'qa/red[1]'; do
 	EXTRA="--base-dir $B --red $R/$dir" expect "the red set in $dir is the one that is read" ""
 done
 
+# a checker that crashes is not "no rule fired": the harness says so
+reset
+printf "raise SystemExit(2)\n" >"$W/stub.py"
+CHECKER=$W/stub.py
+expect "a checker that ends with 2 is not taken for a clean run" "tool-status-2"
+CHECKER=
+reset
+printf '{"record":"item","id":[]}\n' >"$B/$INV"
+code python3 -I "$TOOL" --check --root "$R" --file "$R/$INV" --base-dir "$B"
+_rc=$?
+[ "$_rc" -eq 2 ] && ! grep -q Traceback "$W/out" && ok "a base row whose id is not text exits 2 without a traceback" ||
+    bad "a base row whose id is not text exits 2 without a traceback (rc $_rc)"
+
 # input that cannot be read is told with status 2, not a traceback
 reset
 printf '\377\376 not text\n' >"$R/tests/red/bad.tab"
@@ -249,7 +275,7 @@ _rc=$?
 if [ "$_rc" -ne 0 ]; then
 	bad "the base is the merge base, not the tip of the ref: $(tail -2 "$W/mb.out" | tr '\n' ' ')"
 elif grep -q "no pair" "$W/mb.out"; then
-	ok "the merge base is taken (no real branch has other keys at its tip than at the merge base here: not tried)"
+	skip "the merge base is taken: not tried, no real branch has other keys at its tip than at the merge base here"
 else
 	ok "the base is the merge base, not the tip of the ref ($(cat "$W/mb.out"))"
 fi

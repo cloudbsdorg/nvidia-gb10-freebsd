@@ -74,8 +74,9 @@ help:
 		"                        nvrm-info (drm.ko: from drm-kmod packages" \
 		"                        on amd64; built here on arm64)" \
 		"  make test             the repository unit tests" \
-		"  make red              the red set: a test for every missing row of the" \
-		"                        CUDA coverage list, red for its recorded reason" \
+		"  make red              the red set: the entries of tests/red, each red for" \
+		"                        its recorded reason (ids in tests/red/UNCOVERED" \
+		"                        have none yet; the last line counts them)" \
 		"                        (the PTX half needs RED_PTX_COMPILER=nvptx-compile)" \
 		"  make install          prerequisites, build if needed, then install" \
 		"  make deinstall        remove what install and configure wrote" \

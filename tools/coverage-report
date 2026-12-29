@@ -972,9 +972,13 @@ def rows_of(text, label):
         rows = [json.loads(l) for l in text.splitlines() if l.strip()]
     except ValueError as e:
         raise Fail("the inventory of %s is not JSON: %s" % (label, e))
+    for r in rows:
+        if isinstance(r, dict) and r.get("record") == "item" \
+                and not isinstance(r.get("id"), str):
+            raise Fail("the inventory of %s has a row whose id is not text: %r"
+                       % (label, r.get("id")))
     return {r["id"]: (r.get("item"), r.get("arch_limits"), r.get("min_sm"))
-            for r in rows if isinstance(r, dict) and r.get("record") == "item"
-            and "id" in r}
+            for r in rows if isinstance(r, dict) and r.get("record") == "item"}
 
 
 def merge_base(root, name):
@@ -999,7 +1003,9 @@ def base_of_ref(root, name, rel, list_rel):
     base = merge_base(root, name)
     label = "the merge base with %s" % name
     if base is None:
-        return label, None, None
+        raise Fail("HEAD and %s have no merge base: the list and the ids "
+                   "cannot be compared with it (a shallow clone or an unrelated "
+                   "history: git fetch --unshallow, or name the ref with --limit-ref)" % name)
     text = show_at(root, base, rel)
     listed = list_in_ref(root, base, list_rel)
     return label, listed, None if text is None else rows_of(text, label)
@@ -1028,7 +1034,9 @@ def id_rules(records, label, before):
     """
     out = []
     for n, rec in records:
-        old = before.get(rec.get("id")) if before and rec.get("record") == "item" else None
+        rid = rec.get("id")
+        old = before.get(rid) if before and rec.get("record") == "item" \
+            and isinstance(rid, str) else None
         now = (rec.get("item"), rec.get("arch_limits"), rec.get("min_sm"))
         if old is not None and old != now:
             out.append(violation(RULE_ID_CHANGED, rec.get("id"), n,

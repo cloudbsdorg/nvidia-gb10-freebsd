@@ -4,7 +4,8 @@
 #
 # run-ptx.sh - the red set of the PTX compiler: one test for every row of the
 # CUDA coverage inventory (docs/coverage/native-cuda.jsonl, area ptx) that
-# says "missing".  Same idea as run.sh (read its header first), but the
+# says "missing" and has an entry in ptx.tab (the ids in tests/red/UNCOVERED
+# have none yet: they are listed exceptions, not tested rows).  Same idea as run.sh (read its header first), but the
 # thing under test is the compiler (nvptx-compile), not a library.
 #
 # WHAT AN ENTRY IS.  A small PTX module made of a base that compiles today
@@ -60,9 +61,10 @@
 # USAGE.  sh tests/red/run-ptx.sh [--selftest] [TABLE.tab ...]
 #         (default: tests/red/ptx.tab)   TMPDIR names a scratch directory.
 #         The compiler: RED_PTX_COMPILER, else CUDA_NATIVE_PTX_COMPILER, else
-#         nvptx-compile in the PATH.  RED_PTX_COMPILER_REAL=0 runs the
-#         selftest only.
+#         nvptx-compile in the PATH of the caller (a name without a slash is
+#         looked up there).  --selftest needs none.
 
+CALLER_PATH=$PATH
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
@@ -169,11 +171,10 @@ make_prog() {
 compile() {
 	make_prog "$2" "$3" "$4" >"$6.ptx"
 	case $5 in
-	json) _args="--json" ;;
-	dry) _args="--dry --json" ;;
+	json) "$1" --sm "$(cat "$2/sm")" --json <"$6.ptx" >"$6.out" 2>"$6.err" ;;
+	dry) "$1" --sm "$(cat "$2/sm")" --dry --json <"$6.ptx" >"$6.out" 2>"$6.err" ;;
+	*) die "compile: unknown mode $5" ;;
 	esac
-	# shellcheck disable=SC2086
-	"$1" --sm "$(cat "$2/sm")" $_args <"$6.ptx" >"$6.out" 2>"$6.err"
 	echo $? >"$6.rc"
 }
 
@@ -386,8 +387,11 @@ if [ "${1:-}" = "--selftest" ]; then
 fi
 [ "$#" -gt 0 ] || set -- "$HERE/ptx.tab"
 
-COMPILER=${RED_PTX_COMPILER:-${CUDA_NATIVE_PTX_COMPILER:-}}
-[ -n "$COMPILER" ] || COMPILER=$(command -v nvptx-compile)
+COMPILER=${RED_PTX_COMPILER:-${CUDA_NATIVE_PTX_COMPILER:-nvptx-compile}}
+case $COMPILER in
+*/*) ;;
+*) COMPILER=$(PATH=$CALLER_PATH command -v "$COMPILER") ;;
+esac
 [ "$MODE" = selftest ] || [ -x "$COMPILER" ] || die "no PTX compiler: set RED_PTX_COMPILER to nvptx-compile"
 
 total=0
