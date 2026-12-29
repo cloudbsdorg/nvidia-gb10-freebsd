@@ -1,0 +1,142 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 20, 2026
+.Dt NVKMS-INFO 8
+.Os
+.Sh NAME
+.Nm nvkms-info
+.Nd list the NVIDIA displays of a FreeBSD machine
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Op Fl -schema
+.Op Fl -backend Ar name
+.Op Fl -device Ar path
+.Nm
+.Fl -help
+.Sh DESCRIPTION
+.Nm
+lists the NVIDIA displays through
+.Xr nvkms 3 :
+the GPUs, their disps, their connectors, the displays attached to them, the
+EDID of each, the preferred mode and the number of modes.
+The display scope is static and excludes dynamic DisplayPort MST displays.
+The listing gives the possible heads for each connector and leaves active
+head associations unknown.
+.Pp
+The tool reads and nothing else.
+It opens the display device read-only, and it sends no modeset and no
+ownership request: the display is not changed.
+.Pp
+The options are:
+.Bl -tag -width "--backend name"
+.It Fl j , Fl -json
+Print one JSON document instead of the text.
+The contract of the document is
+.Pa nvkms-info-2.schema.json ,
+under
+.Pa /usr/local/share/nvkms/schema .
+Every version in it is a string and its integer parts.
+If backend selection or opening fails, the schema describes an error document
+with the error code and message.
+The error code follows the extensible vocabulary of
+.Fn nvkms_error_id
+in
+.Xr nvkms 3 .
+It includes
+.Dq no_backend
+for backend selection failure,
+.Dq open_failed
+for device open failure, and
+.Dq version_mismatch
+for version refusal.
+.It Fl s , Fl -schema
+Print the JSON Schema of the document, and nothing else.
+.It Fl b , Fl -backend Ar name
+The backend to read through:
+.Dq nvkms
+for the driver, or
+.Dq fake
+for the fixtures of the test build.
+When this option is omitted, the tool uses
+.Ev NVKMS_BACKEND
+if it has a nonempty value.
+Otherwise it attempts
+.Dq nvkms
+and reports an error if the modeset device is unavailable.
+Select
+.Dq fake
+explicitly to use the test backend.
+The installed fake backend returns an empty listing.
+.It Fl d , Fl -device Ar path
+The display device to read.
+The path must identify the modeset character device.
+With this option and automatic selection, the tool attempts the real backend
+even if the default node is absent.
+The default path is
+.Pa /dev/nvidia-modeset .
+.It Fl h , Fl -help
+Print the usage and exit.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width "NVKMS_BACKEND"
+.It Ev NVKMS_BACKEND
+The backend to read through, when no
+.Fl -backend
+is given.
+An empty value has the same effect as an unset variable.
+.It Ev NVKMS_FAKE_FAIL
+The fault the fake backend injects, for the tests.
+The exact names are
+.Dq open ,
+.Dq list ,
+.Dq nogpu ,
+.Dq version ,
+.Dq alloc ,
+.Dq disp ,
+.Dq connector ,
+.Dq dpy
+and
+.Dq modes .
+.El
+.Sh EXIT STATUS
+.Bl -tag -width indent
+.It 0
+The inventory succeeded, including an empty inventory.
+.It 1
+Backend selection, backend opening, or one or more GPU queries failed.
+An invalid
+.Ev NVKMS_BACKEND
+value is a backend selection failure.
+The listing preserves any successful GPU results and includes an error
+for each failed GPU query.
+For the real backend,
+.Li rm_gpu_id
+identifies the GPU in the listing.
+The allocation uses the RM device instance of the GPU, 0 through 31, which
+can differ from
+.Li rm_gpu_id .
+The listing does not show the RM device instance.
+When a GPU is refused, its error message shows the instance, or states that
+RM reported none.
+A GPU whose instance is missing or above 31 is reported with the error
+.Dq invalid_rm_device_instance
+and is not allocated; the request never reaches the driver.
+The other GPUs are unaffected.
+.Xr nvkms 3
+describes the NVKMS limit.
+.It 2
+The command line was invalid, including an unknown
+.Fl -backend
+value.
+.El
+.Sh EXAMPLES
+.Bd -literal -offset indent
+nvkms-info
+nvkms-info --json
+nvkms-info --schema
+.Ed
+.Sh SEE ALSO
+.Xr nvkms 3 ,
+.Xr nvkms 7 ,
+.Xr nvrm-info 8

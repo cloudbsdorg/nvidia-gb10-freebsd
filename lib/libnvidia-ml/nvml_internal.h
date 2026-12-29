@@ -6,7 +6,9 @@
  * library (how many times it was started, the devices) and the helpers the
  * device calls use.  The concerns are one file each: nvml_core.c (start, stop,
  * words of a code, versions), nvml_nvrm.c (the library of the native driver),
- * nvml_device.c (the devices) and nvml_brand.c (the brand of a device name).
+ * nvml_device.c (the devices), nvml_brand.c (the brand of a device name),
+ * nvml_monitor.c (what a device is doing now) and nvml_alias.c (the
+ * unversioned names of the calls that have a _v2).
  */
 #ifndef CUDA_NATIVE_NVML_INTERNAL_H_
 #define CUDA_NATIVE_NVML_INTERNAL_H_
@@ -16,6 +18,7 @@
 #include <stdint.h>
 
 #include <nvrm/nvrm.h>
+#include <nvrm/nvrm_monitor.h>
 
 #include "nvml.h"
 
@@ -39,6 +42,9 @@ struct nvml_nvrm_api {
 	nvrm_device *(*device_get)(const nvrm_ctx *, unsigned);
 	const nvrm_device_info *(*device_info_get)(const nvrm_device *);
 	const nvrm_version *(*driver_version)(const nvrm_ctx *);
+	/* Optional: a libnvrm that predates the monitor leaves it NULL, and
+	 * the monitor calls answer NVML_ERROR_NOT_SUPPORTED. */
+	int (*monitor_query)(const nvrm_device *, nvrm_monitor_stats *);
 };
 
 /* One device of the library: what the handle points to. */

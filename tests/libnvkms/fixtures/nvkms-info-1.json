@@ -1,0 +1,126 @@
+{
+  "tool": "nvkms-info",
+  "schema": "nvkms-info/1",
+  "backend": "fake",
+  "versions": {
+    "library": {"string": "1.0.0", "parts": [1, 0, 0]},
+    "built_for": {"string": "580.178.04", "parts": [580, 178, 4]},
+    "driver": {"string": "580.178.04", "parts": [580, 178, 4]}
+  },
+  "gpus": [
+    {
+      "index": 0,
+      "rm_gpu_id": 0,
+      "name": "made-up display adapter",
+      "uuid": "GPU-00000000-0000-4000-8000-0000000000a1",
+      "allocated": true,
+      "error": "",
+      "disps": [
+        {
+          "index": 0,
+          "handle": 1,
+          "gpu_string": "fake gpu 0",
+          "connectors": [
+            {
+              "index": 0,
+              "handle": 1,
+              "type": "dp",
+              "signal_format": "dp",
+              "connected": true,
+              "dpy_id": 1,
+              "edid": {
+                "present": true,
+                "valid": true,
+                "size": 128,
+                "manufacturer": "DEL",
+                "product": "DELL U2415",
+                "product_id": 4660,
+                "serial": 74565,
+                "year": 2016,
+                "week": 12
+              },              "preferred_mode": {
+                "width": 1920,
+                "height": 1080,
+                "refresh_hz": 60,
+                "refresh_mhz": 60000,
+                "name": "1920x1080"
+              },
+              "mode_count": 3
+            },
+            {
+              "index": 1,
+              "handle": 2,
+              "type": "dp",
+              "signal_format": "dp",
+              "connected": true,
+              "dpy_id": 2,
+              "edid": {
+                "present": false,
+                "valid": false,
+                "size": 0,
+                "manufacturer": "",
+                "product": "",
+                "product_id": 0,
+                "serial": 0,
+                "year": 0,
+                "week": 0
+              },              "preferred_mode": null,
+              "mode_count": 0
+            },
+            {
+              "index": 2,
+              "handle": 3,
+              "type": "hdmi",
+              "signal_format": "tmds",
+              "connected": false,
+              "dpy_id": 0,
+              "edid": {
+                "present": false,
+                "valid": false,
+                "size": 0,
+                "manufacturer": "",
+                "product": "",
+                "product_id": 0,
+                "serial": 0,
+                "year": 0,
+                "week": 0
+              },              "preferred_mode": null,
+              "mode_count": 0
+            }
+          ],
+          "heads": [
+            {
+              "index": 0,
+              "dpy_id": 1,
+              "connector": 0
+            },
+            {
+              "index": 1,
+              "dpy_id": 2,
+              "connector": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "rm_gpu_id": 1,
+      "name": "made-up compute adapter",
+      "uuid": "GPU-00000000-0000-4000-8000-0000000000a2",
+      "allocated": true,
+      "error": "",
+      "disps": [
+        {
+          "index": 0,
+          "handle": 2,
+          "gpu_string": "fake gpu 1",
+          "connectors": [
+          ],
+          "heads": [
+          ]
+        }
+      ]
+    }
+  ]
+}
