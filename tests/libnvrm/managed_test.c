@@ -23,6 +23,7 @@
 #include <nvrm/nvrm_managed.h>
 
 #include "nvrm_internal.h"
+#include "nvrm_chan_priv.h"
 #include "nvrm_managed_priv.h"
 #include "nvrm_uvm_abi.h"
 #include "nvrm_fake.h"
@@ -65,6 +66,7 @@
 	X("gpu", test_ownership)					\
 	X("gpu", test_list_order)					\
 	X("gpu", test_handover_kinds)					\
+	X("gpu", test_add_rollback_message)				\
 	X("range", test_three_gpus)					\
 	X("range", test_alloc_basic)					\
 	X("range", test_alloc_invalid)					\
@@ -100,7 +102,9 @@
 	X("followup", test_busy_module)					\
 	X("followup", test_init_flags)					\
 	X("followup", test_close_closed_message)			\
-	X("followup", test_uuid_holds_client)
+	X("followup", test_uuid_holds_client)				\
+	X("followup", test_drain_gates_submits)				\
+	X("followup", test_queued_submit_refused)
 
 T_TABLE(tests, MANAGED_TESTS);
 

@@ -48,6 +48,8 @@ static struct {
 	nvrm_fake_uvm_stats st;
 } F;
 
+void (*nvrm_fake_uvm_hook)(int op);
+
 void
 nvrm_fake_uvm_fail(int op, unsigned nth, int how)
 {
@@ -102,6 +104,7 @@ nvrm_fake_uvm_reset(void)
 	memset(F.fail_nth, 0, sizeof(F.fail_nth));
 	memset(F.fail_how, 0, sizeof(F.fail_how));
 	F.missing = F.handover = 0;
+	nvrm_fake_uvm_hook = NULL;
 	F.skew = 0;
 	F.nlog = 0;
 }
@@ -110,6 +113,8 @@ nvrm_fake_uvm_reset(void)
 static int
 begin(int op, char *err, size_t errlen)
 {
+	if (nvrm_fake_uvm_hook != NULL)
+		nvrm_fake_uvm_hook(op);
 	int failed = F.fail_nth[op] != 0 && --F.fail_nth[op] == 0;
 	int how = F.fail_how[op] & NVRM_FAKE_UVM_FAIL_KIND_MASK;
 

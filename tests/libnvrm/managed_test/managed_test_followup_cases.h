@@ -349,3 +349,104 @@ test_uuid_holds_client(void)
 	expect_clean();
 	teardown();
 }
+
+enum { GATED_VA = 0x1000 };
+static nvrm_chan *gated_ch;
+static int gated_rc[NVRM_FAKE_UVM_OP__COUNT];
+
+/* The submit of another thread, made at the moment the module is asked to
+ * unmap or to unregister. */
+static void
+submit_in_call(int op)
+{
+	nvrm_gp_entry e = { .va = GATED_VA, .dwords = 1 };
+	nvrm_submit_result r = { 0 };
+
+	if (op == OP(RANGE_UNMAP) || op == OP(CHAN_UNREGISTER))
+		gated_rc[op] = nvrm_chan_submit(gated_ch, &e, 1, NULL, &r);
+}
+
+/* A call that drained a channel keeps further submits out until it has
+ * unmapped or unregistered, and a drain that does not end holds nothing. */
+static void
+test_drain_gates_submits(void)
+{
+	nvrm_managed *m;
+	nvrm_chan *ch;
+	nvrm_managed_range_info ri;
+
+	setup(1);
+	memset(gated_rc, 0, sizeof(gated_rc));
+	m = session(clients[0]);
+	ch = make_chan(clients[0]);
+	gated_ch = ch;
+	CHECK_EQ(add_gpu(m, clients[0], ch), NVRM_OK);
+	ri = alloc_range(m, 4096, 0, NULL);
+	nvrm_fake_uvm_hook = submit_in_call;
+	CHECK_EQ(nvrm_managed_free(m, ri.addr), NVRM_OK);
+	CHECK_EQ(gated_rc[OP(RANGE_UNMAP)], NVRM_E_BUSY);
+	CHECK_EQ(ch->hold, 0);
+	CHECK_EQ(nvrm_managed_chan_unregister(m, ch), NVRM_OK);
+	CHECK_EQ(gated_rc[OP(CHAN_UNREGISTER)], NVRM_E_BUSY);
+	CHECK_EQ(ch->hold, 0);
+	nvrm_fake_uvm_hook = NULL;
+	CHECK_EQ(nvrm_managed_chan_register(m, ch), NVRM_OK);
+	ch->submitted++;		/* a launch that never finishes */
+	CHECK_EQ(nvrm_managed_chan_unregister(m, ch), NVRM_E_BUSY);
+	CHECK_EQ(ch->hold, 0);
+	ch->submitted--;
+	CHECK_EQ(nvrm_managed_close(m, NULL, 0), NVRM_OK);
+	teardown();
+}
+
+enum { JOIN_POLL_US = 1000 };
+static int queued_rc = -1;
+static uint64_t queued_accepted = 1;
+
+static void *
+queued_submit(void *arg)
+{
+	nvrm_gp_entry e = { .va = GATED_VA, .dwords = 1 };
+	nvrm_submit_result r = { 0 };
+
+	queued_rc = nvrm_chan_submit(arg, &e, 1, NULL, &r);
+	queued_accepted = r.accepted;
+	return (NULL);
+}
+
+/* A submit that is queued for its turn when a drain takes the channel is
+ * refused when it wakes, also after the hold is given back. */
+static void
+test_queued_submit_refused(void)
+{
+	nvrm_chan_waiter front = { 0 };
+	nvrm_chan *ch;
+	pthread_t t;
+	uint64_t point;
+	int joined = 0;
+
+	setup(1);
+	ch = make_chan(clients[0]);
+	queued_rc = -1;
+	queued_accepted = 1;
+	(void)pthread_mutex_lock(&ch->lock);
+	nvrm_chan_queue_join(ch, &front);
+	(void)pthread_mutex_unlock(&ch->lock);
+	CHECK_EQ(pthread_create(&t, NULL, queued_submit, ch), 0);
+	while (!joined) {
+		(void)pthread_mutex_lock(&ch->lock);
+		joined = ch->q_tail != &front;
+		(void)pthread_mutex_unlock(&ch->lock);
+		usleep(JOIN_POLL_US);
+	}
+	CHECK_EQ(nvrm_chan_hold(ch, &point), 1);
+	nvrm_chan_unhold(ch);
+	(void)pthread_mutex_lock(&ch->lock);
+	nvrm_chan_queue_leave(ch, &front);
+	(void)pthread_mutex_unlock(&ch->lock);
+	CHECK_EQ(pthread_join(t, NULL), 0);
+	CHECK_EQ(queued_rc, NVRM_E_BUSY);
+	CHECK_EQ(queued_accepted, 0);
+	CHECK_EQ(ch->submitted, point);
+	teardown();
+}

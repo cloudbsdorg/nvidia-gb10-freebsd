@@ -153,6 +153,18 @@ is one line about the last call on the session, empty when it succeeded; the
 string is the calling thread's own copy and the next call of that thread on
 the same session replaces it.
 .Pp
+A call that drains a channel
+.Pq Fn nvrm_managed_free ,
+.Fn nvrm_managed_chan_unregister ,
+.Fn nvrm_managed_gpu_remove
+and
+.Fn nvrm_managed_close
+holds it until the memory is unmapped or the channel is unregistered: a
+.Xr nvrm_chan_submit 3
+of another thread in the meantime, also one that began before the hold,
+ends with
+.Er NVRM_E_BUSY
+and places nothing, so that no work starts on memory that is being unmapped.
 .Fn nvrm_managed_close
 drains the work of every registered channel
 .Pq Er NVRM_E_BUSY ,

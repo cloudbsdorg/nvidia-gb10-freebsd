@@ -43,6 +43,7 @@ typedef struct nvrm_managed_chan {
 	struct nvrm_managed_chan *next;
 	nvrm_chan	*ch;
 	nvrm_uvm_chan	uc;
+	int		held;		/* a drain holds the channel (nvrm_chan_hold) */
 } nvrm_managed_chan;
 
 typedef struct nvrm_managed_gpu {
@@ -71,6 +72,7 @@ struct nvrm_managed {
 	int		closed;
 	nvrm_managed_gpu *gpus;		/* newest first */
 	unsigned	ngpus, nchans, nranges;
+	unsigned	nheld;		/* the channels a drain of this call holds */
 	nvrm_managed_range *ranges;
 	uint64_t	requested_bytes, mapped_bytes;
 	char		errmsg[NVRM_MANAGED_MSG];
@@ -121,6 +123,8 @@ int	nvrm_managed_chan_give(nvrm_managed *m, nvrm_managed_gpu *g,
 	    nvrm_managed_chan *c, int force);
 int	nvrm_managed_drain(nvrm_managed *m);
 int	nvrm_managed_drain_gpu(nvrm_managed *m, nvrm_managed_gpu *g);
+/* Give back the holds of the drains of this call (leave does it). */
+void	nvrm_managed_resume(nvrm_managed *m);
 /* The detach hooks of the client and the channel are in nvrm_support.h. */
 
 #endif

@@ -10,14 +10,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "nvrm_chan_priv.h"
 #include "nvrm_managed_priv.h"
 
 /* Unlink and free a channel record. */
 static void
-chan_drop(nvrm_managed_gpu *g, nvrm_managed_chan *c)
+chan_drop(nvrm_managed *m, nvrm_managed_gpu *g, nvrm_managed_chan *c)
 {
 	nvrm_managed_chan **pp;
 
+	if (c->held) {
+		nvrm_chan_unhold(c->ch);
+		m->nheld--;
+	}
 	for (pp = &g->chans; *pp != c; pp = &(*pp)->next)
 		;
 	*pp = c->next;
@@ -42,7 +47,7 @@ nvrm_managed_chan_give(nvrm_managed *m, nvrm_managed_gpu *g, nvrm_managed_chan *
 		(void)nvrm_managed_step_fail(m, rc,
 		    "UVM_UNREGISTER_CHANNEL", d);
 	if (rc == NVRM_OK || force) {
-		chan_drop(g, c);
+		chan_drop(m, g, c);
 		m->nchans--;
 	}
 	return (rc);
@@ -136,9 +141,18 @@ drain_chan(nvrm_managed *m, nvrm_managed_chan *c)
 	nvrm_chan_status st;
 
 	memset(&st, 0, sizeof(st));
-	(void)nvrm_chan_status_get(c->ch, &st);
-	if (st.state != NVRM_CHAN_ALIVE)
-		return (NVRM_OK);
+	if (!c->held) {
+		/* from here no submit is taken until the call that drains
+		 * is over: the point read is the last one */
+		if (!nvrm_chan_hold(c->ch, &st.submitted))
+			return (NVRM_OK);
+		c->held = 1;
+		m->nheld++;
+	} else {
+		(void)nvrm_chan_status_get(c->ch, &st);
+		if (st.state != NVRM_CHAN_ALIVE)
+			return (NVRM_OK);
+	}
 	if (nvrm_chan_wait(c->ch, st.submitted, 0) != NVRM_OK)
 		return (nvrm_managed_fail(m, NVRM_E_BUSY, "a registered "
 		    "channel did not drain: wait for its work to finish, or "
@@ -230,4 +244,22 @@ nvrm_managed_drain(nvrm_managed *m)
 	for (g = m->gpus; g != NULL && rc == NVRM_OK; g = g->next)
 		rc = nvrm_managed_drain_gpu(m, g);
 	return (rc);
+}
+
+/* A drain holds a channel for the length of one call of the session: the
+ * call unmaps or unregisters after it, and a submit that came in between
+ * would run on what is gone. */
+void
+nvrm_managed_resume(nvrm_managed *m)
+{
+	nvrm_managed_gpu *g;
+	nvrm_managed_chan *c;
+
+	for (g = m->gpus; g != NULL && m->nheld != 0; g = g->next)
+		for (c = g->chans; c != NULL; c = c->next)
+			if (c->held) {
+				c->held = 0;
+				m->nheld--;
+				nvrm_chan_unhold(c->ch);
+			}
 }

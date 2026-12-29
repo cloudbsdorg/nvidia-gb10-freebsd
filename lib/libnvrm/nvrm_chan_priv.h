@@ -27,6 +27,10 @@ void	nvrm_chan_sleep_for_progress(nvrm_chan *ch, uint64_t gen,
 	    uint64_t deadline);
 void	nvrm_chan_refresh_all(nvrm_chan *ch);
 int	nvrm_chan_is_dead(nvrm_chan *ch);
+/* Refuse new submits and read the last point accepted (0 when the channel is
+ * dead: nothing runs on it); each hold is given back with _unhold. */
+int	nvrm_chan_hold(nvrm_chan *ch, uint64_t *point);
+void	nvrm_chan_unhold(nvrm_chan *ch);
 int	nvrm_chan_lost(nvrm_chan *ch);
 void	nvrm_chan_create_unwind(nvrm_chan *ch);
 void	nvrm_chan_free(nvrm_chan *ch);

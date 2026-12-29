@@ -130,6 +130,7 @@ nvrm_managed_enter(nvrm_managed *m)
 void
 nvrm_managed_leave(nvrm_managed *m)
 {
+	nvrm_managed_resume(m);
 	memcpy(nvrm_thread_buffer(m), m->errmsg, sizeof(m->errmsg));
 	(void)pthread_mutex_unlock(&m->lock);
 	nvrm_managed_unref(m);
@@ -152,9 +153,11 @@ nvrm_managed_open(nvrm_client *cl, const nvrm_managed_params *p,
 	nvrm_managed *m;
 	int rc;
 
-	if (mp == NULL || err == NULL || errlen == 0)
+	if (mp == NULL)
 		return (NVRM_E_INVAL);
 	*mp = NULL;
+	if (err == NULL || errlen == 0)
+		return (NVRM_E_INVAL);
 	err[0] = '\0';
 	if (!nvrm_client_is_live(cl) || p == NULL) {
 		snprintf(err, errlen, "a session needs a live client and its "
@@ -280,6 +283,30 @@ nvrm_managed_gpu_release(nvrm_managed *m, nvrm_managed_gpu *g, int force)
 	return (first);
 }
 
+/* The release after a failed addition.  When it fails too, the message of
+ * the session tells both failures and what is left to do: the code the call
+ * returns is that of the first. */
+static int
+gpu_add_rollback(nvrm_managed *m, nvrm_managed_gpu *g)
+{
+	char first[NVRM_MANAGED_MSG];
+	int rc;
+
+	memcpy(first, m->errmsg, sizeof(first));
+	rc = nvrm_managed_gpu_release(m, g, 0);
+	if (rc != NVRM_OK) {
+		char second[NVRM_MANAGED_MSG];
+
+		memcpy(second, m->errmsg, sizeof(second));
+		/* the message holds 160 bytes: each failure is cut to a
+		 * share of them, so that both and the way out are there */
+		(void)snprintf(m->errmsg, sizeof(m->errmsg), "%.64s; rollback "
+		    "failed too, call nvrm_managed_gpu_remove(): %.38s", first,
+		    second);
+	}
+	return (rc);
+}
+
 /* What a GPU's addition must satisfy before anything is taken; m's lock is
  * held. */
 static int
@@ -362,7 +389,7 @@ nvrm_managed_gpu_add(nvrm_managed *m, nvrm_client *cl,
 	rc = nvrm_managed_gpu_steps(m, g, p->chan);
 	/* Keep a partially registered GPU reachable for gpu_remove if
 	 * rollback itself fails. It cannot accept new work. */
-	if (rc != NVRM_OK && nvrm_managed_gpu_release(m, g, 0) == NVRM_OK) {
+	if (rc != NVRM_OK && gpu_add_rollback(m, g) == NVRM_OK) {
 		nvrm_managed_ranges_drop_client(m, cl);
 		goto freeg;
 	}

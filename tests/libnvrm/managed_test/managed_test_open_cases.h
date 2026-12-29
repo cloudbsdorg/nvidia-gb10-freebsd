@@ -66,8 +66,15 @@ test_open_arguments(void)
 	setup(1);
 	CHECK_EQ(nvrm_managed_open(clients[0], &ok, NULL, err, sizeof(err)),
 	    NVRM_E_INVAL);
+	/* a refusal leaves no stale handle behind, whatever the argument */
+	m = (nvrm_managed *)&ok;
 	CHECK_EQ(nvrm_managed_open(clients[0], &ok, &m, NULL, 0),
 	    NVRM_E_INVAL);
+	CHECK(m == NULL);
+	m = (nvrm_managed *)&ok;
+	CHECK_EQ(nvrm_managed_open(clients[0], &ok, &m, err, 0),
+	    NVRM_E_INVAL);
+	CHECK(m == NULL);
 	{
 		char one[1] = { 'x' };
 

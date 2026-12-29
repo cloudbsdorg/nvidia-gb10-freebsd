@@ -138,6 +138,37 @@ nvrm_chan_queue_leave(nvrm_chan *ch, nvrm_chan_waiter *w)
 	(void)pthread_cond_broadcast(&ch->turn);
 }
 
+/* The submit gate of a drain.  A submit that finds the channel held ends with
+ * NVRM_E_BUSY and places nothing, so the point read here is the last one
+ * until the hold is given back.  A dead channel runs nothing and is not held. */
+int
+nvrm_chan_hold(nvrm_chan *ch, uint64_t *point)
+{
+	int live;
+
+	(void)pthread_mutex_lock(&ch->lock);
+	nvrm_chan_refresh_all(ch);
+	live = !nvrm_chan_is_dead(ch);
+	if (live) {
+		ch->hold++;
+		ch->hold_gen++;
+	}
+	*point = live ? ch->submitted : 0;
+	/* the submitters that wait for their turn learn of it */
+	(void)pthread_cond_broadcast(&ch->turn);
+	(void)pthread_mutex_unlock(&ch->lock);
+	return (live);
+}
+
+void
+nvrm_chan_unhold(nvrm_chan *ch)
+{
+	(void)pthread_mutex_lock(&ch->lock);
+	ch->hold--;
+	(void)pthread_cond_broadcast(&ch->turn);
+	(void)pthread_mutex_unlock(&ch->lock);
+}
+
 /* A queued submitter waits on the turn condition up to its own deadline. */
 int
 nvrm_chan_wait_turn(nvrm_chan *ch, uint64_t deadline)

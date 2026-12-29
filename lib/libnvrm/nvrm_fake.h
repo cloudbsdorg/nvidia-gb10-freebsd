@@ -145,6 +145,9 @@ typedef struct nvrm_fake_uvm_stats {
 	uint64_t	init_flags;
 } nvrm_fake_uvm_stats;
 
+/* Test seam: called at the start of every call of the fake module, with the
+ * operation (NULL disarms it; _reset does). */
+extern void (*nvrm_fake_uvm_hook)(int op);
 /* Fail the nth next call of an operation (nth 0 disarms it). */
 void	nvrm_fake_uvm_fail(int op, unsigned nth, int how);
 void	nvrm_fake_uvm_node_missing(int on);

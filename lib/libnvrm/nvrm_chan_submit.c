@@ -207,6 +207,7 @@ typedef struct submit_ctx {
 	const nvrm_gp_entry *e;
 	nvrm_submit_result *r;
 	uint64_t	deadline;
+	uint64_t	gen;		/* hold_gen when the call began */
 	unsigned	n, pos;
 	uint32_t	flags;
 } submit_ctx;
@@ -223,6 +224,14 @@ submit_step(nvrm_chan *ch, submit_ctx *sc, int *rc)
 
 	if (nvrm_chan_is_dead(ch)) {
 		*rc = nvrm_chan_lost(ch);
+		return (STEP_DONE);
+	}
+	/* a call that began before a drain took the channel is refused too,
+	 * whenever it wakes: it may place its work after the memory is gone */
+	if (sc->pos != sc->n && (ch->hold != 0 || ch->hold_gen != sc->gen)) {
+		*rc = nvrm_client_fail(ch->cl, NVRM_E_BUSY,
+		    "the channel is held while its work is drained before "
+		    "memory is released: submit again when that call returns");
 		return (STEP_DONE);
 	}
 	if (ch->q_head != &sc->w) {
@@ -285,6 +294,7 @@ nvrm_chan_submit(nvrm_chan *ch, const nvrm_gp_entry *e, unsigned n,
 		return (rc);
 	sc.deadline = nvrm_chan_make_deadline(timeout);
 	(void)pthread_mutex_lock(&ch->lock);
+	sc.gen = ch->hold_gen;
 	nvrm_chan_queue_join(ch, &sc.w);
 	do {
 		gen = ch->cl->ops->chan->progress_gen(ch->cl->bc);

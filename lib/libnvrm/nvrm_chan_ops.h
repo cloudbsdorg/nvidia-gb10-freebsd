@@ -139,6 +139,10 @@ struct nvrm_chan {
 	uint32_t	state, error;	/* atomic for the same reason */
 	uint64_t	submitted, completed;
 	int		kick_pending;
+	/* drains in progress (under lock): a submit is refused while it is
+	 * not 0, so the point a drain waits for stays the last one */
+	unsigned	hold;
+	uint64_t	hold_gen;	/* holds taken so far: a submit that began before one is refused */
 	struct nvrm_managed *managed;	/* the session it is registered in */
 };
 

@@ -331,3 +331,27 @@ test_ownership(void)
 	expect_clean();
 	teardown();
 }
+
+/* A rollback that fails too does not hide why the addition failed: the code
+ * is the first failure's, the message tells both and the way out. */
+static void
+test_add_rollback_message(void)
+{
+	nvrm_managed *m;
+	nvrm_chan *ch;
+
+	setup(1);
+	m = session(clients[0]);
+	ch = make_chan(clients[0]);
+	nvrm_fake_uvm_handover(NVRM_FAKE_UVM_HANDOVER_CLOBBER);
+	nvrm_fake_uvm_fail(OP(GPU_UNREGISTER), 1, NVRM_FAKE_UVM_FAIL_STATUS);
+	CHECK_EQ(add_gpu(m, clients[0], ch), NVRM_E_IO);
+	CHECK(strstr(nvrm_managed_errmsg(m), "changed the client's objects") !=
+	    NULL);
+	CHECK(strstr(nvrm_managed_errmsg(m), "rollback failed too") != NULL);
+	CHECK(strstr(nvrm_managed_errmsg(m), "nvrm_managed_gpu_remove") !=
+	    NULL);
+	CHECK_EQ(nvrm_managed_gpu_remove(m, clients[0]), NVRM_OK);
+	CHECK_EQ(nvrm_managed_close(m, NULL, 0), NVRM_OK);
+	teardown();
+}
