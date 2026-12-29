@@ -166,11 +166,14 @@ plant_work() {
 	done
 	_l=$_w/build/libnvrm-obj
 	_ogkm=$_w/sources/open-gpu-kernel-modules-$(awk '$1 == "ogkm_tag" { print $2 }' "$REPO/SOURCES")
-	mkdir -p "$_l/lib" "$_l/info" "$_l/gpusmi" "$_w/sources" "$_w/src/sys/sys" "$_ogkm/.git"
+	mkdir -p "$_l/lib" "$_l/info" "$_l/gpusmi" "$_l/nvkms" "$_l/nvkmsinfo" "$_w/sources" "$_w/src/sys/sys" "$_ogkm/.git"
 	printf 'so\n' > "$_l/lib/libnvrm.so.1"
 	printf 'a\n' > "$_l/lib/libnvrm.a"
 	printf 'prog\n' > "$_l/info/nvrm-info"
 	printf 'prog\n' > "$_l/gpusmi/gpu-smi"
+	printf 'so\n' > "$_l/nvkms/libnvkms.so.1"
+	printf 'a\n' > "$_l/nvkms/libnvkms.a"
+	printf 'prog\n' > "$_l/nvkmsinfo/nvkms-info"
 	printf 'drm\n' > "$_w/build/drm.ko"
 	printf 'dmabuf\n' > "$_w/build/dmabuf.ko"
 	# The module of ours: on a host that cannot build it (not arm64) the

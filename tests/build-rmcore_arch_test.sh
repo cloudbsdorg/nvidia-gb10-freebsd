@@ -68,10 +68,11 @@ cat >> "$SRC/src/nvidia/Makefile" <<'MKEOF'
 .PHONY: clean
 MKEOF
 . "$repo/tests/patch_lib.sh"
-for _e in $(series_list "$repo/patches/ogkm"); do
-	[ "$_e" = core/01-build.diff ] && continue
-	preimage_from_diff "$repo/patches/ogkm/$_e" "$SRC" > /dev/null
-done
+preimage_from_series "$repo/patches/ogkm" "$SRC" > /dev/null || {
+	fail "cannot build the fake source tree"
+	echo "passed: $PASSED failed: $FAILED"
+	exit 1
+}
 git -C "$SRC" init -q
 git -C "$SRC" add -A
 git -C "$SRC" -c core.hooksPath="$TESTROOT/hooks-empty" \

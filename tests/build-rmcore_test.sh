@@ -169,23 +169,9 @@ MKEOF
 # the line each hunk starts on (filler lines in between; patch(1) ignores a
 # hunk that starts past the end of the file).  The success cases then apply
 # every real patch in patches/ogkm, as they always did.
-EXTRA=
 . "$TESTSDIR/patch_lib.sh"
-for _e in $(series_list "$TESTSDIR/../patches/ogkm"); do
-	[ "$_e" = core/01-build.diff ] && continue
-	# Two series members change disjoint functions of nvkms.c. Keep
-	# the first one's context where the second has only filler.
-	_common=$SRC/src/nvidia-modeset/src/nvkms.c
-	if [ "$_e" = seat/02-display-write.diff ]; then
-		cp "$_common" "$TESTROOT/first"
-	fi
-	EXTRA="$EXTRA $(preimage_from_diff "$TESTSDIR/../patches/ogkm/$_e" "$SRC" | tr '\n' ' ')"
-	if [ "$_e" = seat/02-display-write.diff ]; then
-		awk 'NR == FNR { if ($0 !~ /^\/\* filler /) lines[FNR]=$0; next }
-		    { print (FNR in lines ? lines[FNR] : $0) }' "$_common" "$TESTROOT/first" > "$TESTROOT/merged"
-		mv "$TESTROOT/merged" "$_common"
-	fi
-done
+EXTRA=$(preimage_from_series "$TESTSDIR/../patches/ogkm" "$SRC") || { echo "cannot build the fake source tree" >&2; exit 1; }
+EXTRA=$(printf '%s' "$EXTRA" | tr '\n' ' ')
 git -C "$SRC" init -q
 git -C "$SRC" add src/nvidia/dummy.c src/nvidia/Makefile \
 	src/nvidia-modeset/dummy.c src/nvidia-modeset/Makefile

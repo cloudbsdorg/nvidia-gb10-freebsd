@@ -77,6 +77,57 @@ preimage_from_diff() {
 	' "$1"
 }
 
+# preimage_from_series SERIESDIR ROOT
+#                     preimage_from_diff for every diff of SERIESDIR/series
+#                     but core/01-build.diff, in series order.  A file that
+#                     several diffs patch keeps the lines of each (the lines of
+#                     the later diff win where both have a line of their own,
+#                     filler gives way) and is as long as the longest
+#                     preimage: the later diff must not cut the earlier one's
+#                     hunks off.  Print the paths written, one per line;
+#                     status 1, with a message on stderr, when a step failed.
+preimage_from_series() {
+	_pfs_dir=$1
+	_pfs_root=$2
+	_pfs_new=$(mktemp -d "${TMPDIR:-.}/preimage.XXXXXX") || return 1
+	for _pfs_e in $(series_list "$_pfs_dir"); do
+		[ "$_pfs_e" = core/01-build.diff ] && continue
+		rm -rf "$_pfs_new"/* "$_pfs_new"/.[!.]*
+		_pfs_paths=$(preimage_from_diff "$_pfs_dir/$_pfs_e" "$_pfs_new") || {
+			echo "preimage_from_series: no preimage of $_pfs_e" >&2
+			rm -rf "$_pfs_new"
+			return 1
+		}
+		for _pfs_f in $_pfs_paths; do
+			preimage_merge "$_pfs_new/$_pfs_f" "$_pfs_root/$_pfs_f" || {
+				echo "preimage_from_series: $_pfs_e: cannot merge $_pfs_f" >&2
+				rm -rf "$_pfs_new"
+				return 1
+			}
+			printf '%s\n' "$_pfs_f"
+		done
+	done
+	rm -rf "$_pfs_new"
+}
+
+# preimage_merge NEW OLD: NEW becomes OLD, when OLD is not there yet; else OLD
+# is rewritten with the lines of NEW over those of OLD, filler excepted, as
+# long as the longer of the two.
+preimage_merge() {
+	if [ ! -f "$2" ]; then
+		mkdir -p -- "$(dirname -- "$2")" && cp -- "$1" "$2"
+		return
+	fi
+	awk 'NR == FNR { n1 = FNR; cur[FNR] = $0; next }
+	    { n2 = FNR; old[FNR] = $0 }
+	    END { n = n1 > n2 ? n1 : n2
+		for (i = 1; i <= n; i++) {
+			if ((i in cur) && cur[i] !~ /^\/\* filler /) print cur[i]
+			else if (i in old) print old[i]
+			else print "/* filler " i " */"
+		} }' "$1" "$2" > "$2.merged" && mv -- "$2.merged" "$2"
+}
+
 # apply_series_files SERIESDIR TREE PATH...
 #                     apply to TREE, in series order, the section of every
 #                     diff of SERIESDIR/series that patches each PATH (the

@@ -99,14 +99,15 @@ The seat daemon opens the node and keeps the file open, so that
 .Xr revoke 2
 reaches every holder; it holds no modeset ownership itself.
 It grants the display to the session user while a session runs, and revokes
-the grant when the session ends; opening the node is the group's business, taking
-the display is the grant's.
+the grant when the session ends; opening the node is the group's business,
+taking the display is the grant's.
 The greeter is a session too: the seat daemon grants the display to the
 greeter before anybody logs in, and to the user when the user session
 starts.
 .Pp
 A user-space client may take modeset ownership only while the grant names
-its credential: the user id of the session user, and optionally a group id, matched against the primary group of the caller.
+its credential: the user id of the session user, and optionally a group id,
+matched against the primary group of the caller.
 The check is made in the grab path, before any ownership changes, so a
 client that may not have the display cannot make the console owner give it
 up either.
