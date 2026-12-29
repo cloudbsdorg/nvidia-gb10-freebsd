@@ -59,6 +59,28 @@ cb_lu_complex_f64_pivot_greater(cuDoubleComplex candidate, cuDoubleComplex pivot
 #define CB_LU_REAL_DIVIDE(x, y) ((x) / (y))
 #define CB_LU_REAL_SUB_PRODUCT(value, lhs, rhs) ((value) - (lhs) * (rhs))
 
+#if defined(__CUDA_ARCH__) && defined(CB_SCALAR_PTX)
+template<typename T>
+static inline __device__ void
+cb_swap_value(T &x, T &y)
+{
+	const T tmp = x;
+	x = y;
+	y = tmp;
+}
+
+/* Keep the two components in registers across the shared-memory stores. */
+static inline __device__ void
+cb_swap_value(cuDoubleComplex &x, cuDoubleComplex &y)
+{
+	cb_swap_value(x.x, y.x);
+	cb_swap_value(x.y, y.y);
+}
+#define CB_SWAP(TYPE, x, y) cb_swap_value(x, y)
+#else
+#define CB_SWAP(TYPE, x, y) do { const TYPE tmp = (x); (x) = (y); (y) = tmp; } while (0)
+#endif
+
 /* Each column swaps its pivot into place, then eliminates below it.
  * Whole-row swaps include the earlier multipliers in packed L.
  */
@@ -79,9 +101,7 @@ cb_lu_complex_f64_pivot_greater(cuDoubleComplex candidate, cuDoubleComplex pivot
 		for (int col = 0; col < n; col++) {                            \
 			const size_t x = cb_lu_index(first, col, ld);            \
 			const size_t y = cb_lu_index(second, col, ld);           \
-			const TYPE value = a[x];                               \
-			a[x] = a[y];                                            \
-			a[y] = value;                                           \
+			CB_SWAP(TYPE, a[x], a[y]);                              \
 		}                                                               \
 	}                                                                      \
 	static inline CB_LU_HD void                                           \
@@ -136,6 +156,7 @@ CB_LU_FACTOR(c64, cuDoubleComplex, cb_lu_complex_f64_pivot_greater,
 #undef CB_LU_REAL_DIVIDE
 #undef CB_LU_REAL_SUB_PRODUCT
 #undef CB_LU_FACTOR
+#undef CB_SWAP
 
 static inline CB_LU_HD void *
 cb_lu_matrix(const struct cb_lu_job *job, size_t member)

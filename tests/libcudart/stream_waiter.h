@@ -143,10 +143,31 @@ call_set_async(struct waiter *w)
 	return (cudaMemsetAsync(w->dst, 0x5a, 8, w->stream));
 }
 
+/* Host registration key shared by both launch paths. */
+#define NOARGS_STUB ((void *)(uintptr_t)0x2000)
+
+static inline cudaError_t
+call_dependent_launch(struct waiter *w)
+{
+	cudaLaunchAttribute attribute = {
+		.id = cudaLaunchAttributeProgrammaticStreamSerialization,
+		.val.programmaticStreamSerializationAllowed = 1
+	};
+	cudaLaunchConfig_t config = {
+		.gridDim = dim3_of(1, 1, 1),
+		.blockDim = dim3_of(1, 1, 1),
+		.stream = w->stream,
+		.attrs = &attribute,
+		.numAttrs = 1
+	};
+
+	return (cudaLaunchKernelExC(&config, NOARGS_STUB, NULL));
+}
+
 static inline cudaError_t
 call_launch(struct waiter *w)
 {
-	return (cudaLaunchKernel((void *)(uintptr_t)0x2000, dim3_of(1, 1, 1),
+	return (cudaLaunchKernel(NOARGS_STUB, dim3_of(1, 1, 1),
 	    dim3_of(1, 1, 1), NULL, 0, w->stream));
 }
 

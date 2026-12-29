@@ -13,15 +13,17 @@
 #define CB_GEMV_HD
 #endif
 
+#include "device/scalar_load.h"
+
 /* Both real types use the same cell arithmetic in their own precision. */
 #define CB_GEMV_REAL_CELL(SUFFIX, TYPE)                                       \
 static CB_GEMV_HD inline void                                                \
 gemv_cell_ ## SUFFIX(const struct cb_gemv_job *job, int row)                   \
 {                                                                            \
 	const TYPE alpha = job->device_alpha != NULL ?                        \
-	    *(const TYPE *)job->device_alpha : job->alpha.SUFFIX;             \
+	    CB_SCALAR_LOAD(TYPE, job->device_alpha) : job->alpha.SUFFIX;             \
 	const TYPE beta = job->device_beta != NULL ?                          \
-	    *(const TYPE *)job->device_beta : job->beta.SUFFIX;                \
+	    CB_SCALAR_LOAD(TYPE, job->device_beta) : job->beta.SUFFIX;                \
 	const TYPE *a = (const TYPE *)job->a;                                 \
 	const TYPE *x = (const TYPE *)job->x;                                 \
 	TYPE *y = (TYPE *)job->y;                                             \
@@ -63,9 +65,9 @@ static CB_GEMV_HD inline void                                                 \
 gemv_cell_ ## SUFFIX(const struct cb_gemv_job *job, int row)                  \
 {                                                                             \
 	const TYPE alpha = job->device_alpha != NULL ?                        \
-	    *(const TYPE *)job->device_alpha : job->alpha.SUFFIX;             \
+	    CB_SCALAR_LOAD(TYPE, job->device_alpha) : job->alpha.SUFFIX;      \
 	const TYPE beta = job->device_beta != NULL ?                          \
-	    *(const TYPE *)job->device_beta : job->beta.SUFFIX;               \
+	    CB_SCALAR_LOAD(TYPE, job->device_beta) : job->beta.SUFFIX;        \
 	const TYPE *a = (const TYPE *)job->a;                                 \
 	const TYPE *x = (const TYPE *)job->x;                                 \
 	TYPE *y = (TYPE *)job->y;                                             \

@@ -41,14 +41,14 @@ cublasStatus_t cb_device_vector_update(const struct cb_vector_update *job,
 #endif
 
 /* Move representations to preserve NaN payloads and signed zeros. */
-#define CB_TRANSFER_VECTOR_BITS(TYPE) do {                                   \
+#define CB_TRANSFER_VECTOR_BITS(TYPE, STRIDE, OFFSET) do {                                   \
 	unsigned char representation[sizeof(TYPE)];                          \
 	const size_t width = sizeof(representation);                         \
 	const bool swap = job->op == CB_VECTOR_SWAP;                         \
-	char *swap_target = swap ? (char *)job->swap_x + ix * width : NULL;  \
+	char *swap_target = swap ? (char *)job->swap_x + ix * (STRIDE) + (OFFSET) : NULL;  \
 	const char *source = swap ? swap_target :                            \
-	    (const char *)job->x + ix * width;                               \
-	char *target = (char *)job->y + iy * width;                          \
+	    (const char *)job->x + ix * (STRIDE) + (OFFSET);                               \
+	char *target = (char *)job->y + iy * (STRIDE) + (OFFSET);                          \
 	__builtin_memcpy(representation, source, width);                     \
 	if (swap && swap_target != target) {                                 \
 		unsigned char other[sizeof(TYPE)];                           \
@@ -62,12 +62,14 @@ static inline CB_VECTOR_HD void
 cb_vector_transfer_cell(const struct cb_vector_update *job, int64_t ix,
     int64_t iy)
 {
-	if (job->type == CUDA_C_64F)
-		CB_TRANSFER_VECTOR_BITS(struct cb_vector_value);
-	else if (job->type == CUDA_C_32F || job->type == CUDA_R_64F)
-		CB_TRANSFER_VECTOR_BITS(uint64_t);
+	if (job->type == CUDA_C_64F) {
+		/* Copy the two components separately to keep each in a register. */
+		CB_TRANSFER_VECTOR_BITS(uint64_t, sizeof(cuDoubleComplex), 0);
+		CB_TRANSFER_VECTOR_BITS(uint64_t, sizeof(cuDoubleComplex), sizeof(double));
+	} else if (job->type == CUDA_C_32F || job->type == CUDA_R_64F)
+		CB_TRANSFER_VECTOR_BITS(uint64_t, sizeof(uint64_t), 0);
 	else
-		CB_TRANSFER_VECTOR_BITS(uint32_t);
+		CB_TRANSFER_VECTOR_BITS(uint32_t, sizeof(uint32_t), 0);
 }
 
 #undef CB_TRANSFER_VECTOR_BITS

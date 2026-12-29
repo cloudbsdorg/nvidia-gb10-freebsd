@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <cuda_runtime_api.h>
+#include <cuda.h>
 
 /* The harness is shared with the libcuda test: one copy of the checks. */
 #include "../libcuda/t.h"
@@ -160,6 +161,45 @@ check_outputs_untouched(void)
 
 /* ---- modes -------------------------------------------------------------- */
 
+static void
+entry_points(void)
+{
+	void *address = NULL;
+	enum cudaDriverEntryPointQueryResult query;
+	int ordinal = -1;
+
+	CHECK_EQ(cudaGetDriverEntryPointByVersion("cuDeviceGet", &address,
+	    CUDART_VERSION, cudaEnableDefault, &query), cudaSuccess);
+	CHECK_EQ(query, cudaDriverEntryPointSuccess);
+	CHECK(address != NULL);
+	if (address != NULL) {
+		CHECK_EQ(((CUresult (*)(CUdevice *, int))address)(&ordinal, 0),
+		    CUDA_SUCCESS);
+		CHECK_EQ(ordinal, 0);
+	}
+	CHECK_EQ(cudaGetDriverEntryPoint("cuAbsent", &address, cudaEnableDefault,
+	    &query), cudaSuccess);
+	CHECK(address == NULL);
+	CHECK_EQ(query, cudaDriverEntryPointSymbolNotFound);
+	CHECK_EQ(cudaGetDriverEntryPointByVersion("cuDeviceGet", &address,
+	    CUDART_VERSION + 1, cudaEnableDefault, &query), cudaSuccess);
+	CHECK(address == NULL);
+	CHECK_EQ(query, cudaDriverEntryPointVersionNotSufficent);
+	CHECK_EQ(cudaGetDriverEntryPoint("cuDeviceGet", &address,
+	    cudaEnableLegacyStream, NULL), cudaSuccess);
+	CHECK(address != NULL);
+	CHECK_EQ(cudaGetDriverEntryPoint("cuAbsent", &address, cudaEnableDefault,
+	    NULL), cudaErrorSymbolNotFound);
+	CHECK(address == NULL);
+	(void)cudaGetLastError();
+	FAILS(cudaGetDriverEntryPoint(NULL, &address, cudaEnableDefault, NULL),
+	    cudaErrorInvalidValue);
+	FAILS(cudaGetDriverEntryPoint("cuDeviceGet", NULL, cudaEnableDefault,
+	    NULL), cudaErrorInvalidValue);
+	FAILS(cudaGetDriverEntryPoint("cuDeviceGet", &address, ~0ULL, NULL),
+	    cudaErrorInvalidValue);
+}
+
 static int
 core_mode(int argc, char **argv)
 {
@@ -194,6 +234,7 @@ core_mode(int argc, char **argv)
 	CHECK_EQ(cudaErrorSymbolNotFound, 500);
 	CHECK_EQ(cudaErrorLaunchFailure, 719);
 	CHECK_EQ(cudaErrorNotSupported, 801);
+	CHECK_EQ(cudaErrorGraphExecUpdateFailure, 910);
 	CHECK_EQ(cudaErrorUnknown, 999);
 	/* CPD-ON */
 
@@ -201,6 +242,7 @@ core_mode(int argc, char **argv)
 	CHECK_EQ(version, 13000);
 	CHECK_EQ(cudaDriverGetVersion(&version), cudaSuccess);
 	CHECK_EQ(version, 13000);
+	entry_points();
 	CHECK_EQ(cudaNativeRuntimeVersion(), 100);
 	CHECK_STR(cudaNativeRuntimeVersionString(), "0.1.0");
 
@@ -213,6 +255,10 @@ core_mode(int argc, char **argv)
 	CHECK_STR(name, "cudaErrorInvalidDevice");
 	CHECK_STR(cudaGetErrorName(cudaSuccess), "cudaSuccess");
 	CHECK_STR(cudaGetErrorString(cudaSuccess), "no error");
+	CHECK_STR(cudaGetErrorName(cudaErrorGraphExecUpdateFailure),
+	    "cudaErrorGraphExecUpdateFailure");
+	text = cudaGetErrorString(cudaErrorGraphExecUpdateFailure);
+	CHECK_STR(text, "the executable graph could not be updated from the graph");
 
 	/*
 	 * An unknown code is answered with the documented text, never a null
@@ -276,6 +322,36 @@ devices_mode(int argc, char **argv)
 	CHECK_EQ(properties.pciBusID, 1);
 	CHECK_EQ(properties.pciDeviceID, 0);
 	CHECK_EQ(properties.pciDomainID, 15);
+	/* The opt-in limit is the driver's attribute of that name. */
+	CHECK_EQ(properties.sharedMemPerBlockOptin, (size_t)99 * 1024);
+
+	/* The PCI bus id is domain:bus:device.function in hexadecimal. */
+	{
+		char bus_id[32];
+		char tight[13];
+		char too_short[12];
+
+		memset(bus_id, 'x', sizeof(bus_id));
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), 1),
+		    cudaSuccess);
+		CHECK_STR(bus_id, "000f:01:00.0");
+		/* Twelve characters and the terminator fit exactly. */
+		CHECK_EQ(cudaDeviceGetPCIBusId(tight, (int)sizeof(tight), 1),
+		    cudaSuccess);
+		CHECK_STR(tight, "000f:01:00.0");
+		/* A shorter buffer is refused and holds what it did before. */
+		memset(too_short, 'y', sizeof(too_short));
+		CHECK_EQ(cudaDeviceGetPCIBusId(too_short, (int)sizeof(too_short), 1),
+		    cudaErrorInvalidValue);
+		CHECK_EQ(memcmp(too_short, "yyyyyyyyyyyy", sizeof(too_short)), 0);
+		CHECK_EQ(cudaDeviceGetPCIBusId(NULL, 32, 1), cudaErrorInvalidValue);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, 0, 1), cudaErrorInvalidValue);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, -5, 1), cudaErrorInvalidValue);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), 2),
+		    cudaErrorInvalidDevice);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), -1),
+		    cudaErrorInvalidDevice);
+	}
 
 	/* The first device is the other profile. */
 	memset(&properties, 0, sizeof(properties));
@@ -285,6 +361,19 @@ devices_mode(int argc, char **argv)
 	CHECK_EQ(properties.minor, 0);
 	CHECK_EQ(properties.multiProcessorCount, 36);
 	CHECK_EQ(properties.integrated, 0);
+	CHECK_EQ(properties.sharedMemPerBlockOptin, (size_t)99 * 1024);
+	{
+		char bus_id[32], want[32];
+
+		/* The text is the three PCI properties of this very device. */
+		snprintf(want, sizeof(want), "%04x:%02x:%02x.0",
+		    (unsigned int)properties.pciDomainID,
+		    (unsigned int)properties.pciBusID,
+		    (unsigned int)properties.pciDeviceID);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), 0),
+		    cudaSuccess);
+		CHECK_STR(bus_id, want);
+	}
 
 	/* Setting a device makes it the device of the thread. */
 	CHECK_EQ(cudaSetDevice(1), cudaSuccess);
@@ -699,6 +788,7 @@ static int
 memory_mode(int argc, char **argv)
 {
 	unsigned char host[64], back[64], pattern[64];
+	struct cudaPointerAttributes attributes;
 	void *a = NULL, *b = NULL, *pinned = NULL;
 	size_t i;
 
@@ -711,6 +801,9 @@ memory_mode(int argc, char **argv)
 	CHECK(a != NULL);
 	CHECK_EQ(cudaMalloc(&b, 64), cudaSuccess);
 	CHECK(b != NULL && b != a);
+	CHECK_EQ(cudaPointerGetAttributes(&attributes, host), cudaSuccess);
+	CHECK_EQ(attributes.type, cudaMemoryTypeUnregistered);
+	CHECK(attributes.hostPointer == host && attributes.devicePointer == NULL);
 
 	/* Host to device and back, with the kind named and with the default
 	 * kind the runtime resolves from the pointers. */
@@ -777,6 +870,24 @@ memory_mode(int argc, char **argv)
 	CHECK_EQ(cudaMallocHost(&pinned, 0), cudaSuccess);
 	CHECK(pinned == NULL);
 	CHECK_EQ(cudaFreeHost(NULL), cudaSuccess);
+
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocDefault),
+	    cudaSuccess);
+	CHECK(pinned != NULL);
+	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	pinned = NULL;
+	/* Native host memory already has its device mapping: the mapped flag
+	 * works, portable and write-combined memory are refused. */
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocMapped),
+	    cudaSuccess);
+	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	pinned = NULL;
+	FAILS(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocPortable),
+	    cudaErrorNotSupported);
+	FAILS(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocWriteCombined),
+	    cudaErrorNotSupported);
+	FAILS(cudaHostAlloc(&pinned, sizeof(pattern), ~0U), cudaErrorInvalidValue);
+	CHECK(pinned == NULL);
 
 	/* Freed memory is gone: the second free fails, and a copy through
 	 * the freed address is a host copy of the default kind. */

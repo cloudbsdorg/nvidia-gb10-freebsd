@@ -10,7 +10,7 @@
  * (CUDA_NATIVE_TESTING), so the test holds and releases the timeline of the
  * fake backend to show that an async copy waits for its stream.
  *
- * Usage: extras_test device | copy2d | peer
+ * Usage: extras_test device | copy2d | peer | pointer | host-alloc
  * Each negative case names the error path it drives.
  */
 #include <stdint.h>
@@ -52,6 +52,18 @@ device_mode(int argc, char **argv)
 	CHECK_EQ(value, 1);
 	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrWarpSize, 0), cudaSuccess);
 	CHECK_EQ(value, properties.warpSize);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrPciDeviceId, 0),
+	    cudaSuccess);
+	CHECK_EQ(value, properties.pciDeviceID);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrMaxThreadsPerBlock, 0),
+	    cudaSuccess);
+	CHECK_EQ(value, properties.maxThreadsPerBlock);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrMaxSharedMemoryPerBlock,
+	    0), cudaSuccess);
+	CHECK_EQ(value, properties.sharedMemPerBlock);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrCooperativeLaunch, 0),
+	    cudaSuccess);
+	CHECK_EQ(value, 0);
 	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrIntegrated, 1), cudaSuccess);
 	CHECK_EQ(value, 1);
 	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0),
@@ -340,8 +352,127 @@ peer_mode(int argc, char **argv)
 	return (t_done("peer"));
 }
 
+enum pointer_test_device {
+	POINTER_OWNER_DEVICE,
+	POINTER_OTHER_DEVICE,
+};
+
+/* Check interior aliases, including the byte offset reported for pinned
+ * host memory. */
+enum { POINTER_INTERIOR_OFFSET = 8 };
+
+#include "pointer_vmm.h"
+
+struct pointer_query {
+	const void *pointer;
+	struct cudaPointerAttributes attributes;
+	cudaError_t result;
+	CUresult current_result;
+	CUcontext current;
+};
+
+static void *
+query_pointer_on_fresh_thread(void *argument)
+{
+	struct pointer_query *query = argument;
+
+	query->result = cudaPointerGetAttributes(&query->attributes,
+	    query->pointer);
+	query->current_result = cuCtxGetCurrent(&query->current);
+	return (NULL);
+}
+
+static void
+check_other_device_aliases(void *device, void *pinned)
+{
+	const void *device_interior = (const char *)device + POINTER_INTERIOR_OFFSET;
+	const void *host_interior = (const char *)pinned + POINTER_INTERIOR_OFFSET;
+	struct cudaPointerAttributes attributes;
+	struct pointer_query fresh = { 0 };
+	pthread_t worker;
+	void *other = NULL;
+	int result, selected;
+
+	CHECK_EQ(cudaSetDevice(POINTER_OTHER_DEVICE), cudaSuccess);
+	CHECK_EQ(cudaPointerGetAttributes(&attributes, device_interior), cudaSuccess);
+	CHECK_EQ(attributes.type, cudaMemoryTypeDevice);
+	CHECK_EQ(attributes.device, POINTER_OWNER_DEVICE);
+	CHECK(attributes.devicePointer == NULL && attributes.hostPointer == NULL);
+	CHECK_EQ(cudaPointerGetAttributes(&attributes, host_interior), cudaSuccess);
+	CHECK_EQ(attributes.type, cudaMemoryTypeHost);
+	CHECK_EQ(attributes.device, POINTER_OWNER_DEVICE);
+	CHECK(attributes.devicePointer == NULL && attributes.hostPointer == host_interior);
+	CHECK_EQ(cudaGetDevice(&selected), cudaSuccess);
+	CHECK_EQ(selected, POINTER_OTHER_DEVICE);
+
+	if (cudaMalloc(&other, POINTER_INTERIOR_OFFSET) == cudaSuccess) {
+		fresh.pointer = other;
+		result = pthread_create(&worker, NULL, query_pointer_on_fresh_thread,
+		    &fresh);
+		CHECK_EQ(result, 0);
+		if (result == 0) {
+			CHECK_EQ(pthread_join(worker, NULL), 0);
+			CHECK_EQ(fresh.result, cudaSuccess);
+			CHECK_EQ(fresh.attributes.type, cudaMemoryTypeDevice);
+			CHECK_EQ(fresh.attributes.device, POINTER_OTHER_DEVICE);
+			CHECK(fresh.attributes.devicePointer == NULL);
+			CHECK_EQ(fresh.current_result, CUDA_SUCCESS);
+			CHECK(fresh.current == NULL);
+		}
+		CHECK_EQ(cudaFree(other), cudaSuccess);
+	}
+	CHECK(other != NULL);
+	CHECK_EQ(cudaSetDevice(POINTER_OWNER_DEVICE), cudaSuccess);
+	CHECK_EQ(cudaPointerGetAttributes(&attributes, device_interior), cudaSuccess);
+	CHECK(attributes.devicePointer == device_interior);
+}
+
 /* What the runtime tells of a pointer, and the registration of host memory
  * a program already holds. */
+static int
+host_alloc_mode(int argc, char **argv)
+{
+	unsigned char sample = 0;
+	void *pinned = &sample;
+	struct cudaPointerAttributes attributes;
+
+	(void)argc;
+	(void)argv;
+	FAILS(cudaHostAlloc(NULL, sizeof(sample), cudaHostAllocDefault),
+	    cudaErrorInvalidValue);
+	FAILS(cudaHostAlloc(&pinned, sizeof(sample), UNKNOWN_FLAG),
+	    cudaErrorInvalidValue);
+	FAILS(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocPortable),
+	    cudaErrorNotSupported);
+	FAILS(cudaHostAlloc(&pinned, sizeof(sample),
+	    cudaHostAllocMapped | cudaHostAllocWriteCombined),
+	    cudaErrorNotSupported);
+	FAILS(cudaHostAlloc(&pinned, SIZE_MAX, cudaHostAllocDefault),
+	    cudaErrorMemoryAllocation);
+	CHECK_EQ(pinned, &sample);
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocDefault),
+	    cudaSuccess);
+	CHECK(pinned != &sample && pinned != NULL);
+	if (pinned != &sample && pinned != NULL)
+		CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	pinned = NULL;
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocMapped),
+	    cudaSuccess);
+	CHECK(pinned != NULL);
+	if (pinned != NULL) {
+		*(unsigned char *)pinned = sample;
+		CHECK_EQ(cudaPointerGetAttributes(&attributes, pinned), cudaSuccess);
+		CHECK_EQ(attributes.type, cudaMemoryTypeHost);
+		CHECK_EQ(attributes.hostPointer, pinned);
+		CHECK(attributes.devicePointer != NULL);
+		CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	}
+	pinned = &sample;
+	CHECK_EQ(cudaHostAlloc(&pinned, 0, cudaHostAllocDefault), cudaSuccess);
+	CHECK_EQ(pinned, NULL);
+	return (t_done("host-alloc"));
+}
+
 static int
 pointer_mode(int argc, char **argv)
 {
@@ -356,7 +487,7 @@ pointer_mode(int argc, char **argv)
 	CHECK_EQ(cudaPointerGetAttributes(&a, own), cudaSuccess);
 	CHECK_EQ(a.type, cudaMemoryTypeUnregistered);
 	CHECK_EQ(a.device, cudaInvalidDeviceId);
-	CHECK(a.devicePointer == NULL && a.hostPointer == NULL);
+	CHECK(a.devicePointer == NULL && a.hostPointer == own);
 	CHECK_EQ(cudaPointerGetAttributes(&a, NULL), cudaSuccess);
 	CHECK_EQ(a.type, cudaMemoryTypeUnregistered);
 	CHECK_EQ(cudaMalloc(&device, sizeof(own)), cudaSuccess);
@@ -370,6 +501,9 @@ pointer_mode(int argc, char **argv)
 	CHECK_EQ(a.type, cudaMemoryTypeHost);
 	CHECK(a.hostPointer == (char *)pinned + 8);
 	CHECK(a.devicePointer != NULL);
+	if (device != NULL && pinned != NULL)
+		check_other_device_aliases(device, pinned);
+	check_vmm_alias();
 	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
 	CHECK_EQ(cudaFree(device), cudaSuccess);
 	CHECK_EQ(cudaPointerGetAttributes(&a, (char *)device + 8), cudaSuccess);
@@ -399,9 +533,10 @@ main(int argc, char **argv)
 {
 	static const struct test_mode modes[] = {
 		{ "device", device_mode }, { "copy2d", copy2d_mode },
-		{ "peer", peer_mode }, { "pointer", pointer_mode }
+		{ "peer", peer_mode }, { "pointer", pointer_mode },
+		{ "host-alloc", host_alloc_mode }
 	};
 
 	return (modes_main(argc, argv, modes, sizeof(modes) / sizeof(modes[0]),
-	    "extras_test device|copy2d|peer|pointer"));
+	    "extras_test device|copy2d|peer|pointer|host-alloc"));
 }

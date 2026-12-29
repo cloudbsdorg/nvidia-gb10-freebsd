@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Native CUDA C1.7 (Track #2432): the conformance checker cublas-conf and
+# Native CUDA C1.7: the conformance checker cublas-conf and
 # the cuBLAS subset.  Build and test a FRESH COPY OF THE INDEX, never the
 # working tree.  Stage every new file and every edit before running.
 # TMPDIR must name an existing scratch directory; never use the system /tmp.
@@ -392,13 +392,31 @@ done
 # source, that the library links the runtime, and that a GEMM reaches the
 # provider.  The arithmetic is checked on the host backend, which runs the
 # same gemm_math.h.
+grep -A1 '^.Dv CUBLAS_STATUS_INVALID_VALUE$' "$L/man/libcublas.3" |
+    grep -q 'for an algorithm this library did not make' &&
+    grep -q 'always 0 for no split' "$L/man/libcublas.3"
+expect_rc "Lt manual matches algorithm and split-K checks" "$?" 0
+python3 -I -B "$T/scalar_ptx_test.py"
+expect_rc "scalar PTX lowering preserves operand offsets and types" "$?" 0
 LLVM=${LLVM:-/usr/local/llvm23}
 if [ -x "$LLVM/bin/clang" ]; then
 	sh "$SRC/lib/cuda-native/mklibs.sh" "$W/cnlibs" >"$W/mklibs.log" 2>&1
 	expect_rc "mklibs.sh builds the libraries the SDK carries" "$?" 0
 	CUDA_NATIVE_LIBDIR=$W/cnlibs sh "$SRC/lib/cuda-native/mksdk.sh" "$W/sdk" >"$W/mksdk.log" 2>&1
 	expect_rc "mksdk.sh builds the SDK" "$?" 0
-	"$LLVM/bin/clang++" -x cuda --cuda-path="$W/sdk" --cuda-gpu-arch=sm_120 \
+	cc $CFLAGS "$T/matrix_transfer_test.c" "$W/sdk/lib64/libcuda.so.1" \
+	    "$W/sdk/lib64/libcudart.so.13" -o "$W/bin/matrix_transfer_test" &&
+	    LD_LIBRARY_PATH=$O/lt:$W/sdk/lib64 CUDA_NATIVE_BACKEND=fake \
+	    "$W/bin/matrix_transfer_test" "$LIB"
+	expect_rc "matrix transfers preserve padding and mapped and runtime memory" "$?" 0
+	# The kernels compile with $LLVM's clang: its --cuda-path is the SDK's
+	# view of its major, whose libdevice that major built
+	# (cuda-native-toolchain(7)); the SDK root serves the SDK's own clang,
+	# which the library's Makefile uses.
+	llvm_major=$("$LLVM/bin/clang++" --version 2>/dev/null | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+	llvm_cuda_path=$W/sdk/libexec/cuda-native/clang/$llvm_major
+	[ -n "$llvm_major" ] && [ -d "$llvm_cuda_path" ] || llvm_cuda_path=$W/sdk
+	"$LLVM/bin/clang++" -x cuda --cuda-path="$llvm_cuda_path" --cuda-gpu-arch=sm_120 \
 	    --cuda-device-only -S -O2 -Wno-unknown-cuda-version -Wall -Wextra -Werror \
 	    -I"$L" -I"$A" -o "$W/device.ptx" "$L/device/cublas_device.cu" \
 	    >"$W/device-ptx.log" 2>&1

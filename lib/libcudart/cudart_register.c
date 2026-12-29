@@ -199,6 +199,7 @@ __cudaUnregisterFatBinary(void **handle)
 		if (record->modules[i] != NULL)
 			(void)cuModuleUnload(record->modules[i]);
 	free(record->kernels);
+	cudart_symbols_free(record);
 	free(record->ptx);
 	cubins_free(record);
 	free(record);
@@ -301,16 +302,14 @@ __cudaRegisterVar(void **handle, void *host_var, const char *device_address,
     const char *device_name, int external, size_t size, int constant,
     int global)
 {
-	/* The runtime holds no variable of a device: the driver cannot
-	 * read one yet. */
-	(void)handle;
-	(void)host_var;
-	(void)device_address;
-	(void)device_name;
 	(void)external;
 	(void)size;
 	(void)constant;
 	(void)global;
+	/* The driver module holds the variable under the name the device code
+	 * gives it; the runtime keeps the host shadow that stands for it. */
+	cudart_symbol_register(handle, host_var,
+	    device_address != NULL ? device_address : device_name);
 }
 
 void

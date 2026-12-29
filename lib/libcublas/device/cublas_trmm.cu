@@ -16,7 +16,7 @@ enum {
  * their own variables and the values are selected, so that the compiler
  * cannot select between the address of the value in the parameter and the
  * address in device memory. */
-static __global__ void
+static __global__ __launch_bounds__(TRMM_BLOCK_THREADS) void
 trmm_separate_kernel(struct cb_trmm_job job, struct cb_matrix_add_scalar factor)
 {
 	const uint64_t first = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -29,7 +29,7 @@ trmm_separate_kernel(struct cb_trmm_job job, struct cb_matrix_add_scalar factor)
 		cb_trmm_cell(&job, alpha, (int)(cell % job.m), (int)(cell / job.m));
 }
 
-static __global__ void
+static __global__ __launch_bounds__(TRMM_BLOCK_THREADS) void
 trmm_in_place_kernel(struct cb_trmm_job job, struct cb_matrix_add_scalar factor)
 {
 	const uint64_t first = (uint64_t)blockIdx.x * blockDim.x + threadIdx.x;

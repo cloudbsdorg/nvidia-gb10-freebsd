@@ -17,23 +17,49 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaSetDevice "int device"
 .Ft cudaError_t
+.Fn cudaSetValidDevices "int *device_arr" "int len"
+.Ft cudaError_t
 .Fn cudaGetDeviceProperties "struct cudaDeviceProp *prop" "int device"
+.Ft cudaError_t
+.Fn cudaChooseDevice "int *device" "const struct cudaDeviceProp *prop"
 .Ft cudaError_t
 .Fn cudaDeviceReset void
 .Ft cudaError_t
 .Fn cudaDeviceSynchronize void
 .Ft cudaError_t
+.Fn cudaPointerGetAttributes "struct cudaPointerAttributes *attributes" "const void *ptr"
+.Ft cudaError_t
 .Fn cudaMalloc "void **ptr" "size_t size"
+.Ft cudaError_t
+.Fn cudaMallocPitch "void **devPtr" "size_t *pitch" "size_t width" "size_t height"
+.Ft cudaError_t
+.Fn cudaMalloc3D "struct cudaPitchedPtr *pitchedDevPtr" "struct cudaExtent extent"
 .Ft cudaError_t
 .Fn cudaFree "void *ptr"
 .Ft cudaError_t
+.Fn cudaGetSymbolAddress "void **devPtr" "const void *symbol"
+.Ft cudaError_t
+.Fn cudaGetSymbolSize "size_t *size" "const void *symbol"
+.Ft struct cudaChannelFormatDesc
+.Fn cudaCreateChannelDesc "int x" "int y" "int z" "int w" "enum cudaChannelFormatKind f"
+.Ft cudaError_t
+.Fn cudaMemcpyToSymbol "const void *symbol" "const void *src" "size_t count" "size_t offset" "cudaMemcpyKind kind"
+.Ft cudaError_t
+.Fn cudaMemcpyFromSymbol "void *dst" "const void *symbol" "size_t count" "size_t offset" "cudaMemcpyKind kind"
+.Ft cudaError_t
 .Fn cudaMallocHost "void **ptr" "size_t size"
 .Ft cudaError_t
+.Fn cudaHostAlloc "void **ptr" "size_t size" "unsigned int flags"
+.Ft cudaError_t
 .Fn cudaFreeHost "void *ptr"
+.Ft cudaError_t
+.Fn cudaHostGetDevicePointer "void **pDevice" "void *pHost" "unsigned int flags"
 .Ft cudaError_t
 .Fn cudaMemcpy "void *dst" "const void *src" "size_t count" "cudaMemcpyKind kind"
 .Ft cudaError_t
 .Fn cudaMemcpyAsync "void *dst" "const void *src" "size_t count" "cudaMemcpyKind kind" "cudaStream_t stream"
+.Ft cudaError_t
+.Fn cudaMemcpy3D "const struct cudaMemcpy3DParms *params"
 .Ft cudaError_t
 .Fn cudaMemset "void *dst" "int value" "size_t count"
 .Ft cudaError_t
@@ -48,6 +74,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaStreamSynchronize "cudaStream_t stream"
 .Ft cudaError_t
 .Fn cudaStreamQuery "cudaStream_t stream"
+.Ft cudaError_t
+.Fn cudaThreadExchangeStreamCaptureMode "enum cudaStreamCaptureMode *mode"
 .Ft cudaError_t
 .Fn cudaEventCreate "cudaEvent_t *event"
 .Ft cudaError_t
@@ -65,6 +93,10 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaDeviceGetAttribute "int *value" "enum cudaDeviceAttr attr" "int device"
 .Ft cudaError_t
+.Fn cudaDeviceGetByPCIBusId "int *device" "const char *pciBusId"
+.Ft cudaError_t
+.Fn cudaDeviceGetPCIBusId "char *pciBusId" "int len" "int device"
+.Ft cudaError_t
 .Fn cudaSetDeviceFlags "unsigned int flags"
 .Ft cudaError_t
 .Fn cudaGetDeviceFlags "unsigned int *flags"
@@ -76,6 +108,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaDeviceEnablePeerAccess "int peerDevice" "unsigned int flags"
 .Ft cudaError_t
 .Fn cudaDeviceDisablePeerAccess "int peerDevice"
+.Ft cudaError_t
+.Fn cudaDeviceGetPCIBusId "char *pciBusId" "int len" "int device"
 .Ft cudaError_t
 .Fn cudaMemGetInfo "size_t *free" "size_t *total"
 .Ft cudaError_t
@@ -97,8 +131,6 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaLaunchKernel "const void *func" "dim3 gridDim" "dim3 blockDim" "void **args" "size_t sharedMem" "cudaStream_t stream"
 .Ft cudaError_t
-.Fn cudaPointerGetAttributes "struct cudaPointerAttributes *attributes" "const void *ptr"
-.Ft cudaError_t
 .Fn cudaLaunchKernelExC "const cudaLaunchConfig_t *config" "const void *func" "void **args"
 .Ft cudaError_t
 .Fn cudaFuncGetAttributes "struct cudaFuncAttributes *attr" "const void *func"
@@ -111,6 +143,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaOccupancyMaxPotentialBlockSize "int *minGridSize" "int *blockSize" "const void *func" "size_t dynamicSMemSize"
 .Ft cudaError_t
+.Fn cudaOccupancyMaxPotentialBlockSizeWithFlags "int *minGridSize" "int *blockSize" "const void *func" "size_t dynamicSMemSize" "int blockSizeLimit" "unsigned int flags"
+.Ft cudaError_t
 .Fn cudaGetLastError void
 .Ft cudaError_t
 .Fn cudaPeekAtLastError void
@@ -122,6 +156,10 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaRuntimeGetVersion "int *version"
 .Ft cudaError_t
 .Fn cudaDriverGetVersion "int *version"
+.Ft cudaError_t
+.Fn cudaGetDriverEntryPoint "const char *symbol" "void **funcPtr" "unsigned long long flags" "cudaDriverEntryPointQueryResult *driverStatus"
+.Ft cudaError_t
+.Fn cudaGetDriverEntryPointByVersion "const char *symbol" "void **funcPtr" "unsigned int cudaVersion" "unsigned long long flags" "cudaDriverEntryPointQueryResult *driverStatus"
 .Ft void **
 .Fn __cudaRegisterFatBinary "void *wrapper"
 .Ft void
@@ -218,15 +256,20 @@ driver's failure and the reason of it.
 .Fn cudaGetDeviceCount
 reports the devices the driver exposes to this process.
 .Fn cudaGetDevice
-reports the device of the calling thread; the first device is the default
-of a thread that has not named one, and the primary context of that device
-is retained like the context of any other device.
+reports the device of the calling thread.
+A thread without a binding retains the primary context of the first
+device it can bind in the configured order.
 .Fn cudaSetDevice
 makes a device the device of the calling thread: the runtime retains the
 primary context of that device, the one the driver holds for it, and makes
 it the current context of the thread.
 The retained context belongs to the device and not to a thread, so two
 threads that use the same device share one context.
+.Fn cudaSetValidDevices
+copies a preference order for automatic device selection.
+A thread without a binding tries the listed devices in order.
+An empty list restores the default order of all visible devices.
+Existing thread bindings and explicit selections retain their device.
 .Fn cudaDeviceReset
 releases the primary context the runtime retained for the device of the
 calling thread.
@@ -239,6 +282,92 @@ integrated and the PCI identity.
 A property the driver does not report stays at zero.
 The structure is this SDK's: a program built against another SDK must not
 exchange one with a program built against this one.
+.Pp
+.Fn cudaChooseDevice
+returns the visible device whose reported properties best match the request.
+A zero property is unspecified, except that specifying any part of the PCI
+address or compute version compares the entire address or version.
+The runtime ranks matches by name, PCI domain, bus and slot, compute major
+and minor version, global memory, multiprocessor count, integration, block
+thread limit, block shared memory and warp width, in that order.
+A closer numeric value ranks higher, and equal matches select the first
+visible ordinal.
+A request for an unreported property returns
+.Dv cudaErrorNotSupported
+if no visible candidate can report it.
+With no visible devices the call returns
+.Dv cudaErrorNoDevice .
+The call leaves the current device unchanged.
+.Ss Pitched volume copies
+.Fn cudaMemcpy3D
+copies a rectangular pitched linear region on the current device's legacy
+default stream and waits for the copy to complete before returning success.
+Each row begins
+.Va pitch
+bytes apart and each slice holds
+.Va ysize
+rows.
+Set
+.Va xsize
+to the logical row width in bytes.
+The copy descriptor gives the X offset and width in bytes, the Y offset
+and height in rows, and the Z offset and depth in slices.
+The source and destination must contain their entire respective regions.
+For a volume starting at
+.Va ptr ,
+slice z starts at
+.Li "ptr + z * pitch * ysize"
+in bytes.
+Choose the number of allocated slices for each endpoint so that
+.Li "pos.z + extent.depth <= allocated_depth"
+using that endpoint's Z offset.
+For example, a Z offset of one and an extent depth of two require three
+allocated slices.
+For a host volume, allocate
+.Li "pitch * ysize * allocated_depth"
+bytes.
+For a device volume, allocate
+.Li "ysize * allocated_depth"
+rows with
+.Fn cudaMallocPitch
+and set the descriptor's
+.Va ysize
+to the rows per slice.
+Ordinary stack and heap buffers can be used without host registration.
+Device pointers must belong to the current device.
+.Pp
+The supported directions are
+.Dv cudaMemcpyHostToHost ,
+.Dv cudaMemcpyHostToDevice ,
+.Dv cudaMemcpyDeviceToHost ,
+.Dv cudaMemcpyDeviceToDevice ,
+and
+.Dv cudaMemcpyDefault .
+.Dv cudaMemcpyDefault
+infers the direction from the pointer types, treating unregistered pointers as
+host memory.
+.Pp
+After endpoint and layout validation, a zero width, height or depth returns
+success without transferring data or requiring an initialized driver or visible
+device.
+For a nonempty volume on a system without a visible device, the call returns
+.Dv cudaErrorNoDevice .
+The call returns
+.Dv cudaErrorInvalidValue
+for a null or ambiguous descriptor or an out-of-range region,
+.Dv cudaErrorInvalidPitchValue
+for a layout extending beyond its pitch, and
+.Dv cudaErrorInvalidMemcpyDirection
+for an unknown kind or a direction that disagrees with the pointers.
+A CUDA array endpoint, a device pointer owned by another device, or a Driver
+that lacks
+.Fn cuMemcpy3DAsync
+reports
+.Dv cudaErrorNotSupported .
+If the Driver lacks
+.Fn cuMemcpy3DAsync ,
+linear volumes can be copied slice by slice with
+.Fn cudaMemcpy2D .
 .Ss Streams and events
 A stream and an event of the runtime are the stream and the event of the
 driver: the handle the driver makes is the handle the program holds, so the
@@ -264,14 +393,30 @@ call the driver call of the same meaning;
 and
 .Fn cudaEventElapsedTime
 call the event calls of the driver.
-The default stream is the stream of handle zero.
+The legacy default stream has handle zero.
+.Fn cudaStreamDestroy ,
+.Fn cudaStreamSynchronize ,
+.Fn cudaStreamQuery
+and
+.Fn cudaStreamWaitEvent
+also accept the explicit
+.Dv cudaStreamLegacy
+handle as a reference to that stream.
+In C++, the flags argument of
+.Fn cudaStreamWaitEvent
+defaults to
+.Dv cudaEventWaitDefault .
 .Pp
 A stream that was destroyed, a handle that was never made, a handle of the
 default stream given to
 .Fn cudaStreamDestroy ,
 and a handle of another device's context are
-.Dv cudaErrorInvalidResourceHandle ;
-the reason says which.
+.Dv cudaErrorInvalidResourceHandle
+when the operation requires ownership by the current context.
+.Fn cudaEventQuery
+and
+.Fn cudaEventSynchronize
+can observe an event on another device.
 A flag the runtime does not know, or a null output pointer (but for the priority range), is
 .Dv cudaErrorInvalidValue
 and is refused before the driver is asked.
@@ -285,6 +430,14 @@ for work that is not done: that is an answer, and it is not the error of the
 thread, so
 .Fn cudaGetLastError
 does not report it.
+The
+.Dv cudaEventInterprocess
+flag requires
+.Dv cudaEventDisableTiming .
+A valid interprocess event request returns
+.Dv cudaErrorNotSupported
+because the native provider has no cross-process event transport.
+.Pp
 An event that was never recorded is reached at once; the time between events
 needs both recorded and made with timing.
 .Fn cudaDeviceSynchronize
@@ -292,15 +445,27 @@ calls
 .Fn cuCtxSynchronize :
 it waits for every stream of the device.
 .Fn cudaDeviceGetStreamPriorityRange
-reports the range of the driver: the least priority is 0 and the greatest is
--1, because a lower number is a higher priority; either output pointer may be
-null.
+reports the range of the current device.
+Lower numbers mean higher priority.
+Both limits are the default priority on a device with a single queue priority.
+Either output pointer may be null.
 .Fn cudaStreamCreateWithPriority
-refuses a priority outside the range with
-.Dv cudaErrorInvalidValue ;
-a wait flag other than
+clamps a priority outside the range to the nearest limit.
+A wait flag other than
 .Dv cudaEventWaitDefault
-is refused the same way.
+is refused with
+.Dv cudaErrorInvalidValue .
+.Ss Thread capture interaction mode
+.Fn cudaThreadExchangeStreamCaptureMode
+sets the calling thread's capture interaction mode from
+.Fa mode
+and writes the previous mode to the same location.
+Each thread starts in
+.Dv cudaStreamCaptureModeGlobal .
+A null pointer or an invalid mode returns
+.Dv cudaErrorInvalidValue
+before changing the thread's mode.
+The exchange does not require a driver or a current CUDA context.
 .Ss Beside the streams
 .Fn cudaDeviceGetAttribute
 answers the attributes of the reference that the driver answers (the thread
@@ -313,6 +478,11 @@ An attribute that is no number of the reference is
 a number the runtime does not report is
 .Dv cudaErrorNotSupported
 and the reason names it.
+.Fn cudaDeviceGetByPCIBusId
+looks up a visible device by PCI address.
+.Fn cudaDeviceGetPCIBusId
+writes its complete PCI address to a buffer of at least 13 bytes.
+Use domain:bus:slot.function, domain:bus:slot or bus:slot.function.
 .Fn cudaSetDeviceFlags
 records the flags of the thread's device and
 .Fn cudaGetDeviceFlags
@@ -323,6 +493,12 @@ More than one schedule is
 .Fn cudaMemGetInfo
 calls
 .Fn cuMemGetInfo .
+It reports the current device-wide pool, using the RM heap on devices with
+video memory and the
+.Fx
+managed pages and free queue above the VM reserve on devices using
+system memory.
+The free estimate can change between the query and an allocation.
 .Pp
 .Fn cudaMemcpy2D
 and
@@ -361,6 +537,32 @@ as the way to move memory;
 a device is not its own peer
 .Pq Dv cudaErrorInvalidDevice .
 .Pp
+.Fn cudaDeviceGetPCIBusId
+writes the PCI address of a device as
+.Dq domain:bus:device.function
+in lower case hexadecimal, for example
+.Dq 000f:01:00.0 ,
+from the three PCI attributes of the driver.
+The buffer holds at least 13 characters with the terminator
+.Pq Dv cudaErrorInvalidValue
+otherwise.
+.Pp
+.Va cudaDeviceProp.sharedMemPerBlockOptin
+is the driver's opt-in limit of dynamic shared memory per block.
+.Pp
+The header declares entry points that the library does not define:
+.Fn cudaMallocManaged ,
+the stream capture and graph calls
+.Pq including Fn cudaGraphGetNodes ,
+.Fn cudaGraphNodeGetType ,
+the kernel node queries and
+.Fn cudaGraphExecUpdate ,
+so that programs compile.
+A call to one is a link error that names the function, never a success that
+did not happen.
+The list is
+.Pa tests/data/declared_only.names .
+.Pp
 .Fn cudaHostRegister
 and
 .Fn cudaHostUnregister
@@ -382,13 +584,16 @@ and an address that is not a registration is
 .Pp
 .Fn cudaPointerGetAttributes
 asks the driver what the pointer is: device or host memory of the library,
-the device, and the two addresses (a device address has no host address, and
-registered memory has no device address).
+the owning device, and the host and device addresses.
+The device address is available when the current device owns the mapping
+and the mapping permits access.
+The query leaves the thread's current context unchanged.
 A pointer the driver does not know is
 .Dv cudaMemoryTypeUnregistered
 with the device
 .Dv cudaInvalidDeviceId
-and no addresses, and a success.
+and the pointer itself as its host address, with no device address, and a
+success.
 .Pp
 .Fn cudaFuncGetAttributes
 and
@@ -397,9 +602,19 @@ call
 .Fn cuFuncGetAttribute
 and
 .Fn cuFuncSetAttribute ,
-and the occupancy calls call the occupancy calls of the driver (the
-maximum potential block size has no limit and no function of the block size
-in the C entry point).
+and the occupancy calls forward the native Driver calculations.
+.Fn cudaOccupancyMaxPotentialBlockSizeWithFlags
+applies the requested occupancy flags during a search bounded by a positive
+block-size limit.
+A zero limit lets the kernel and device constrain the search.
+The C++ maximum potential block size overload uses the same search for
+its block-size limit.
+The C++ API
+.Fn cudaOccupancyMaxPotentialBlockSizeVariableSMem
+uses a caller-provided function object to calculate the dynamic shared
+memory for each block size and respects a positive block-size limit.
+It recommends the block and grid sizes that maximize active warps
+with the fewest blocks.
 .Fn cudaLaunchKernelExC
 passes its configuration and its attributes, which have the layout of the
 driver's, to
@@ -410,16 +625,35 @@ The runtime forwards each memory call to the driver call of the same
 meaning.
 .Fn cudaMalloc
 calls
-.Fn cuMemAlloc ,
+.Fn cuMemAlloc .
+.Fn cudaMallocPitch
+allocates device memory for
+.Fa height
+rows of at least
+.Fa width
+bytes each.
+It returns the aligned row stride in bytes through
+.Fa pitch .
+The stride includes padding for coalesced device access.
+.Fn cudaMalloc3D
+allocates the rows of every slice using the same aligned stride and returns
+the logical width and height with the device address.
+The slice stride is the row pitch multiplied by the logical height.
+Null output pointers and an allocation size that would overflow return
+.Dv cudaErrorInvalidValue .
+Release the allocation with
+.Fn cudaFree .
 .Fn cudaFree
 calls
 .Fn cuMemFree ,
 .Fn cudaMallocHost
 and
-.Fn cudaFreeHost
+.Fn cudaHostAlloc
 call
-.Fn cuMemHostAlloc
+.Fn cuMemHostAlloc ,
 and
+.Fn cudaFreeHost
+calls
 .Fn cuMemFreeHost ,
 .Fn cudaMemset
 calls
@@ -432,6 +666,25 @@ calls
 or
 .Fn cuMemcpyDtoD ,
 by the direction of the copy.
+.Fn cudaHostAlloc
+accepts
+.Dv cudaHostAllocDefault
+and
+.Dv cudaHostAllocMapped .
+The native allocator gives both a device mapping in the allocating context.
+Portable and write-combined allocations return
+.Dv cudaErrorNotSupported .
+Unknown flag bits return
+.Dv cudaErrorInvalidValue .
+.Pp
+.Fn cudaHostGetDevicePointer
+accepts zero flags and returns the device alias of a pinned host pointer
+in the current context.
+It also accepts an interior pointer within that allocation.
+The output is written on success.
+Lookup requires a driver with
+.Fn cuMemHostGetDevicePointer .
+.Pp
 Each call makes the device of the thread current first, retaining its
 primary context when the thread has none.
 An allocation of no bytes succeeds and names nothing: the pointer is set to
@@ -439,7 +692,7 @@ null.
 Releasing a null pointer succeeds.
 The fill takes the low byte of its value.
 .Pp
-The runtime keeps the list of the device allocations it made.
+The runtime records its device allocations.
 The list lets a copy be checked against its kind, and lets
 .Dv cudaMemcpyDefault
 find the direction: an address inside a device allocation is the device,
@@ -481,6 +734,49 @@ The driver has no queued copy, so no copy is ever pending on a stream.
 .Fn cudaDeviceSynchronize
 waits for the streams of the device, makes it current and reports a sticky
 error, if there is one.
+.Ss Channel descriptors
+.Fn cudaCreateChannelDesc
+constructs a host value from four channel widths in bits and the storage
+encoding.
+A zero width describes an absent channel.
+The constructor leaves CUDA error state unchanged.
+.Ss Device variables
+The registration of a fat binary also registers each
+.Li __device__
+and
+.Li __constant__
+variable with the host shadow that stands for it.
+The runtime keeps the shadows beside their fat binary, so two fat
+binaries may define the same name and each has its own storage, and the
+variables go when the fat binary is unregistered.
+.Fn cudaGetSymbolAddress
+loads the module on the current device, if it is not loaded, and returns
+the device address of the variable.
+.Fn cudaGetSymbolSize
+returns the size of the registered device variable using the same lookup.
+.Fn cudaMemcpyToSymbol
+and
+.Fn cudaMemcpyFromSymbol
+copy
+.Fa count
+bytes at
+.Fa offset
+bytes into the variable, synchronously.
+The copy kind is
+.Dv cudaMemcpyDefault ,
+which names the other end from what the driver knows of its pointer,
+or a kind that fits the direction: host to device or device to device
+to the symbol, device to host or device to device from it.
+Any other kind returns
+.Dv cudaErrorInvalidMemcpyDirection .
+A pointer that is not the shadow of a registered variable returns
+.Dv cudaErrorInvalidSymbol
+and leaves the output unchanged.
+A null pointer, or an offset and count that reach past the end of the
+variable, return
+.Dv cudaErrorInvalidValue .
+A device reset unloads the modules; the registrations stay, and the next
+call loads the module again with the initial value of each variable.
 .Ss What the driver cannot do yet
 A call that needs a driver entry point the driver does not have reports
 .Dv cudaErrorNotSupported
@@ -581,7 +877,7 @@ then
 .Fn cudaLaunchKernel .
 .Pp
 The container clang's CUDA driver builds with the
-.Xr fatbinary 1
+.Ic fatbinary
 of this SDK is LLVM's OffloadBinary container, version 2
 .Pq magic bytes 0x10 0xff 0x10 0xad ,
 the layout of
@@ -596,8 +892,8 @@ Every offset and size in the container is checked against the bytes the
 object that holds it allows, and nothing is read past them.
 A member of another triple (an empty triple is another triple), a member that
 is not PTX, one with no bytes and one larger than the runtime takes is
-skipped; the first PTX member that is left is the one the runtime keeps, whatever
-architecture it names, so a fat binary that carries PTX for several
+skipped; the first PTX member that is left is the one the runtime keeps,
+whatever architecture it names, so a fat binary that carries PTX for several
 architectures is loaded from the first.
 When no PTX member is left, the reason a member was skipped is
 written to the standard error, cut to printable characters, and the first
@@ -605,8 +901,8 @@ launch of a kernel of the fat binary is
 .Dv cudaErrorNoKernelImageForDevice .
 A container that is truncated, has the wrong magic or version, no members, an
 offset or a size that leaves the container, a member of an offload kind other
-than CUDA, or an image whose digest does not match is refused: the registration returns null and the reason is written to
-the standard error.
+than CUDA, or an image whose digest does not match is refused:
+the registration returns null and the reason is written to the standard error.
 A container, of either format, that is not part of a loaded object, such as one
 allocated by a program, is refused unless its memory was first registered with
 .Fn cnfatbin_register_mapping .
@@ -666,6 +962,23 @@ A host stub that names no registered kernel is
 a fat binary with no cubin for the device and no PTX image is
 .Dv cudaErrorNoKernelImageForDevice ,
 and the other refusals are the driver's, mapped as described above.
+.Ss Driver entry point lookup
+.Fn cudaGetDriverEntryPoint
+looks up the base name of a Driver API function at the Runtime API version.
+.Fn cudaGetDriverEntryPointByVersion
+passes the caller's CUDA version to the Driver's ABI lookup.
+A missing or incompatible symbol returns
+.Dv cudaSuccess
+with a null function pointer and the lookup outcome in the optional
+.Fa driverStatus .
+When the caller passes no
+.Fa driverStatus ,
+a miss has nowhere to go and is
+.Dv cudaErrorSymbolNotFound .
+The per-thread search falls back to the legacy function if the Driver
+provides no per-thread variant.
+If the loaded Driver lacks the versioned lookup operation, the call returns
+.Dv cudaErrorNotSupported .
 .Ss The cuda-native extensions
 .Fn cudaNativeLastFailureReason
 returns the reason of the last failure of the calling thread, or null when
@@ -731,6 +1044,6 @@ they are described in
 .Xr libcudadevrt 3 ,
 .Xr cuda-native-info 1
 .Sh HISTORY
-This clean-room runtime first appeared in cuda-native 0.1.0.
+This runtime first appeared in cuda-native 0.1.0.
 Its provider ABI and symbol version remain provisional until the first
 package release.

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Native CUDA C1.5 (Track #2430): the runtime in lib/libcudart on the fake
+# Native CUDA C1.5: the runtime in lib/libcudart on the fake
 # backend of libcuda.  Build and test a FRESH COPY OF THE INDEX, never the
 # working tree.  Stage every new file and every edit before running.
 # TMPDIR must name an existing scratch directory; never use the system /tmp.
@@ -179,11 +179,18 @@ grep -o '[A-Za-z_][A-Za-z0-9_]*(' "$SDKINC/cuda_runtime_api.h" |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/header-all"
 # The entry points the header declares and the library does not define on
 # purpose (tests/cuda_native_ggml_sdk_test.sh requires a link error that names
-# them): stream capture, graphs and cudaHostGetDevicePointer.  Defining one
-# means removing it from this list.
-DECLARED_ONLY="cudaGraphDestroy cudaGraphExecDestroy cudaGraphInstantiate
-cudaGraphLaunch cudaHostGetDevicePointer cudaStreamBeginCapture
-cudaStreamEndCapture cudaStreamIsCapturing"
+# them): stream capture, graphs, host and managed allocation and
+# cudaHostGetDevicePointer.  The list is the file tests/data/
+# declared_only.names, which the SDK suite reads too.  Defining one means
+# removing it from that file.
+DECLARED_ONLY=$(cat "$SRC/tests/data/declared_only.names")
+sed -n '/The header declares entry points/,/declared_only.names/p' "$L/man/libcudart.3" |
+    grep -Eq 'cudaHostAlloc|cudaHostGetDevicePointer' &&
+    bad "implemented host APIs listed as declared only" ||
+    ok "implemented host APIs absent from the declared-only paragraph"
+[ -n "$DECLARED_ONLY" ]
+rc=$?
+expect_rc "the list of declared-only entry points is not empty" "$rc" 0
 missing=
 stale=
 while read -r _name; do
@@ -203,7 +210,12 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.
-cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" | grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" \
+    "$T/pci_device_test.c" "$T/choose_test.c" "$T/device_order_test.c" \
+    "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/memcpy3d_test.c" \
+    "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" \
+    "$T/host_alias_test.c" "$T/symbol_test.cc" "$T/channel_desc_test.c" |
+    grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
 while read -r _name; do
@@ -248,6 +260,78 @@ run_case "the error state of a thread is the error state of that thread" \
 run_case "the registration contract of clang's CUDA mode" \
     env CUDA_NATIVE_BACKEND=fake "$API" registration
 
+# Channel descriptions are values and need no Driver.
+CHANNEL_DESC=$W/bin/channel_desc_test
+cc $CFLAGS -pthread -I"$SDKINC" "$T/channel_desc_test.c" -L"$O/libcudart" \
+    -lcudart -lthr -o "$CHANNEL_DESC" >"$W/build-channel-desc.log" 2>&1
+rc=$?
+expect_rc "channel_desc_test compiles against the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "channel descriptors preserve widths, encoding and error state without a driver" \
+	    env CUDA_NATIVE_DRIVER_LIBRARY=/nonexistent/libcuda.so.1 "$CHANNEL_DESC"
+else
+	sed -n '1,60p' "$W/build-channel-desc.log"
+fi
+
+# Changing thread capture mode does not need an initialized driver.
+CAPTURE_MODE=$W/bin/capture_mode_test
+cc $CFLAGS -pthread -I"$SDKINC" "$T/capture_mode_test.c" -L"$O/libcudart" \
+    -lcudart -lthr -o "$CAPTURE_MODE" >"$W/build-capture-mode.log" 2>&1
+rc=$?
+expect_rc "capture_mode_test compiles against the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "capture mode exchange is thread-local without a driver" \
+	    env CUDA_NATIVE_DRIVER_LIBRARY=/nonexistent/libcuda.so.1 "$CAPTURE_MODE"
+else
+	sed -n '1,60p' "$W/build-capture-mode.log"
+fi
+
+# Exercise the public C++ wrapper and the shared Runtime with a stateful functor.
+OCCUPANCY_VARIABLE=$W/bin/occupancy_variable_test
+clang++ -x cuda --cuda-host-only -nocudainc -nocudalib \
+    -std=c++11 -Wall -Wextra -Werror -pthread -I"$SDKINC" \
+    -c "$T/occupancy_variable_test.cc" -o "$W/occupancy_variable.o" \
+    >"$W/build-occupancy-variable.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ]; then
+	c++ -pthread "$W/occupancy_variable.o" -L"$O/libcudart" -lcudart \
+	    -o "$OCCUPANCY_VARIABLE" >>"$W/build-occupancy-variable.log" 2>&1
+	rc=$?
+fi
+expect_rc "the C++ variable shared-memory occupancy test links to the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "variable shared memory occupancy honors functors and block limits" \
+	    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206 \
+	    "$OCCUPANCY_VARIABLE"
+else
+	sed -n '1,60p' "$W/build-occupancy-variable.log"
+fi
+
+# Exercise the public Device Symbol API with separately registered modules.
+SYMBOL_TEST=$W/bin/symbol_test
+clang++ -x cuda --cuda-host-only -nocudainc -nocudalib \
+    -std=c++20 -Wall -Wextra -Werror -pthread -I"$SDKINC" \
+    -c "$T/symbol_test.cc" -o "$W/symbol_test.o" \
+    >"$W/build-symbol-test.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ]; then
+	c++ -pthread "$W/symbol_test.o" -L"$O/libcudart" -lcudart \
+	    -o "$SYMBOL_TEST" >>"$W/build-symbol-test.log" 2>&1
+	rc=$?
+fi
+expect_rc "the public C++ device symbol test links to the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "registered device symbols keep module ownership and copy direction" \
+	    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206 "$SYMBOL_TEST"
+	run_case "device symbols when no CUDA device is visible" \
+	    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$SYMBOL_TEST" no-device
+	run_case "device symbols report provider initialization failure" \
+	    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+	    "$SYMBOL_TEST" driver-down
+else
+	sed -n '1,60p' "$W/build-symbol-test.log"
+fi
+
 # ---- the runtime launches kernels: libcuda and libcudart in one program ---
 # The sources of both libraries are compiled into the test, so it reaches the
 # executor of the fake provider, the part that plays the GPU.
@@ -277,7 +361,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test device_order_test driver_entry_test malloc_pitch_test memcpy3d_test host_alias_test mem_info_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -294,16 +378,82 @@ run_case "streams and events: creation, wrong handles, flags and the time betwee
 run_case "streams and events: not ready is an answer, waits block, order across streams, another device" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$STREAM" ordering
+run_case "event creation flags, outputs and provider failures" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/event_creation_test"
+run_case "query and synchronize an event from a different current device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/event_observer_test"
 run_case "device attributes, device flags and the memory of the device" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" device
+run_case "PCI bus ID lookup and formatting across two GPU domains" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/pci_device_test" pci
+run_case "PCI bus IDs follow CUDA device visibility" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1 "$W/bin/pci_device_test" filtered
+run_case "an earlier driver without PCI calls can still initialize" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/pci_device_test" old-driver
+run_case "automatic device order and fallback across threads" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/device_order_test"
+run_case "device ordering without visible devices" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/device_order_test" no-device
+run_case "device ordering with an unavailable Driver" \
+    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+    "$W/bin/device_order_test" driver-down
+run_case "the versioned driver entry point and its lookup errors without a visible device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/driver_entry_test" entry
+run_case "entry point lookup reports driver initialization failure" \
+    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+    "$W/bin/driver_entry_test" driver-down
+run_case "memory info tracks allocation, release and device ownership" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/mem_info_test"
+run_case "memory info with no CUDA device visible" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/mem_info_test" no-device
 run_case "the copy of a two-dimensional region, with its pitches and its stream" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" copy2d
+run_case "pitched allocation, row padding, overflow and provider refusal" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/malloc_pitch_test"
+run_case "pitched 3D Runtime volumes, offsets and invalid descriptors" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/memcpy3d_test"
+run_case "pitched 3D Runtime copy refuses endpoints from another device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/memcpy3d_test" other-device
+run_case "pitched 3D Runtime copy without a visible device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/memcpy3d_test" no-device
+run_case "pitched 3D Runtime copy with an unavailable provider" \
+    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+    "$W/bin/memcpy3d_test" driver-down
+run_case "pitched allocation when no CUDA device is visible" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/malloc_pitch_test" no-device
+run_case "pitched allocation reports provider initialization failure" \
+    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+    "$W/bin/malloc_pitch_test" driver-down
 run_case "peer access and the copy between two devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" peer
+run_case "Runtime host allocation checks flags, pins memory and preserves output on failure" \
+    env CUDA_NATIVE_BACKEND=fake "$EXTRAS" host-alloc
+run_case "pinned host aliases preserve offsets and validate the allocating context" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/host_alias_test"
 run_case "what the runtime tells of a pointer and the registration of host memory" \
-    env CUDA_NATIVE_BACKEND=fake "$EXTRAS" pointer
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$EXTRAS" pointer
+
+run_case "choose the closest visible device without changing the current device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/choose_test" choose
+run_case "choose can skip unreadable candidates and reports failed driver queries" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/choose_test" driver-errors
+run_case "choose compares a requested minor version of zero after reordering" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1,0 "$W/bin/choose_test" reordered
+run_case "choose device with no visible devices" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/choose_test" no-device
 
 # ---- the OffloadBinary container of clang's CUDA driver -------------------
 # The parser, the fuzz loop, the handles, four threads and the growth of the
@@ -668,58 +818,120 @@ chmod 755 "$W/fxptx/nvptx-compile"
 GOLDEN_IMG=$SRC/tests/data/ptxas/vector_add.sm120.nvptximg
 CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
 export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
+# The SDK carries a libdevice for each clang major it was built for, each
+# built by that clang (its own nvptx64 data layout), and the SDK's clang++
+# and nvcc give clang the one of its major.  The program is built through the
+# SDK's clang++ with the SDK's own clang, and again with every other clang
+# that has a libdevice in the SDK (CUDA_NATIVE_CLANG); a clang of a major the
+# SDK has no libdevice for is refused by name, and so is a bare clang that is
+# given the libdevice of another major.
 LLVM=${LLVM:-/usr/local/llvm23}
-if [ -x "$LLVM/bin/clang" ]; then
-	SDK=$W/sdk
-	sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1
-	rc=$?
-	expect_rc "mksdk.sh builds the SDK" "$rc" 0
-	if [ "$rc" -eq 0 ]; then
-		K=$SRC/tests/cuda-native
-		PATH="$SDK/bin:$PATH" "$LLVM/bin/clang" -O2 -Werror -x cuda \
+SDK=$W/sdk
+sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1
+rc=$?
+expect_rc "mksdk.sh builds the SDK" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	K=$SRC/tests/cuda-native
+	sdk_major=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["compiler"]["major"])' "$SDK/version.json")
+	# build_program OUT [CLANG]: launch_libcudart through the SDK's clang++,
+	# run by CLANG when given.  Time: O(compile).  Space: O(1).
+	build_program() {
+		env ${2:+CUDA_NATIVE_CLANG="$2"} PATH="$SDK/bin:$PATH" "$SDK/bin/clang++" -O2 -Werror -x cuda \
 		    --cuda-path="$SDK" --cuda-gpu-arch=sm_120 --cuda-include-ptx=sm_120 \
 		    "$K/launch_libcudart.cu" -L"$O/libcudart" -lcudart \
 		    -Wl,-rpath,"$O/libcudart" -Wl,-rpath,"$O/libcuda" \
-		    -o "$W/launch_libcudart" >"$W/link.log" 2>&1
+		    -o "$1" >"$1.log" 2>&1
+	}
+	build_program "$W/launch_libcudart"
+	rc=$?
+	expect_rc "the CUDA program links against the runtime" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,60p' "$W/launch_libcudart.log"
+	if [ "$rc" -eq 0 ]; then
+		env CUDA_NATIVE_BACKEND=fake "$W/launch_libcudart" \
+		    >"$W/launch.out" 2>"$W/launch.err"
 		rc=$?
-		expect_rc "the CUDA program links against the runtime" "$rc" 0
-		[ "$rc" -eq 0 ] || sed -n '1,60p' "$W/link.log"
-		if [ "$rc" -eq 0 ]; then
-			env CUDA_NATIVE_BACKEND=fake "$W/launch_libcudart" \
-			    >"$W/launch.out" 2>"$W/launch.err"
-			rc=$?
-			expect_rc "the CUDA program runs" "$rc" 0
-			cat "$W/launch.out"
-			grep -qx 'kernels=1' "$W/launch.out"
-			rc=$?
-			expect_rc "the fat binary registered its one kernel" "$rc" 0
-			grep -qx 'found=1' "$W/launch.out"
-			rc=$?
-			expect_rc "the kernel is found by its host stub" "$rc" 0
-			grep -q '^name=.*vadd' "$W/launch.out"
-			rc=$?
-			expect_rc "the registered kernel carries its name" "$rc" 0
-			grep -qx 'memory=0' "$W/launch.out"
-			rc=$?
-			expect_rc "the program moves memory through the device" "$rc" 0
-			grep -qx 'roundtrip=1' "$W/launch.out"
-			rc=$?
-			expect_rc "the bytes come back from the device as they went in" "$rc" 0
-			grep -qx 'launch=0' "$W/launch.out"
-			rc=$?
-			expect_rc "cudaLaunchKernel runs the registered kernel through libcuda" "$rc" 0
-			grep -qx 'chevron=0' "$W/launch.out"
-			rc=$?
-			expect_rc "the <<<>>> launch runs the registered kernel through libcuda" "$rc" 0
-			# The fake provider runs no device code: the program
-			# makes no claim about a result of the kernel.
-			! grep -qi 'the kernel ran' "$W/launch.out"
-			rc=$?
-			expect_rc "the program claims no result of a kernel" "$rc" 0
-		fi
+		expect_rc "the CUDA program runs" "$rc" 0
+		cat "$W/launch.out"
+		grep -qx 'kernels=1' "$W/launch.out"
+		rc=$?
+		expect_rc "the fat binary registered its one kernel" "$rc" 0
+		grep -qx 'found=1' "$W/launch.out"
+		rc=$?
+		expect_rc "the kernel is found by its host stub" "$rc" 0
+		grep -q '^name=.*vadd' "$W/launch.out"
+		rc=$?
+		expect_rc "the registered kernel carries its name" "$rc" 0
+		grep -qx 'memory=0' "$W/launch.out"
+		rc=$?
+		expect_rc "the program moves memory through the device" "$rc" 0
+		grep -qx 'roundtrip=1' "$W/launch.out"
+		rc=$?
+		expect_rc "the bytes come back from the device as they went in" "$rc" 0
+		grep -qx 'launch=0' "$W/launch.out"
+		rc=$?
+		expect_rc "cudaLaunchKernel runs the registered kernel through libcuda" "$rc" 0
+		grep -qx 'chevron=0' "$W/launch.out"
+		rc=$?
+		expect_rc "the <<<>>> launch runs the registered kernel through libcuda" "$rc" 0
+		# The fake provider runs no device code: the program
+		# makes no claim about a result of the kernel.
+		! grep -qi 'the kernel ran' "$W/launch.out"
+		rc=$?
+		expect_rc "the program claims no result of a kernel" "$rc" 0
 	fi
-else
-	skip "the clang registration contract: no clang in $LLVM/bin"
+	# The other clang: the SDK has its libdevice too, and the program built
+	# with it links and runs the same way.
+	llvm_major=
+	[ -x "$LLVM/bin/clang++" ] &&
+	    llvm_major=$("$LLVM/bin/clang++" --version | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+	if [ -n "$llvm_major" ] && [ "$llvm_major" != "$sdk_major" ]; then
+		[ -f "$SDK/nvvm/libdevice/$llvm_major/libdevice.10.bc" ] &&
+		    [ -f "$SDK/nvvm/libdevice/$sdk_major/libdevice.10.bc" ]
+		expect_rc "the SDK has a libdevice for clang $sdk_major and for clang $llvm_major" "$?" 0
+		build_program "$W/launch_other" "$LLVM/bin/clang++"
+		rc=$?
+		expect_rc "the CUDA program links against the runtime with clang $llvm_major" "$rc" 0
+		[ "$rc" -eq 0 ] || sed -n '1,30p' "$W/launch_other.log"
+		env CUDA_NATIVE_BACKEND=fake "$W/launch_other" >"$W/other.out" 2>&1 &&
+		    grep -qx 'kernels=1' "$W/other.out" && grep -qx 'launch=0' "$W/other.out"
+		expect_rc "the clang $llvm_major program registers its kernel and launches it" "$?" 0
+		# A bare clang given the SDK root gets the libdevice of the SDK's
+		# own clang: the SDK says so by name, a warning that -Werror turns
+		# into the error that stops the compile instead of a layout error.
+		PATH="$SDK/bin:$PATH" "$LLVM/bin/clang++" -O2 -Werror -x cuda --cuda-path="$SDK" \
+		    --cuda-gpu-arch=sm_120 -c "$K/launch_libcudart.cu" -o "$W/bare.o" >"$W/bare.log" 2>&1
+		rc=$?
+		[ "$rc" -ne 0 ] && grep -q "cuda-native: clang $llvm_major is compiling against the libdevice of clang $sdk_major" "$W/bare.log" &&
+		    grep -q "libexec/cuda-native/clang/$llvm_major" "$W/bare.log" && ! grep -q 'different data layouts' "$W/bare.log"
+		expect_rc "a bare clang $llvm_major given the SDK root under -Werror stops on the named warning, not on a layout error" "$?" 0
+		[ "$rc" -ne 0 ] || sed -n '1,10p' "$W/bare.log"
+		# Without -Werror the compile goes on as it always did, with the
+		# named warning: a kit that built this way keeps building.
+		PATH="$SDK/bin:$PATH" "$LLVM/bin/clang++" -O2 -x cuda --cuda-path="$SDK" \
+		    --cuda-gpu-arch=sm_120 -c "$K/launch_libcudart.cu" -o "$W/bare-warn.o" >"$W/bare-warn.log" 2>&1
+		rc=$?
+		[ "$rc" -eq 0 ] && [ -s "$W/bare-warn.o" ] &&
+		    grep -q "cuda-native: clang $llvm_major is compiling against the libdevice of clang $sdk_major" "$W/bare-warn.log"
+		expect_rc "without -Werror a bare clang $llvm_major given the SDK root still compiles, warned by name" "$?" 0
+		[ "$rc" -eq 0 ] || sed -n '1,10p' "$W/bare-warn.log"
+	else
+		skip "the program with a second clang: no clang of another major in $LLVM/bin"
+	fi
+	absent_major=98
+	# A clang of a major the SDK has no libdevice for (a stub that says it is
+	# clang 98, a major no LLVM package has, so the result does not depend on
+	# which packages the host holds, and runs the SDK's clang) is refused by
+	# the SDK's clang++, naming the clang and the majors the SDK has.
+	mkdir -p "$W/clang_absent"
+	printf '#!/bin/sh\ncase "$*" in\n*--version*) echo "clang version %s.1.0"; exit 0 ;;\nesac\nexec /usr/bin/clang++ "$@"\n' "$absent_major" >"$W/clang_absent/clang++"
+	chmod 755 "$W/clang_absent/clang++"
+	build_program "$W/launch_absent" "$W/clang_absent/clang++"
+	rc=$?
+	[ "$rc" -ne 0 ] && [ ! -e "$W/launch_absent" ] &&
+	    grep -qF "$W/clang_absent/clang++ is clang $absent_major" "$W/launch_absent.log" &&
+	    grep -q "libdevice only for clang .*$sdk_major" "$W/launch_absent.log"
+	expect_rc "a clang $absent_major is refused by name, with the majors the SDK has" "$?" 0
+	[ "$rc" -ne 0 ] || sed -n '1,10p' "$W/launch_absent.log"
 fi
 
 # ---- the manual and the README -------------------------------------------

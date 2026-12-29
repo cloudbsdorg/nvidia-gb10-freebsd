@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "cudart_internal.h"
 
@@ -116,6 +117,55 @@ cudaDeviceGetAttribute(int *value, enum cudaDeviceAttr attr, int device)
 		return (cudart_driver_fail(result,
 		    "the driver did not report the attribute of the device"));
 	*value = found;
+	return (cudaSuccess);
+}
+
+cudaError_t
+cudaDeviceGetByPCIBusId(int *device, const char *pciBusId)
+{
+	cudaError_t status;
+	CUresult result;
+
+	if (device == NULL || pciBusId == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the PCI lookup needs a device output and a PCI address"));
+	/* Runtime short forms omit either the domain or the function. */
+	if (strchr(pciBusId, '.') == NULL &&
+	    strchr(pciBusId, ':') == strrchr(pciBusId, ':'))
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "include a PCI domain or function in the address"));
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	if (cudart_driver_api.cuDeviceGetByPCIBusId == NULL)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "the driver does not export PCI device lookup"));
+	result = cuDeviceGetByPCIBusId(device, pciBusId);
+	if (result != CUDA_SUCCESS)
+		return (cudart_driver_fail(result,
+		    "the driver could not find the device by PCI address"));
+	return (cudaSuccess);
+}
+
+cudaError_t
+cudaDeviceGetPCIBusId(char *pciBusId, int len, int device)
+{
+	cudaError_t status;
+	CUresult result;
+
+	if (pciBusId == NULL || len <= 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the PCI address output buffer is missing or empty"));
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	if (cudart_driver_api.cuDeviceGetPCIBusId == NULL)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "the driver does not export PCI device addresses"));
+	result = cuDeviceGetPCIBusId(pciBusId, len, device);
+	if (result != CUDA_SUCCESS)
+		return (cudart_driver_fail(result,
+		    "the driver could not return the device's PCI address"));
 	return (cudaSuccess);
 }
 

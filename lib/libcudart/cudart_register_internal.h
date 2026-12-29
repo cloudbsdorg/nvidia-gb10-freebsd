@@ -30,6 +30,13 @@ struct cudart_kernel {
 	CUfunction functions[CUDART_MAX_DEVICES];
 };
 
+/* One registered device variable: the host shadow the program names it by,
+ * and the name the module of the fat binary gives it. */
+struct cudart_symbol {
+	const void *host_var;
+	char *name;
+};
+
 /* A compiled member of a fat binary, copied at the registration: the
  * cuda-native cubin for one architecture. */
 struct cudart_cubin {
@@ -58,6 +65,9 @@ struct cudart_fatbin {
 	struct cudart_kernel **kernels;
 	size_t kernel_count;
 	size_t kernel_capacity;
+	struct cudart_symbol *symbols;
+	size_t symbol_count;
+	size_t symbol_capacity;
 };
 
 _Static_assert(offsetof(struct cudart_fatbin, handle) == 0,
@@ -69,6 +79,17 @@ extern unsigned cudart_kernel_total;
 extern struct cudart_fatbin *cudart_fatbins[CUDART_MAX_FATBINS];
 extern size_t cudart_fatbin_count;
 extern pthread_mutex_t cudart_registry_lock;
+
+/* The module of a fat binary on a device, loaded on the first use there.
+ * The caller holds cudart_registry_lock (cudart_kernel.c). */
+cudaError_t cudart_fatbin_module(struct cudart_fatbin *fatbin, int device,
+    CUmodule *module);
+/* The device variables of a fat binary (cudart_symbol.c): the registration
+ * of one, and the release of them all.  The registration is silent when
+ * memory is out; a later lookup of the variable then fails as unknown. */
+void cudart_symbol_register(void **handle, const void *host_var,
+    const char *name);
+void cudart_symbols_free(struct cudart_fatbin *record);
 
 /* The container of a fat binary (cudart_container.c): the members of it,
  * where its PTX image is and which cubins it holds.  The reason of a refusal

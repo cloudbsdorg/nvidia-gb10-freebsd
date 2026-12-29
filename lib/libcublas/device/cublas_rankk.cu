@@ -10,7 +10,7 @@ enum {
 	RANKK_GRID_LIMIT = 65535  // Cap grid-stride workers.
 };
 
-static __global__ void
+static __global__ __launch_bounds__(RANKK_THREADS) void
 rankk_kernel(struct cb_rankk_job job)
 {
 	const size_t count = (size_t)job.n * job.n;

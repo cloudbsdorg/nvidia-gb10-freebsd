@@ -101,13 +101,14 @@ gemm_capped_kernel(struct cb_dims d, struct capped_matrices m, int first,
 	const uint64_t plane = rows * tiles(d.n);
 	const uint64_t total = plane * count;
 
+	load_device_scales(&d, scales);
+
 	for (uint64_t tile = blockIdx.x; tile < total; tile += gridDim.x) {
 		const uint64_t panel = tile % plane;
 		const int i = (int)(panel % rows) * CB_TILE + threadIdx.x;
 		const int j = (int)(panel / rows) * CB_TILE + threadIdx.y;
 
 		if (i < d.m && j < d.n) {
-			load_device_scales(&d, scales);
 			run_capped_tile(d, m, first + (int)(tile / plane), i, j);
 		}
 	}

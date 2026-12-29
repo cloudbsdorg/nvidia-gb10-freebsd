@@ -90,7 +90,11 @@ cb_reduce_index_result(const struct cb_reduce_job *job)
 CB_ABS_REDUCTIONS(f32, float, __builtin_fabsf)
 CB_ABS_REDUCTIONS(f64, double, __builtin_fabs)
 
-#ifdef __CUDA_ARCH__
+#if defined(__CUDA_ARCH__) && defined(CB_SCALAR_PTX)
+#include "device/norm_root.h"
+#define CB_SQRT_F32 cb_norm_root_f32
+#define CB_SQRT_F64 cb_norm_root_f64
+#elif defined(__CUDA_ARCH__)
 #define CB_SQRT_F32 __nvvm_sqrt_rn_f
 #define CB_SQRT_F64 __nvvm_sqrt_rn_d
 #else
@@ -102,6 +106,24 @@ static inline CB_REDUCE_HD ptrdiff_t
 cb_dot_first(int n, ptrdiff_t stride)
 {
 	return (stride < 0 ? ((ptrdiff_t)1 - n) * stride : 0);
+}
+
+static inline CB_REDUCE_HD float
+cb_norm_ratio_f32(float small, float large)
+{
+	return (small / large);
+}
+
+static inline CB_REDUCE_HD double
+cb_norm_ratio_f64(double small, double large)
+{
+#if defined(__CUDA_ARCH__) && defined(CB_SCALAR_PTX)
+	const double factor = cb_norm_division_scale(large);
+
+	return ((small * factor) / (large * factor));
+#else
+	return (small / large);
+#endif
 }
 
 /* Share scaled sum-of-squares between typed and Ex norms. */
@@ -117,11 +139,11 @@ cb_dot_first(int n, ptrdiff_t stride)
 		if (__builtin_isinf(value)) {                               \
 			*scale = value;                                     \
 		} else if (*scale < value) {                                \
-			const TYPE ratio = *scale / value;                  \
+			const TYPE ratio = cb_norm_ratio_##SUFFIX(*scale, value); \
 			*sumsq = 1 + *sumsq * ratio * ratio;                 \
 			*scale = value;                                     \
 		} else if (value != 0) {                                    \
-			const TYPE ratio = value / *scale;                  \
+			const TYPE ratio = cb_norm_ratio_##SUFFIX(value, *scale); \
 			*sumsq += ratio * ratio;                            \
 		}                                                            \
 		return (true);                                              \

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * offload_test.c - the OffloadBinary container of clang's CUDA driver, as
- * the runtime registers it (Track #2429, #2430).  The sources of libcuda and
+ * the runtime registers it.  The sources of libcuda and
  * libcudart are compiled into this program, so the scan of a container and
  * the registration of a fat binary are called directly.
  *

@@ -11,7 +11,7 @@ enum {
 	GER_GRID_LIMIT = 65535	// Both axes fit the CUDA y-grid limit.
 };
 
-static __global__ void
+static __global__ __launch_bounds__(GER_TILE_ROWS * GER_TILE_COLUMNS) void
 ger_kernel(struct cb_ger_job job)
 {
 	const struct cb_vector_value alpha = job.device_alpha == nullptr ? job.alpha :

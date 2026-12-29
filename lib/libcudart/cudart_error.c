@@ -58,6 +58,8 @@ static const error_text errors[] = {
 	    "the PTX of the kernel is not valid" },
 	{ cudaErrorJitCompilerNotFound, "cudaErrorJitCompilerNotFound",
 	    "the compiler of the PTX is not installed" },
+	{ cudaErrorInvalidSymbol, "cudaErrorInvalidSymbol",
+	    "the symbol is not a variable of a registered module" },
 	{ cudaErrorSymbolNotFound, "cudaErrorSymbolNotFound",
 	    "the module holds no kernel of this name" },
 	{ cudaErrorPeerAccessUnsupported, "cudaErrorPeerAccessUnsupported",
@@ -88,6 +90,10 @@ static const error_text errors[] = {
 	    "the launch failed" },
 	{ cudaErrorNotSupported, "cudaErrorNotSupported",
 	    "the operation is not supported by the driver" },
+	{ cudaErrorGraphExecUpdateFailure, "cudaErrorGraphExecUpdateFailure",
+	    "the executable graph could not be updated from the graph" },
+	{ cudaErrorHostMemoryAlreadyRegistered, "cudaErrorHostMemoryAlreadyRegistered",
+	    "the runtime reports: host memory already registered" },
 	{ cudaErrorUnknown, "cudaErrorUnknown",
 	    "the driver reported an unknown error" }
 };

@@ -25,12 +25,13 @@ CONTAINER_SRCS!=	sh "${CNFATBIN}/../sources.sh" container "${CNFATBIN}"
 # architecture of a compiled member to choose the one of the device.
 CUBIN_SRCS!=	sh "${CNFATBIN}/../sources.sh" cubin "${CNFATBIN}"
 # The sources of the runtime itself.
-RUNTIME_SRCS=	cudart_device.c cudart_error.c cudart_launch.c \
-		cudart_driver_seam.c cudart_trace.c \
+RUNTIME_SRCS=	cudart_device.c cudart_device_order.c cudart_choose.c cudart_error.c cudart_launch.c \
+		cudart_driver_seam.c cudart_driver_entry.c cudart_trace.c \
 		cudart_memory.c cudart_register.c cudart_container.c \
 		cudart_launch_config.c cudart_kernel.c cudart_stream.c \
 		cudart_attribute.c cudart_memcpy2d.c cudart_peer.c cudart_host.c \
-		cudart_pointer.c
+		cudart_pointer.c cudart_capture.c cudart_memcpy3d.c cudart_symbol.c \
+		cudart_channel.c
 SRCS=	${RUNTIME_SRCS} ${CONTAINER_SRCS} ${CUBIN_SRCS}
 INCSDIR=	${INCLUDEDIR}
 # The headers of the SDK: the runtime API and the driver API.
@@ -40,7 +41,8 @@ INCS=		${SDKINC}/cuda.h ${SDKINC}/cuda_runtime_api.h
 INCSGROUPS=	INCS NATIVEINCS
 NATIVEINCSDIR=	${INCLUDEDIR}/cuda_native
 NATIVEINCS=	${SDKINC}/cuda_native/cuda_vmm.h ${SDKINC}/cuda_native/cuda_ptr.h \
-		${SDKINC}/cuda_native/cuda_kernel.h
+		${SDKINC}/cuda_native/cuda_kernel.h \
+		${SDKINC}/cuda_native/cuda_graph.h
 MAN=		man/libcudart.3
 CFLAGS+=	-I${.CURDIR} -I${SDKINC} -I${CNFATBIN} \
 		-std=gnu11 -Wall -Wextra -Werror

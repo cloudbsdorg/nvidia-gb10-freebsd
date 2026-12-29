@@ -5,17 +5,22 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mode=${1:-host}
-sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the built native SDK}
+sdk=${CUDA_NATIVE_SDK:-}
 case "$mode" in
 host) build_sdk= provider= ;;
-fake) build_sdk=$sdk provider=fake ;;
-device) build_sdk=$sdk provider=nvrm ;;
+fake) build_sdk=${sdk:?set CUDA_NATIVE_SDK for fake mode} provider=fake ;;
+device) build_sdk=${sdk:?set CUDA_NATIVE_SDK for device mode} provider=nvrm ;;
 *) printf 'usage: %s [host|fake|device]\n' "$0" >&2; exit 2 ;;
 esac
 
 work=$(mktemp -d "${TMPDIR:?}/cublas-gemm-ex-precision.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
+if [ -z "$sdk" ]; then
+    sdk=$work/sdk
+    sh "$root/lib/cuda-native/mklibs.sh" "$work/libs"
+    CUDA_NATIVE_LIBDIR=$work/libs sh "$root/lib/cuda-native/mksdk.sh" "$sdk"
+fi
 mkdir "$work/lt" "$work/blas"
 blas=$root/lib/libcublas
 inc=$root/lib/cuda-native/sdk/include

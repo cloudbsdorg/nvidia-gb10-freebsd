@@ -43,7 +43,7 @@ cudart_driver_load(char *reason, size_t size)
 	(void)size;
 #define CUDART_DRIVER_FILL(name) cudart_driver_api.name = name;
 	CUDART_DRIVER_FUNCTIONS(CUDART_DRIVER_FILL)
-	CUDART_DRIVER_QUERIES(CUDART_DRIVER_FILL)
+	CUDART_DRIVER_OPTIONAL_FUNCTIONS(CUDART_DRIVER_FILL)
 #undef CUDART_DRIVER_FILL
 	return (0);
 }
@@ -130,10 +130,10 @@ cudart_driver_load(char *reason, size_t size)
 		(void)dlclose(handle);
 		return (-1);
 	}
-	/* The queries are optional: a driver without them answers nothing. */
+	/* Missing optional entry points leave their slots empty. */
 #define CUDART_DRIVER_OPTIONAL(name_)					\
 	table.name_ = (__typeof__(table.name_)) dlsym(handle, #name_);
-	CUDART_DRIVER_QUERIES(CUDART_DRIVER_OPTIONAL)
+	CUDART_DRIVER_OPTIONAL_FUNCTIONS(CUDART_DRIVER_OPTIONAL)
 #undef CUDART_DRIVER_OPTIONAL
 	cudart_driver_api = table;
 	return (0);

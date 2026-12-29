@@ -12,11 +12,16 @@ static const dim3 blockIdx(0), threadIdx(0), blockDim(1), gridDim(1);
 #include "../../lib/libcublas/device/cublas_geam.cu"
 #include "../../lib/libcublas/device/cublaslt_transform.cu"
 #include "../../lib/libcublas/device/cublas_trmm.cu"
+#include "../../lib/libcublas/device/cublas_lu_factor.cu"
+#include "../../lib/libcublas/device/cublas_lu_solve.cu"
+
+static const void *launched;
 
 extern "C" cudaError_t
-cudaLaunchKernel(const void *, dim3, dim3, void **, size_t, cudaStream_t)
+cudaLaunchKernel(const void *kernel, dim3, dim3, void **, size_t, cudaStream_t)
 {
-	return (cudaErrorNotSupported);
+	launched = kernel;
+	return (cudaSuccess);
 }
 
 static unsigned failures;
@@ -77,11 +82,68 @@ check_matrix_add()
 	expect("Lt transform device beta", result, host_factor * input + device_factor * other);
 }
 
+static void
+expect_kernel(const char *what, const void *want)
+{
+	if (launched != want) {
+		std::printf("FAIL: %s launched another kernel\n", what);
+		++failures;
+	}
+}
+
+/* Every element type launches its own kernel, and an unknown type none. */
+static void
+check_selectors()
+{
+	cb_lu_solve solve = {};
+	cb_lu_job factor = {};
+
+	solve.batch = solve.nrhs = factor.batch = 1;
+	solve.type = CB_TRSM_F32;
+	cb_device_lu_solve(&solve);
+	expect_kernel("LU solve f32", (const void *)lu_solve_kernel<CB_TRSM_F32>);
+	solve.type = CB_TRSM_F64;
+	cb_device_lu_solve(&solve);
+	expect_kernel("LU solve f64", (const void *)lu_solve_kernel<CB_TRSM_F64>);
+	solve.type = CB_TRSM_C32;
+	cb_device_lu_solve(&solve);
+	expect_kernel("LU solve c32", (const void *)lu_solve_kernel<CB_TRSM_C32>);
+	solve.type = CB_TRSM_C64;
+	cb_device_lu_solve(&solve);
+	expect_kernel("LU solve c64", (const void *)lu_solve_kernel<CB_TRSM_C64>);
+	launched = nullptr;
+	solve.type = (cb_trsm_type)99;
+	if (cb_device_lu_solve(&solve) != CUBLAS_STATUS_NOT_SUPPORTED ||
+	    launched != nullptr) {
+		std::printf("FAIL: LU solve of an unknown type\n");
+		++failures;
+	}
+	for (int type = CB_LU_FLOAT; type <= CB_LU_COMPLEX_DOUBLE; type++) {
+		factor.type = (cb_lu_type)type;
+		cb_lu_factor_device(&factor, nullptr);
+		expect_kernel("LU factor", type == CB_LU_FLOAT ?
+		    (const void *)factor_kernel<CB_LU_FLOAT> :
+		    type == CB_LU_DOUBLE ?
+		    (const void *)factor_kernel<CB_LU_DOUBLE> :
+		    type == CB_LU_COMPLEX ?
+		    (const void *)factor_kernel<CB_LU_COMPLEX> :
+		    (const void *)factor_kernel<CB_LU_COMPLEX_DOUBLE>);
+	}
+	launched = nullptr;
+	factor.type = (cb_lu_type)99;
+	if (cb_lu_factor_device(&factor, nullptr) != CUBLAS_STATUS_NOT_SUPPORTED ||
+	    launched != nullptr) {
+		std::printf("FAIL: LU factor of an unknown type\n");
+		++failures;
+	}
+}
+
 int
 main()
 {
 	check_trmm();
 	check_matrix_add();
+	check_selectors();
 	std::printf("device_scalar_test: %u failures\n", failures);
 	return (failures != 0);
 }

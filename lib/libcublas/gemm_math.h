@@ -230,7 +230,7 @@ struct cb_dims {
 	int m, n, k;
 	int lda, ldb, ldc;
 	int adt, bdt, cdt;
-	bool three_multiply;
+	int three_multiply;	/* fill the word before the scalar union */
 	union cb_gemm_scalar alpha, beta;
 };
 

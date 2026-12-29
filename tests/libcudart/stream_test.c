@@ -44,6 +44,126 @@ static const char noargs_ptx[] =
     ".version 8.0\n.target sm_120\n.address_size 64\n"
     ".visible .entry noargs()\n{\n\tret;\n}\n";
 
+/* Check creation without touching a handle if the call under test failed. */
+static void
+check_created_stream(cudaError_t result, cudaStream_t stream,
+    unsigned int flags, int priority)
+{
+	CHECK_EQ(result, cudaSuccess);
+	CHECK(stream != NULL);
+	if (result != cudaSuccess || stream == NULL)
+		return;
+	CHECK_EQ(stream->base.flags, flags);
+	CHECK_EQ(stream->priority, priority);
+	CHECK_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+static void
+stream_creation(void)
+{
+	/* Outside both ends of the range, so an omitted output write is visible. */
+	const int unset_priority = CU_STREAM_PRIORITY_LEAST + 1;
+	int least = unset_priority, greatest = unset_priority;
+	cudaStream_t stream = NULL;
+	cudaError_t result;
+
+	CHECK_EQ(cudaDeviceGetStreamPriorityRange(&least, &greatest), cudaSuccess);
+	CHECK_EQ(least, CU_STREAM_PRIORITY_LEAST);
+	CHECK_EQ(greatest, CU_STREAM_PRIORITY_GREATEST);
+	CHECK_EQ(cudaDeviceGetStreamPriorityRange(NULL, NULL), cudaSuccess);
+	least = unset_priority;
+	CHECK_EQ(cudaDeviceGetStreamPriorityRange(&least, NULL), cudaSuccess);
+	CHECK_EQ(least, CU_STREAM_PRIORITY_LEAST);
+	greatest = unset_priority;
+	CHECK_EQ(cudaDeviceGetStreamPriorityRange(NULL, &greatest), cudaSuccess);
+	CHECK_EQ(greatest, CU_STREAM_PRIORITY_GREATEST);
+
+	FAILS(cudaStreamCreateWithPriority(&stream, UNKNOWN_FLAG, least),
+	    cudaErrorInvalidValue);
+	FAILS(cudaStreamCreateWithPriority(NULL, cudaStreamDefault, least),
+	    cudaErrorInvalidValue);
+	result = cudaStreamCreateWithPriority(&stream, cudaStreamNonBlocking,
+	    greatest);
+	check_created_stream(result, stream, cudaStreamNonBlocking, greatest);
+	stream = NULL;
+	result = cudaStreamCreateWithPriority(&stream, cudaStreamDefault, least + 1);
+	check_created_stream(result, stream, cudaStreamDefault, least);
+	stream = NULL;
+	result = cudaStreamCreateWithPriority(&stream, cudaStreamDefault,
+	    greatest - 1);
+	check_created_stream(result, stream, cudaStreamDefault, greatest);
+	(void)cudaGetLastError();
+
+	FAILS(cudaStreamCreateWithFlags(NULL, cudaStreamDefault),
+	    cudaErrorInvalidValue);
+	stream = NULL;
+	FAILS(cudaStreamCreateWithFlags(&stream, UNKNOWN_FLAG), cudaErrorInvalidValue);
+	result = cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking);
+	check_created_stream(result, stream, cudaStreamNonBlocking, least);
+
+	FAILS(cudaStreamCreate(NULL), cudaErrorInvalidValue);
+	stream = NULL;
+	result = cudaStreamCreate(&stream);
+	check_created_stream(result, stream, cudaStreamDefault, least);
+}
+
+static CUresult
+no_stream_memory(void *context, int priority, void **stream)
+{
+	(void)context;
+	(void)priority;
+	(void)stream;
+	return (CUDA_ERROR_OUT_OF_MEMORY);
+}
+
+/* Use the native stream operations with a model context. Creation and
+ * destruction only manage host handles, so this needs no hardware queue. */
+static void
+native_stream_priority(void)
+{
+	struct CUctx_st *context = cuda_current_context();
+	const cuda_provider *saved;
+	cuda_provider provider;
+	cuda_sync_ops sync;
+	cudaStream_t stream = NULL;
+	cudaError_t result;
+	int least = CU_STREAM_PRIORITY_LEAST + 1;
+	int greatest = CU_STREAM_PRIORITY_LEAST + 1;
+
+	CHECK(context != NULL);
+	if (context == NULL)
+		return;
+	saved = context->device->provider;
+	provider = *saved;
+	provider.sync = &cuda_nvrm_sync_ops;
+	context->device->provider = &provider;
+
+	/* NVRM submits all streams to one queue with its default priority. */
+	CHECK_EQ(cudaDeviceGetStreamPriorityRange(&least, &greatest), cudaSuccess);
+	CHECK_EQ(least, CU_STREAM_PRIORITY_LEAST);
+	CHECK_EQ(greatest, CU_STREAM_PRIORITY_LEAST);
+	result = cudaStreamCreateWithPriority(&stream, cudaStreamNonBlocking,
+	    CU_STREAM_PRIORITY_GREATEST);
+	check_created_stream(result, stream, cudaStreamNonBlocking,
+	    CU_STREAM_PRIORITY_LEAST);
+	(void)cudaGetLastError();
+	sync = cuda_nvrm_sync_ops;
+	sync.stream_create = no_stream_memory;
+	provider.sync = &sync;
+	stream = NULL;
+	FAILS(cudaStreamCreate(&stream), cudaErrorMemoryAllocation);
+	FAILS(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking),
+	    cudaErrorMemoryAllocation);
+	FAILS(cudaStreamCreateWithPriority(&stream, cudaStreamDefault, least),
+	    cudaErrorMemoryAllocation);
+	CHECK_EQ(stream, NULL);
+
+	provider.sync = NULL;
+	FAILS(cudaDeviceGetStreamPriorityRange(&least, &greatest),
+	    cudaErrorNotSupported);
+	context->device->provider = saved;
+}
+
 /* The creation, the wrong handles and the flags of the streams and the
  * events. */
 static int
@@ -51,24 +171,12 @@ streams_mode(int argc, char **argv)
 {
 	cudaStream_t s = NULL, dead = NULL;
 	cudaEvent_t a = NULL, b = NULL, plain = NULL, gone = NULL;
-	int lo = 9, hi = 9;
 	unsigned live = cuda_fake_sync_live();
 
 	(void)argc;
 	(void)argv;
-	CHECK_EQ(cudaDeviceGetStreamPriorityRange(&lo, &hi), cudaSuccess);
-	CHECK_EQ(lo, 0);
-	CHECK_EQ(hi, -1);
-	CHECK_EQ(cudaDeviceGetStreamPriorityRange(NULL, NULL), cudaSuccess);
-	CHECK_EQ(cudaStreamCreateWithPriority(&s, cudaStreamNonBlocking, hi),
-	    cudaSuccess);
-	CHECK_EQ(cudaStreamDestroy(s), cudaSuccess);
-	FAILS(cudaStreamCreateWithPriority(&s, UNKNOWN_FLAG, 0),
-	    cudaErrorInvalidValue);
-	FAILS(cudaStreamCreateWithPriority(NULL, 0, 0), cudaErrorInvalidValue);
-	/* A priority outside the range is refused, at both ends. */
-	FAILS(cudaStreamCreateWithPriority(&s, 0, lo + 1), cudaErrorInvalidValue);
-	FAILS(cudaStreamCreateWithPriority(&s, 0, hi - 1), cudaErrorInvalidValue);
+	stream_creation();
+	native_stream_priority();
 	CHECK_EQ(cudaStreamCreate(&s), cudaSuccess);
 	CHECK_EQ(cudaStreamCreate(&dead), cudaSuccess);
 	CHECK_EQ(cudaStreamDestroy(dead), cudaSuccess);
@@ -76,6 +184,8 @@ streams_mode(int argc, char **argv)
 	FAILS(cudaStreamSynchronize(dead), cudaErrorInvalidResourceHandle);
 	FAILS(cudaStreamQuery(BOGUS_HANDLE), cudaErrorInvalidResourceHandle);
 	FAILS_REASON(cudaStreamDestroy(NULL), cudaErrorInvalidResourceHandle, "default stream");
+	FAILS_REASON(cudaStreamDestroy(cudaStreamLegacy),
+	    cudaErrorInvalidResourceHandle, "default stream");
 	FAILS(cudaStreamWaitEvent(dead, NULL, 0), cudaErrorInvalidResourceHandle);
 
 	CHECK_EQ(cudaEventCreate(&a), cudaSuccess);
@@ -89,6 +199,10 @@ streams_mode(int argc, char **argv)
 	CHECK_EQ(cudaEventDestroy(gone), cudaSuccess);
 	FAILS(cudaEventDestroy(gone), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventRecord(gone, s), cudaErrorInvalidResourceHandle);
+	FAILS(cudaEventRecord(gone, cudaStreamLegacy),
+	    cudaErrorInvalidResourceHandle);
+	FAILS(cudaEventRecord(NULL, cudaStreamLegacy),
+	    cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventRecord(a, dead), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventSynchronize(gone), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventQuery(gone), cudaErrorInvalidResourceHandle);
@@ -139,6 +253,8 @@ streams_mode(int argc, char **argv)
 static void **
 register_noargs(void)
 {
+	/* Maximum threads per block for the registered SM 120 kernel. */
+	enum { thread_limit = 1024 };
 	static char fatbin_data[1024];
 	static struct fatbin_wrapper wrapper;
 	void **handle;
@@ -156,7 +272,7 @@ register_noargs(void)
 	handle = __cudaRegisterFatBinary(&wrapper);
 	if (handle != NULL)
 		CHECK_EQ(__cudaRegisterFunction(handle,
-		    (void *)(uintptr_t)0x2000, "noargs", "noargs", 1024, NULL,
+		    NOARGS_STUB, "noargs", "noargs", thread_limit, NULL,
 		    NULL, NULL, NULL, NULL), 0);
 	return (handle);
 }
@@ -168,44 +284,87 @@ static void
 check_not_ready(void)
 {
 	cudaStream_t s = NULL;
-	cudaEvent_t e = NULL, f = NULL;
-	struct waiter ev = { 0 }, st = { 0 }, dev = { 0 };
+	cudaEvent_t e = NULL, f = NULL, explicit_legacy = NULL;
+	struct waiter ev = { 0 }, st = { 0 }, legacy = { 0 }, dev = { 0 };
 	float ms = 0;
 
 	CHECK_EQ(cudaStreamCreate(&s), cudaSuccess);
 	CHECK_EQ(cudaEventCreate(&e), cudaSuccess);
 	CHECK_EQ(cudaEventCreate(&f), cudaSuccess);
+	CHECK_EQ(cudaEventCreate(&explicit_legacy), cudaSuccess);
 	cuda_fake_sync_hold(1);
 	CHECK_EQ(cudaEventRecord(e, s), cudaSuccess);
 	CHECK_EQ(cudaEventQuery(e), cudaErrorNotReady);
 	CHECK_EQ(cudaStreamQuery(s), cudaErrorNotReady);
 	CHECK_EQ(cudaStreamQuery(NULL), cudaErrorNotReady);
+	CHECK_EQ(cudaStreamQuery(cudaStreamLegacy), cudaErrorNotReady);
 	CHECK_EQ(cudaGetLastError(), cudaSuccess);
+	CHECK_EQ(cudaStreamWaitEvent(cudaStreamLegacy, e, cudaEventWaitDefault),
+	    cudaSuccess);
+	/* Later records are held by the stream dependency. */
+	cuda_fake_sync_hold(0);
 	CHECK_EQ(cudaEventRecord(f, NULL), cudaSuccess);
+	CHECK_EQ(cudaEventRecord(explicit_legacy, cudaStreamLegacy), cudaSuccess);
+	CHECK_EQ(cudaEventQuery(f), cudaErrorNotReady);
+	CHECK_EQ(cudaEventQuery(explicit_legacy), cudaErrorNotReady);
 	CHECK_EQ(cudaEventElapsedTime(&ms, e, f), cudaErrorNotReady);
 	CHECK_EQ(cudaGetLastError(), cudaSuccess);
 	ev.event = e;
 	st.stream = s;
+	legacy.stream = cudaStreamLegacy;
 	waiter_start(&ev, call_event_sync);
 	waiter_start(&st, call_stream_sync);
+	waiter_start(&legacy, call_stream_sync);
 	waiter_start(&dev, call_device_sync);
 	settle();
 	CHECK_EQ(waiter_through(&ev), 0);
 	CHECK_EQ(waiter_through(&st), 0);
+	CHECK_EQ(waiter_through(&legacy), 0);
 	CHECK_EQ(waiter_through(&dev), 0);
 	cuda_fake_sync_release();
 	waiter_join(&ev);
 	waiter_join(&st);
+	waiter_join(&legacy);
 	waiter_join(&dev);
 	CHECK_EQ(ev.result, cudaSuccess);
 	CHECK_EQ(st.result, cudaSuccess);
+	CHECK_EQ(legacy.result, cudaSuccess);
 	CHECK_EQ(dev.result, cudaSuccess);
 	CHECK_EQ(cudaEventQuery(e), cudaSuccess);
 	CHECK_EQ(cudaStreamQuery(s), cudaSuccess);
+	CHECK_EQ(cudaStreamQuery(cudaStreamLegacy), cudaSuccess);
 	CHECK_EQ(cudaEventElapsedTime(&ms, e, f), cudaSuccess);
+	CHECK_EQ(cudaEventQuery(f), cudaSuccess);
+	CHECK_EQ(cudaEventQuery(explicit_legacy), cudaSuccess);
+	CHECK_EQ(cudaEventDestroy(explicit_legacy), cudaSuccess);
 	CHECK_EQ(cudaEventDestroy(e), cudaSuccess);
 	CHECK_EQ(cudaEventDestroy(f), cudaSuccess);
 	CHECK_EQ(cudaStreamDestroy(s), cudaSuccess);
+}
+
+/* Programmatic serialization must respect the same stream dependency. */
+static void
+check_launch_order(cudaStream_t a, cudaStream_t b, cudaEvent_t first,
+    cudaError_t (*launch)(struct waiter *))
+{
+	struct waiter w = { .stream = b };
+	unsigned before = cuda_fake_launch_count();
+	cuda_fake_sync_hold(1);
+	CHECK_EQ(cudaEventRecord(first, a), cudaSuccess);
+	cuda_fake_sync_hold(0);
+	CHECK_EQ(cudaStreamWaitEvent(b, first, 0), cudaSuccess);
+	waiter_start(&w, launch);
+	settle();
+	CHECK_EQ(waiter_through(&w), 0);
+	CHECK_EQ(cuda_fake_launch_count(), before);
+	cuda_fake_sync_release();
+	waiter_join(&w);
+	CHECK_EQ(w.result, cudaSuccess);
+	CHECK_EQ(cuda_fake_launch_count(), before + 1);
+	/* A launch on a stream that is none is refused and runs nothing. */
+	w.stream = BOGUS_HANDLE;
+	FAILS(launch(&w), cudaErrorInvalidResourceHandle);
+	CHECK_EQ(cuda_fake_launch_count(), before + 1);
 }
 
 /* The work queued on a stream after a wait for an event is behind it: the
@@ -220,7 +379,6 @@ check_order(void)
 	unsigned char back[8] = { 0 };
 	void *device = NULL;
 	void **handle;
-	unsigned before;
 
 	CHECK_EQ(cudaStreamCreate(&a), cudaSuccess);
 	CHECK_EQ(cudaStreamCreate(&b), cudaSuccess);
@@ -268,23 +426,8 @@ check_order(void)
 	CHECK_EQ(back[0], 0x5a);
 	CHECK_EQ(back[7], 0x5a);
 
-	before = cuda_fake_launch_count();
-	cuda_fake_sync_hold(1);
-	CHECK_EQ(cudaEventRecord(first, a), cudaSuccess);
-	cuda_fake_sync_hold(0);
-	CHECK_EQ(cudaStreamWaitEvent(b, first, 0), cudaSuccess);
-	waiter_start(&w, call_launch);
-	settle();
-	CHECK_EQ(waiter_through(&w), 0);
-	CHECK_EQ(cuda_fake_launch_count(), before);
-	cuda_fake_sync_release();
-	waiter_join(&w);
-	CHECK_EQ(w.result, cudaSuccess);
-	CHECK_EQ(cuda_fake_launch_count(), before + 1);
-	/* A launch on a stream that is none is refused and runs nothing. */
-	w.stream = BOGUS_HANDLE;
-	FAILS(call_launch(&w), cudaErrorInvalidResourceHandle);
-	CHECK_EQ(cuda_fake_launch_count(), before + 1);
+	check_launch_order(a, b, first, call_launch);
+	check_launch_order(a, b, first, call_dependent_launch);
 	/* A copy and a fill on a stream that is none are refused. */
 	w.stream = BOGUS_HANDLE;
 	FAILS(call_copy_async(&w), cudaErrorInvalidResourceHandle);
@@ -312,7 +455,7 @@ check_other_device(void)
 	FAILS_REASON(cudaStreamSynchronize(s), cudaErrorInvalidResourceHandle, "another context");
 	FAILS(cudaStreamDestroy(s), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventRecord(e, NULL), cudaErrorInvalidResourceHandle);
-	FAILS(cudaEventQuery(e), cudaErrorInvalidResourceHandle);
+	CHECK_EQ(cudaEventQuery(e), cudaSuccess);
 	CHECK_EQ(cudaSetDevice(0), cudaSuccess);
 	CHECK_EQ(cudaStreamSynchronize(s), cudaSuccess);
 	CHECK_EQ(cudaEventDestroy(e), cudaSuccess);

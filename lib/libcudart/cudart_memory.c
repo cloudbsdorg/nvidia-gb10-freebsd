@@ -168,6 +168,59 @@ cudaMalloc(void **ptr, size_t size)
 	return (cudaSuccess);
 }
 
+/* Global-memory transaction width for coalesced access on the native
+ * targets (CUDA C++ Best Practices Guide, Coalesced Access to Global Memory). */
+#define CUDART_PITCH_ALIGNMENT_BYTES 32
+
+cudaError_t
+cudaMallocPitch(void **devPtr, size_t *pitch, size_t width, size_t height)
+{
+	size_t remainder, row_pitch = width;
+	cudaError_t status;
+
+	if (devPtr == NULL || pitch == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "a pitched allocation output pointer is null"));
+	remainder = width % CUDART_PITCH_ALIGNMENT_BYTES;
+	if (remainder != 0) {
+		size_t padding = CUDART_PITCH_ALIGNMENT_BYTES - remainder;
+
+		if (width > SIZE_MAX - padding)
+			return (cudart_fail(cudaErrorInvalidValue,
+			    "the aligned row width is too large"));
+		row_pitch += padding;
+	}
+	if (height != 0 && row_pitch > SIZE_MAX / height)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the pitched allocation size is too large"));
+
+	status = cudaMalloc(devPtr, row_pitch * height);
+	if (status == cudaSuccess)
+		*pitch = row_pitch;
+	return (status);
+}
+
+cudaError_t
+cudaMalloc3D(struct cudaPitchedPtr *pitchedDevPtr, struct cudaExtent extent)
+{
+	struct cudaPitchedPtr volume =
+	    make_cudaPitchedPtr(NULL, 0, extent.width, extent.height);
+	size_t rows;
+	cudaError_t status;
+
+	if (pitchedDevPtr == NULL)
+		return (cudart_fail(cudaErrorInvalidValue, "the volume output pointer is null"));
+	if (extent.width != 0 && extent.height != 0 &&
+	    extent.depth > SIZE_MAX / extent.height)
+		return (cudart_fail(cudaErrorInvalidValue, "the volume has too many rows"));
+
+	rows = extent.width != 0 ? extent.height * extent.depth : 0;
+	status = cudaMallocPitch(&volume.ptr, &volume.pitch, extent.width, rows);
+	if (status == cudaSuccess)
+		*pitchedDevPtr = volume;
+	return (status);
+}
+
 cudaError_t
 cudaFree(void *ptr)
 {
@@ -193,6 +246,14 @@ cudaFree(void *ptr)
 cudaError_t
 cudaMallocHost(void **ptr, size_t size)
 {
+	return (cudaHostAlloc(ptr, size, cudaHostAllocDefault));
+}
+
+cudaError_t
+cudaHostAlloc(void **ptr, size_t size, unsigned int flags)
+{
+	const unsigned int known_flags = cudaHostAllocPortable |
+	    cudaHostAllocMapped | cudaHostAllocWriteCombined;
 	cudaError_t ready;
 	CUresult result;
 	void *memory = NULL;
@@ -200,6 +261,12 @@ cudaMallocHost(void **ptr, size_t size)
 	if (ptr == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the allocation output pointer is null"));
+	if ((flags & ~known_flags) != 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "unknown host allocation flags"));
+	if ((flags & (cudaHostAllocPortable | cudaHostAllocWriteCombined)) != 0)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "portable and write-combined host allocations are unsupported"));
 	ready = cudart_driver_ready();
 	if (ready != cudaSuccess)
 		return (ready);
@@ -210,6 +277,7 @@ cudaMallocHost(void **ptr, size_t size)
 		*ptr = NULL;
 		return (cudaSuccess);
 	}
+	/* Native host allocations already have a device mapping. */
 	result = cuMemHostAlloc(&memory, size, 0);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,

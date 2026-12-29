@@ -10,7 +10,7 @@ enum {
 	GETRI_GRID_BLOCKS = 65535  // Cap the grid-stride worker pool.
 };
 
-static __global__ void
+static __global__ __launch_bounds__(GETRI_BLOCK_THREADS) void
 getri_kernel(struct cb_getri_job job)
 {
 	const size_t first = (size_t)blockIdx.x * blockDim.x + threadIdx.x;

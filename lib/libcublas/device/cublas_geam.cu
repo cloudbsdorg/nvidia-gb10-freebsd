@@ -8,7 +8,7 @@
 enum { GEAM_THREADS = 128, GEAM_GRID_LIMIT = 65535 };
 
 /* The factors are parameters of their own: see matrix_add_math.h. */
-static __global__ void
+static __global__ __launch_bounds__(GEAM_THREADS) void
 geam_kernel(struct cb_matrix_add_job job, CB_MATRIX_ADD_FACTOR_PARAMETERS)
 {
 	const size_t cells = job.c.rows * job.c.cols;

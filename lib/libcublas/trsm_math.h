@@ -9,6 +9,7 @@
 
 #include "complex_f64_math.h"
 #include "cublas_trsm.h"
+#include "device/scalar_load.h"
 #include "gemm_math.h"
 
 #ifdef __CUDACC__
@@ -135,7 +136,7 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member,       \
     struct cb_trsm_factor factor, struct cb_trsm_members members)             \
 {                                                                              \
 	const TYPE alpha = factor.device != NULL ?                                   \
-	    *(const TYPE *)factor.device : (TYPE)factor.re;                          \
+	    CB_SCALAR_LOAD(TYPE, factor.device) : (TYPE)factor.re;                          \
 	const TYPE *a;                                                         \
 	TYPE *b = (TYPE *)trsm_member_b(job, member, members.b_ptr,                  \
 	    members.b_array) + trsm_rhs_offset(job, rhs);                            \
@@ -220,7 +221,7 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member,       \
     struct cb_trsm_factor factor, struct cb_trsm_members members)             \
 {                                                                             \
 	const TYPE alpha = factor.device != NULL ?                                   \
-	    *(const TYPE *)factor.device :                                           \
+	    CB_SCALAR_LOAD(TYPE, factor.device) :                                           \
 	    (TYPE){ (COMPONENT)factor.re, (COMPONENT)factor.im };                    \
 	const TYPE *a;                                                        \
 	TYPE *b = (TYPE *)trsm_member_b(job, member, members.b_ptr,                  \

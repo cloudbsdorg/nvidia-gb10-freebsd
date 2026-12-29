@@ -11,7 +11,7 @@ enum {
 };
 
 /* The factors are parameters of their own: see matrix_add_math.h. */
-static __global__ void
+static __global__ __launch_bounds__(TRANSFORM_BLOCK_THREADS) void
 transform_kernel(struct cb_matrix_add_job job,
     CB_MATRIX_ADD_FACTOR_PARAMETERS)
 {
