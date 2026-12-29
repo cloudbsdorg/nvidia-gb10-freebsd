@@ -14,6 +14,8 @@ static const dim3 blockIdx(0), threadIdx(0), blockDim(1), gridDim(1);
 #include "../../lib/libcublas/device/cublas_trmm.cu"
 #include "../../lib/libcublas/device/cublas_lu_factor.cu"
 #include "../../lib/libcublas/device/cublas_lu_solve.cu"
+#include "../../lib/libcublas/device/cublas_gels.cu"
+#include "../../lib/libcublas/device/cublas_qr.cu"
 
 static const void *launched;
 
@@ -138,12 +140,35 @@ check_selectors()
 	}
 }
 
+/* An unknown type launches nothing and is refused. */
+static void
+check_refusals()
+{
+	cb_gels_job gels = {};
+	cb_qr_job qr = {};
+
+	gels.batch = qr.batch = 1;
+	gels.type = qr.type = (cudaDataType_t)99;
+	launched = nullptr;
+	if (cb_device_gels(&gels, nullptr) != CUBLAS_STATUS_NOT_SUPPORTED ||
+	    launched != nullptr) {
+		std::printf("FAIL: GELS of an unknown type\n");
+		++failures;
+	}
+	if (cb_qr_device(&qr, nullptr) != CUBLAS_STATUS_NOT_SUPPORTED ||
+	    launched != nullptr) {
+		std::printf("FAIL: QR of an unknown type\n");
+		++failures;
+	}
+}
+
 int
 main()
 {
 	check_trmm();
 	check_matrix_add();
 	check_selectors();
+	check_refusals();
 	std::printf("device_scalar_test: %u failures\n", failures);
 	return (failures != 0);
 }

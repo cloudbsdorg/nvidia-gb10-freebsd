@@ -40,8 +40,18 @@ class Lowering(unittest.TestCase):
                          "cvt.u32.u64 %low, %pair;")
 
     def test_address_space(self):
-        with self.assertRaises(ValueError):
-            scalarize("cvta.local.u64 %p, %q; ld.b32 %a, [%p];")
+        # both directions of the conversion, for the window of a thread's
+        # local memory and for shared memory (also the cluster form)
+        for op in ("cvta.local.u64 %p, %q;", "cvta.to.local.u64 %p, %q;",
+                   "cvta.shared.u64 %p, %q;", "cvta.to.shared.u64 %p, %q;",
+                   "cvta.to.shared::cluster.u64 %p, %q;"):
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                scalarize(op + " ld.b32 %a, [%p];")
+
+    def test_global_conversion_stays(self):
+        # a pointer into a device allocation is what the lowering assumes
+        text = "cvta.to.global.u64 %p, %q; ld.b32 %a, [%p];"
+        self.assertIn("cvta.to.global.u64 %p, %q;", scalarize(text))
 
     def test_ordered_comparison(self):
         self.assertEqual(scalarize("setp.nan.f64 %p, %d, %d;"),

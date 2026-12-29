@@ -84,7 +84,7 @@ env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
 # doubles a kernel takes.
 cc -std=c11 -Wall -Wextra -Werror -I"$blas" -I"$inc" \
     "$fixtures/trsm_alpha_test.c" -o "$work/alpha"
-c++ -std=c++20 -Wall -Wextra -Werror -I"$blas" -isystem "$inc" \
+c++ -std=c++20 -Wall -Wextra -Werror -Wno-ignored-attributes -I"$blas" -isystem "$inc" \
     "$fixtures/device_scalar_test.cc" -o "$work/device-scalars"
 "$work/alpha" && "$work/device-scalars" || {
     echo "FAIL: scalar factor arithmetic" >&2

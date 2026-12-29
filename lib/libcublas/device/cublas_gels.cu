@@ -50,7 +50,11 @@ cb_device_gels(const struct cb_gels_job *job, cudaStream_t stream)
 	    tiles;
 	struct cb_gels_job launch = *job;
 	void *args[] = {&launch};
-	const cudaError_t status = cudaLaunchKernel(gels_kernel_for(job->type),
+	const void *kernel = gels_kernel_for(job->type);
+
+	if (kernel == nullptr)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	const cudaError_t status = cudaLaunchKernel(kernel,
 	    dim3(blocks), dim3(GELS_BLOCK_THREADS), args, 0, stream);
 
 	return (status == cudaSuccess ? CUBLAS_STATUS_SUCCESS :

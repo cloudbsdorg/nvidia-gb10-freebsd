@@ -47,7 +47,11 @@ cb_qr_device(const struct cb_qr_job *job, cudaStream_t stream)
 	const unsigned grid = blocks < CB_QR_GRID_LIMIT ? blocks : CB_QR_GRID_LIMIT;
 	struct cb_qr_job request = *job;
 	void *args[] = {&request};
-	const cudaError_t status = cudaLaunchKernel(qr_kernel_for(job->type),
+	const void *kernel = qr_kernel_for(job->type);
+
+	if (kernel == nullptr)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	const cudaError_t status = cudaLaunchKernel(kernel,
 	    dim3(grid), dim3(CB_QR_THREAD_COUNT), args, 0, stream);
 
 	if (status == cudaSuccess)

@@ -50,7 +50,8 @@ def absolute(match):
 def scalarize(text):
     # Only the BLAS kernels are in scope. Their generic memory operands
     # point into device allocations. Reject stack or shared pointer escapes.
-    if re.search(r"\bcvta\.(local|shared)\.|\b(ld|st)\.local\.|\.local\s", text):
+    if re.search(r"\bcvta\.(?:to\.)?(?:local|shared)\b|\b(ld|st)\.local\.|\.local\s",
+                 text, re.ASCII):
         raise ValueError("mixed address spaces in BLAS kernel")
     text = re.sub(r"\b(ld|st)\.(b\d+|v\d+\.)", r"\1.global.\2", text)
     text = re.sub(r"\b(ld|st)\.(param|global|shared)\.v([24])\.b(16|32|64)\s+(\S[^;]*);",
