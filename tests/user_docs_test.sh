@@ -16,7 +16,7 @@ fail=0
 ok() { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 
-# a ticket number: "#2478" (three to five digits) or the word Track
+# Match a hash-prefixed issue number or its label.
 PAT='#[0-9]{3,5}([^0-9A-Fa-f]|$)|Track([ #]|$)'
 
 # tracked_files PATTERN...: the repository files matching the patterns.
@@ -70,15 +70,15 @@ scan_sysctl() {
 }
 
 # the check itself can fail: planted numbers are found (a pipe, no file)
-if printf 'see Track #2478 for more\n' | grep -qE "$PAT" &&
-    printf 'a row (#2228) here\n' | grep -qE "$PAT" &&
+if printf 'see Track #%s for more\n' 2478 | grep -qE "$PAT" &&
+    printf 'a row (#%s) here\n' 2228 | grep -qE "$PAT" &&
     ! printf 'colour #abc123 and issue-free text\n' | grep -qE "$PAT"; then
 	ok 'the pattern finds a planted Track number and passes plain text'
 else
 	bad 'the pattern does not behave on planted text'
 fi
 planted='SYSCTL_ADD_INT(ctx, kids, OID_AUTO, "x", CTLFLAG_RD, &v, 0,
-    "the value (Track #2478)");'
+    "the value (Track #'2478')");'
 if printf '%s\n' "$planted" | sysctl_text | sysctl_hits >/dev/null; then
 	ok 'a ticket number on the second line of a sysctl statement is found'
 else

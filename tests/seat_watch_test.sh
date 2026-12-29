@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# seat_watch_test.sh - Track #2375: the native DRM module is told when the
+# seat_watch_test.sh - the native DRM module is told when the
 # seat grant is revoked, so it gives the display up at once.
 #
 # nvidia-drm.ko takes NVKMS modeset ownership for the granted session on the

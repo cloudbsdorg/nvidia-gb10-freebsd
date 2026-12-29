@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # make-be.sh - assemble the one-shot test boot environment for the cross-GPU
-# buffer import (Track #2228, docs/PRIME-IMPORT.md, section 5).
+# buffer import (docs/PRIME-IMPORT.md, section 5).
 #
 # Usage: make-be.sh -b BASE_BE [-D YYYYMMDD] [-n SEQ] [-m MODDIR] [-u UVM_KO]
 #                   [-V COMMIT] [--dry-run] [--activate]
@@ -23,7 +23,7 @@
 #               refused.  The commit is recorded in the BE and in the run's results (row kit-version).
 #   --dry-run   print every command and change nothing
 #   --activate  finish with `bectl activate -t`.  Without it the BE is left
-#               unactivated: arming a boot is the orchestrator's decision.
+#               unactivated until the operator arms it.
 #
 # The BE is named nvidia-prime-import-test-<date>-<n>.  Everything that
 # differs from the base BE goes into the clone only; the running system is
@@ -32,7 +32,7 @@
 # Environment: GB10_WORK (default $HOME/work/gb10), BECTL (default bectl), PRIME_MNT (the mount point of
 # the clone, default $GB10_WORK/tmp/<BE name>.mnt).  Test hooks, honoured only with GB10_TEST_HOOKS=1:
 # PRIME_KO_ORDER_TOOL (the module order checker, default ko_sysinit_order.py beside this script) and
-# PRIME_ALLOW_DIRTY=1 (skips the committed-kit checks).
+# PRIME_ALLOW_DIRTY=1 (skips the committed-kit checks) and TESTBOOT_CHROOT (replaces chroot).
 
 set -eu
 
@@ -319,13 +319,72 @@ run install -m 0555 "$PROBE" "$MNT/usr/local/bin/prime_import_probe"
 run install -m 0444 "$KITDIR/prime_import_probe.8" "$MNT/usr/local/share/man/man8/prime_import_probe.8"
 run install -m 0555 "$KITDIR/prime_import_testboot" "$MNT/usr/local/etc/rc.d/prime_import_testboot"
 if [ "$DRY" -eq 1 ]; then
-	echo "+ write $MNT/etc/rc.conf.d/prime_import_testboot: prime_import_testboot_enable=YES"
+	echo "+ enable prime_import_testboot in the clone and check its effective rc settings"
 else
-	mkdir -p "$MNT/etc/rc.conf.d"
-	printf 'prime_import_testboot_enable="YES"\n' > "$MNT/etc/rc.conf.d/prime_import_testboot"
+	# Append so existing service settings survive in either rc.conf.d form.
+	_rc_dir=$MNT/etc/rc.conf.d
+	_config=$_rc_dir/prime_import_testboot
+	_root=$(realpath "$MNT")
+	case $(realpath "$MNT/etc") in
+	"$_root"/*) ;;
+	*) echo "make-be.sh: the clone's etc directory is unavailable or resolves outside the clone" >&2; exit 1 ;;
+	esac
+	if [ -e "$_rc_dir" ] || [ -L "$_rc_dir" ]; then
+		case $(realpath "$_rc_dir" 2>/dev/null) in
+		"$_root"/*) ;;
+		*) echo "make-be.sh: $_rc_dir is unavailable or resolves outside the clone" >&2; exit 1 ;;
+		esac
+	fi
+	mkdir -p "$_rc_dir"
+	if [ -d "$_config" ]; then
+		_config=$_config/enable
+	fi
+	case $(realpath "${_config%/*}") in
+	"$_root"/*) ;;
+	*) echo "make-be.sh: $_config resolves outside the clone" >&2; exit 1 ;;
+	esac
+	if [ -L "$_config" ]; then
+		echo "make-be.sh: $_config is a symbolic link" >&2
+		exit 1
+	fi
+	printf '\nprime_import_testboot_enable="YES"\n' >> "$_config"
+
 	printf '%s\n' "$COMMIT" > "$MNT/usr/local/etc/prime_import_testboot.version"
 	printf '%s\n' "$BE" > "$MNT/usr/local/etc/prime_import_testboot.marker"
 	chmod 0444 "$MNT/usr/local/etc/prime_import_testboot.marker"
+
+	# Use the clone's rc.subr and configuration from a clean environment.
+	readback() (
+		_chroot=/usr/sbin/chroot
+		if [ "${GB10_TEST_HOOKS:-0}" = 1 ] && [ -n "${TESTBOOT_CHROOT:-}" ]; then
+			_chroot=$TESTBOOT_CHROOT
+		elif [ ! -c "$MNT/dev/null" ]; then
+			# A mounted BE may have an empty /dev. rc.subr uses /dev/null.
+			[ "$(realpath "$MNT/dev")" = "$_root/dev" ] || exit 1
+			mount -t devfs devfs "$MNT/dev" || exit 1
+			trap 'umount "$MNT/dev" || exit 1' EXIT
+		fi
+		_default_logroot=$(sed -n 's/^: "${prime_import_testboot_logroot:=\(.*\)}"$/\1/p' "$KITDIR/prime_import_testboot")
+		_localbase=$(sysctl -n user.localbase 2>/dev/null) || _localbase=/usr/local
+		env -i HOME=/ PATH=/sbin:/bin:/usr/sbin:/usr/bin "$_chroot" "$MNT" /bin/sh -c '
+			_log_default=$1
+			_localbase=$2
+			_boot=faststart
+			set -- "$_boot"
+			autoboot=yes
+			rc_fast=yes
+			. /etc/rc.subr
+			name=prime_import_testboot
+			rcvar=prime_import_testboot_enable
+			load_rc_config "$name" >&2
+			checkyesno "$rcvar" || exit 1
+			printf "%s\n" "${prime_import_testboot_logroot:-$_log_default}"
+		' sh "$_default_logroot" "$_localbase"
+	)
+	if ! LOGROOT=$(readback) || [ -z "$LOGROOT" ]; then
+		echo "make-be.sh: cannot verify effective prime_import_testboot_enable and log root in the clone" >&2
+		exit 1
+	fi
 fi
 
 run "$BECTL" umount "$BE"
@@ -333,7 +392,11 @@ BE_DONE=1
 run rm -f "$PROBE"
 if [ "$ACTIVATE" -eq 1 ]; then
 	run "$BECTL" activate -t "$BE"
-	echo "armed: $BE boots once; results land in $(sed -n 's/^: "${prime_import_testboot_logroot:=\(.*\)}"$/\1/p' "$KITDIR/prime_import_testboot")/prime-import-<stamp>/"
+	if [ "$DRY" -eq 1 ]; then
+		echo "would arm: $BE boots once; results use the clone's configured log root"
+	else
+		echo "armed: $BE boots once; results land in $LOGROOT/prime-import-<stamp>/"
+	fi
 else
-	echo "built: $BE (not armed; the orchestrator arms it with a one-shot boot environment activation)"
+	echo "built: $BE (not armed; arm it with a one-shot boot environment activation)"
 fi

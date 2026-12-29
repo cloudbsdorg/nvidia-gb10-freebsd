@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_sway_test.sh - tests/app-compat/steps/with-sway.sh (Track #2375) with a fake compositor and a fake swaymsg:
+# app_compat_sway_test.sh - tests/app-compat/steps/with-sway.sh with a fake compositor and a fake swaymsg:
 # no module, no root, no display.  The fake binds the Wayland socket and the IPC socket the way sway does, so a path past
 # the socket limit fails the way it does on a host.  Cases (g): the runtime directory and the socket length, the card
 # the compositor is told to use, a decoy socket, and what the step reports about the compositor (ready only when an

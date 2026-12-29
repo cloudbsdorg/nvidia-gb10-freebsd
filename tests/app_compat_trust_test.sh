@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_trust_test.sh - the one trust check of the application compatibility kit (Track #2375, tests/app-compat/lib/
+# app_compat_trust_test.sh - the one trust check of the application compatibility kit (tests/app-compat/lib/
 # path-trust.sh): a directory the run writes into is trusted when it and every ancestor belong to root, the runner or the
 # user who asked the runner to become root, and none is writable by group or others (a sticky directory excepted).
 #   (a) the operator's own tree is accepted (as the runner, and as root run by that operator through doas); a directory

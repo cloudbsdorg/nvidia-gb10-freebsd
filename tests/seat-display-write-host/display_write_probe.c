@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * display_write_probe.c - send one of the six display write commands of
- * /dev/nvidia-modeset (Track #2375), or the seat control ioctl, and print
+ * /dev/nvidia-modeset, or the seat control ioctl, and print
  * the answer as one JSON line.
  *
  *   display_write_probe [-n NODE] COMMAND

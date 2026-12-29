@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # llama_native_testboot_test.sh - the llama-native testboot payload and the script
-# that registers it (Track #2433, step 2):
+# that registers it:
 #   tests/llama-native-testboot/llama-native/{payload.conf,run.sh,prefetch.sh}
 #   tests/llama-native-testboot/install-payload.sh
 # Nothing here touches the installed kit, a boot environment, a kernel module or

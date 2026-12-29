@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # render_uapi_layout_test.sh - layout and numbering test for the render uAPI
-# header driver/core/render-uapi/nvidia-drm-render.h (Track #2314).
+# header driver/core/render-uapi/nvidia-drm-render.h.
 #
 # Checks (all through tests/render_uapi_layout.c):
 #   1. user space: the probe compiles (-std=c11 -Wall -Wextra -Werror) and runs:

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# run.sh - the application compatibility run (Track #2375): real programs that use the display and the GPU,
+# run.sh - the application compatibility run: real programs that use the display and the GPU,
 # run as three identities against the seat policy of the driver under test, one result line each.
 # The usage, every option and the exit statuses are in lib/usage.txt (sh run.sh -h prints it) and in
 # man/app-compat-run.1; the libraries are in lib/, the words of the GPU driver in drivers/, the steps in steps/.

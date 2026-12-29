@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # llama_native_runners_test.sh - the two native llama.cpp runners and the
-# bench-report backends that call them (Track #2433, step 2).  Nothing here is
+# bench-report backends that call them.  Nothing here is
 # real: the "build" is a copy of /usr/bin/env beside the system's own shared
 # object under the backend's name, the Linux program is a copy of /bin/echo
 # whose interpreter is renamed, the static programs come from /rescue, and no

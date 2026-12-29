@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Offline tests for scripts/build-lkpi-refs.sh (the LinuxKPI reference modules
-# the native-driver guards compare with, Track #2582).  make is a stub found
+# the native-driver guards compare with).  make is a stub found
 # through the BLR_MAKE hook (honoured only with GB10_TEST_HOOKS=1): it writes
 # the module named by the directory it was asked to build, or fails for the
 # ones named in BLR_FAIL.  Scratch files live under work/tmp in this checkout;

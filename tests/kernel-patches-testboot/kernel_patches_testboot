@@ -7,7 +7,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# One-shot test-boot recorder for kernel-patches/ (Track #2442): the FreeBSD
+# One-shot test-boot recorder for kernel-patches/: the FreeBSD
 # kernel patches of kernel-patches/series (the platform quirk registry, the
 # PCIe configuration reads, the forced device mappings) on an Ampere Altra with
 # an AMD GPU.  make-be.sh

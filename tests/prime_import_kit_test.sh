@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # prime_import_kit_test.sh - the hardware test kit for the cross-GPU buffer
-# import (tests/prime-import-testboot/, Track #2228) is sound without the
+# import (tests/prime-import-testboot/) is sound without the
 # hardware:
 #
 #   (a) prime_import_probe.c compiles with -Wall -Wextra -Werror; --help
@@ -256,7 +256,10 @@ cat > "$TMPD/fake-bectl" <<'FEOF'
 #!/bin/sh
 echo "bectl $*" >> "$FAKE_BECTL_LOG"
 # bectl mount <be> <dir>: the base BE's files, when the test provides some
-if [ "$1" = mount ] && [ -n "${FAKE_BASE_DIR:-}" ]; then cp -R "$FAKE_BASE_DIR/." "$3/"; fi
+if [ "$1" = mount ]; then
+	mkdir -p "$3/etc"
+	if [ -n "${FAKE_BASE_DIR:-}" ]; then cp -R "$FAKE_BASE_DIR/." "$3/"; fi
+fi
 # a signal arrives while the clone is mounting (the fake mount signals its parent, the make-be.sh shell)
 if [ "$1" = mount ] && [ -n "${FAKE_MOUNT_SIGNAL:-}" ]; then kill -"$FAKE_MOUNT_SIGNAL" "$PPID"; fi
 # a failure to order, after the clone exists
@@ -286,7 +289,7 @@ run_be() {
 	shift
 	rm -rf "${TMPD:?}/mnt"
 	: > "$TMPD/bectl.log"
-	GB10_TEST_HOOKS=1 PRIME_KO_ORDER_TOOL="${PRIME_KO_TOOL_OVERRIDE:-$TMPD/ko-tool-good}" FAKE_MOUNT_SIGNAL="${FAKE_MOUNT_SIGNAL:-}" PRIME_ALLOW_DIRTY="${PRIME_ALLOW_DIRTY_OVERRIDE-1}" FAKE_BECTL_FAIL="${FAKE_BECTL_FAIL:-none}" FAKE_BASE_DIR="${FAKE_BASE_DIR:-}" FAKE_BECTL_LOG="$TMPD/bectl.log" BECTL="$TMPD/fake-bectl" PRIME_MNT="$TMPD/mnt" GB10_WORK="$WORK" \
+	GB10_TEST_HOOKS=1 TESTBOOT_CHROOT="$repo/tests/lib/fake-boot-chroot.sh" PRIME_KO_ORDER_TOOL="${PRIME_KO_TOOL_OVERRIDE:-$TMPD/ko-tool-good}" FAKE_MOUNT_SIGNAL="${FAKE_MOUNT_SIGNAL:-}" PRIME_ALLOW_DIRTY="${PRIME_ALLOW_DIRTY_OVERRIDE-1}" FAKE_BECTL_FAIL="${FAKE_BECTL_FAIL:-none}" FAKE_BASE_DIR="${FAKE_BASE_DIR:-}" FAKE_BECTL_LOG="$TMPD/bectl.log" BECTL="$TMPD/fake-bectl" PRIME_MNT="$TMPD/mnt" GB10_WORK="$WORK" \
 	    python3 -I "$TMPD/unignore.py" sh "$_s" "$@" 2>&1
 }
 # the clone of a base BE that has other kits armed and an old nvidia-uvm.ko
@@ -359,6 +362,15 @@ out=$(FAKE_BASE_DIR="$TMPD/base3" run_be "$KIT/make-be.sh" -b base -D 20261120 -
 [ "$rc" -eq 0 ] && grep -q 'prime_import_testboot_enable="YES"' "$TMPD/mnt/etc/rc.conf.d/prime_import_testboot" && ok "(d) a base with neither /etc/rc.conf.d nor /usr/local/etc/rc.conf.d: the clone builds" || bad "(d) a base without rc.conf.d directories: rc=$rc $out"
 out=$(FAKE_BASE_DIR="$TMPD/base4" run_be "$KIT/make-be.sh" -b base -D 20261120 -n 4 -m "$TMPD/mods"); rc=$?
 [ "$rc" -eq 0 ] && grep -q '^only_testboot_enable="NO"' "$TMPD/mnt/usr/local/etc/rc.conf.d/only" && ok "(d) a base with only /usr/local/etc/rc.conf.d: the clone builds and that kit is turned off" || bad "(d) a base with one rc.conf.d directory: rc=$rc $out"
+mkdir -p "$TMPD/broken-config/etc"
+ln -s missing "$TMPD/broken-config/etc/rc.conf.d"
+out=$(FAKE_BASE_DIR="$TMPD/broken-config" run_be "$KIT/make-be.sh" -b base -m "$TMPD/mods" --activate); rc=$?
+if [ "$rc" -ne 0 ] && ! grep -q 'bectl activate' "$TMPD/bectl.log" &&
+    printf '%s\n' "$out" | grep -qF 'rc.conf.d is unavailable or resolves outside the clone'; then
+	ok "(d) make-be.sh checks rc.conf.d before trying to create it"
+else
+	bad "(d) make-be.sh did not check rc.conf.d before trying to create it: $out"
+fi
 # a failure after the clone exists removes the half-built boot environment
 out=$(FAKE_BECTL_FAIL=mount run_be "$KIT/make-be.sh" -b base -D 20261120 -n 6 -m "$TMPD/mods"); rc=$?
 if [ "$rc" -ne 0 ] && grep -q 'destroy -F nvidia-prime-import-test-20261120-6' "$TMPD/bectl.log" && grep -q 'umount -f nvidia-prime-import-test-20261120-6' "$TMPD/bectl.log"; then
@@ -451,12 +463,20 @@ fi
 # archive carries its commit in KIT-COMMIT (git archive expands it), and -V is checked against it, never trusted
 # a copy of the kit with the literal KIT-COMMIT of the work tree (when the suite itself runs from an archive,
 # $KIT/KIT-COMMIT is the expanded commit, which must not leak into the fake repositories)
+# Materialize synthetic history for the provenance checks in the scratch repos.
+fixture_revision() {
+	_fixture_message=$1; shift
+	_fixture_tree=$(git write-tree) || return 1
+	_fixture_head=$(git -c user.name=Fixture -c user.email=fixture@example.invalid \
+	    commit-tree "$_fixture_tree" "$@" -m "$_fixture_message") || return 1
+	git update-ref HEAD "$_fixture_head"
+}
 kitcopy() { rm -rf "$1"; mkdir -p "$1"; cp "$KIT"/* "$1/"; printf '%s\n' '$Format:%H$' > "$1/KIT-COMMIT"; }
 kitcopy "$TMPD/gitkit"
 printf 'KIT-COMMIT export-subst\n' > "$TMPD/gitkit/.gitattributes"
 # the order checker that sits in the kit: a stand-in that accepts (the staged module of these tests is not an ELF file)
 cp "$TMPD/ko-tool-good" "$TMPD/gitkit/ko_sysinit_order.py"
-( cd "$TMPD/gitkit" && git init -q . && git add -A . && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m kit ) > /dev/null 2>&1
+( cd "$TMPD/gitkit" && git init -q . && git add -A . && fixture_revision kit ) > /dev/null 2>&1
 gsha=$(git -C "$TMPD/gitkit" rev-parse --verify HEAD 2>/dev/null)
 case $gsha in ''|*[!0-9a-f]*) bad "(d) the test could not make a git repository of the kit to commit in" ;; esac
 bev() { cat "$TMPD/mnt/usr/local/etc/prime_import_testboot.version" 2>/dev/null; }
@@ -488,7 +508,8 @@ git -C "$TMPD/gitkit" rm -q --cached KIT-COMMIT; printf '%s\n' "$gsha" > "$TMPD/
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/gitkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"differs from the committed"* | *"is not tracked"*) [ "$rc" -eq 2 ] && ok "(d) an untracked forged KIT-COMMIT beside a tracked make-be.sh is refused" || bad "(d) un-tracked KIT-COMMIT rc=$rc" ;; *) bad "(d) an index entry removed for KIT-COMMIT made a dirty tree build: rc=$rc $out" ;; esac
 git -C "$TMPD/gitkit" reset -q -- KIT-COMMIT; git -C "$TMPD/gitkit" checkout -q -- make-be.sh KIT-COMMIT 2>/dev/null
-printf '%s\n' "$gsha" > "$TMPD/gitkit/KIT-COMMIT"; git -C "$TMPD/gitkit" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -am forged
+printf '%s\n' "$gsha" > "$TMPD/gitkit/KIT-COMMIT"
+( cd "$TMPD/gitkit" && git add KIT-COMMIT && fixture_revision forged -p "$gsha" )
 echo "# edited after the hex record was committed" >> "$TMPD/gitkit/make-be.sh"
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/gitkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"differs from the committed"*) [ "$rc" -eq 2 ] && ok "(d) a committed hex KIT-COMMIT with an edited make-be.sh is refused" || bad "(d) committed hex KIT-COMMIT rc=$rc" ;; *) bad "(d) a committed hex KIT-COMMIT made a dirty tree build: rc=$rc $out" ;; esac
@@ -515,7 +536,7 @@ out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/archkit/make-be.sh" -b base -D 
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/archkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods" -V "$(echo "$gsha" | cut -c1-8 | tr a-f A-F)"); rc=$?
 [ "$rc" -eq 0 ] && ok "(d) an upper-case -V that is the commit is accepted" || bad "(d) upper-case -V refused: rc=$rc $out"
 rm -rf "$TMPD/outer2"; mkdir -p "$TMPD/outer2/inner"; cp -R "$TMPD/archkit/." "$TMPD/outer2/inner/"
-( cd "$TMPD/outer2" && git init -q . && printf 'junk\n' > junk && git add junk && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m x ) > /dev/null 2>&1
+( cd "$TMPD/outer2" && git init -q . && printf 'junk\n' > junk && git add junk && fixture_revision x ) > /dev/null 2>&1
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/outer2/inner/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 [ "$rc" -eq 0 ] && ok "(d) a git archive extracted inside some other git work tree is accepted (its KIT-COMMIT decides)" || bad "(d) an archive inside a git tree refused: rc=$rc $out"
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/archkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods" -V 'not hex'); rc=$?
@@ -525,11 +546,11 @@ out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/plaink/make-be.sh" -b base -D 2
 [ "$rc" -eq 2 ] && ok "(d) a copied kit (no git, no expanded KIT-COMMIT) is refused even with -V: the commit cannot be checked" || bad "(d) a copied kit with -V built a BE: rc=$rc"
 # a kit that sits untracked (here: ignored) inside somebody else's repository is not a committed kit
 kitcopy "$TMPD/outer/kit"; cp "$TMPD/ko-tool-good" "$TMPD/outer/kit/ko_sysinit_order.py"
-( cd "$TMPD/outer" && git init -q . && printf 'kit/\n' > .gitignore && git add -A . && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m x ) > /dev/null 2>&1
+( cd "$TMPD/outer" && git init -q . && printf 'kit/\n' > .gitignore && git add -A . && fixture_revision x ) > /dev/null 2>&1
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/outer/kit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"not tracked"*) [ "$rc" -eq 2 ] && ok "(d) a kit that is not tracked by the repository around it is refused" || bad "(d) untracked kit rc=$rc" ;; *) bad "(d) an untracked kit inside another repository builds a BE: rc=$rc" ;; esac
 kitcopy "$TMPD/outer3/kit"
-( cd "$TMPD/outer3" && git init -q . && printf 'kit/*\n!kit/make-be.sh\n' > .gitignore && git add -A . && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m x ) > /dev/null 2>&1
+( cd "$TMPD/outer3" && git init -q . && printf 'kit/*\n!kit/make-be.sh\n' > .gitignore && git add -A . && fixture_revision x ) > /dev/null 2>&1
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/outer3/kit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"prime_import_testboot is not tracked"*) [ "$rc" -eq 2 ] && ok "(d) a kit of which only make-be.sh is tracked is refused, naming the untracked file" || bad "(d) partly tracked kit rc=$rc" ;; *) bad "(d) a partly tracked kit builds a BE: rc=$rc $out" ;; esac
 out=$(GB10_TEST_HOOKS=1 PRIME_ALLOW_DIRTY=1 sh "$KIT/make-be.sh" -b base -D 20261120 -n 3 --dry-run 2>&1)
@@ -647,6 +668,18 @@ else
 	bad "(d) the armed message names another directory: $(tail -1 "$TMPD/act.out")"
 fi
 
+# Service settings in a later startup directory take precedence at boot.
+base=$TMPD/base-disabled
+mkdir -p "$base/usr/local/etc/rc.conf.d"
+printf 'prime_import_testboot_enable="NO"\n' > "$base/usr/local/etc/rc.conf.d/prime_import_testboot"
+out=$(FAKE_BASE_DIR="$base" run_be "$KIT/make-be.sh" -b base -m "$TMPD/mods" --activate); rc=$?
+if [ "$rc" -ne 0 ] && ! grep -q '^bectl activate ' "$TMPD/bectl.log" &&
+    printf '%s\n' "$out" | grep -q 'effective prime_import_testboot_enable'; then
+	ok "(d) later PRIME settings can prevent activation"
+else
+	bad "(d) disabled PRIME clone was accepted or gave the wrong diagnostic: $out"
+fi
+
 # (e) forbidden commands anywhere in the kit.  Shutdown has its own exact
 # static checks below: the real path is data, and the only call is quoted via
 # prime_import_testboot_shutdown.
@@ -750,8 +783,9 @@ rc_run() {
 	    prime_import_testboot_logroot="$FAKE/logs-$_n" \
 	    prime_import_testboot_probe="$_pr" prime_import_testboot_log="$FAKE/rc-$_n.log" \
 	    prime_import_testboot_src=/dev/null prime_import_testboot_dst=/dev/null \
-	    prime_import_testboot_loops=4 prime_import_testboot_probe_timeout=${RC_PROBE_TIMEOUT:-60} prime_import_testboot_loop_timeout=${RC_LOOP_TIMEOUT:-20} prime_import_testboot_deadman=${RC_DEADMAN:-60} prime_import_testboot_lockfile="$FAKE/noshutdown" prime_import_testboot_version="$FAKE/version" prime_import_testboot_linuxroot="$FAKE/none" \
-	    prime_import_testboot_cudarun="$FAKE/none" prime_import_testboot_marker="$FAKE/marker" prime_import_testboot_bectl="$FAKE/bin/bectl" \
+	    prime_import_testboot_loops=4 prime_import_testboot_probe_timeout=${RC_PROBE_TIMEOUT:-60} prime_import_testboot_loop_timeout=${RC_LOOP_TIMEOUT:-20} prime_import_testboot_deadman=${RC_DEADMAN:-60} prime_import_testboot_lockfile="$FAKE/noshutdown" prime_import_testboot_version="$FAKE/version" prime_import_testboot_linuxroot="" \
+	    prime_import_testboot_wayfire_cmd="${RC_WAYFIRE_CMD:-}" \
+	    prime_import_testboot_cudarun="" prime_import_testboot_marker="$FAKE/marker" prime_import_testboot_bectl="$FAKE/bin/bectl" \
 	    "$@" timeout 90 sh "$_rc" onestart > "$FAKE/rc-$_n.out" 2>&1
 	ls -d "$FAKE/logs-$_n"/prime-import-* 2>/dev/null | head -1
 }
@@ -785,6 +819,136 @@ if [ -n "$d" ] && [ -f "$d/results.jsonl" ]; then
 else
 	bad "(f2) the rc script did not record a run: $(head -5 "$FAKE/rc-good.out" | tr '\n' ' ')"
 fi
+# A missing or non-executable Wayfire command leaves the run incomplete.
+: > "$FAKE/non-executable"
+for command in non-executable missing-wayfire; do
+	d=$(RC_WAYFIRE_CMD="$FAKE/$command" rc_run "$command" "$KIT/prime_import_testboot" "$FAKE/probe-good")
+	if [ -n "$d" ] && grep -qF '"row":"wayfire","result":"not-run"' "$d/results.jsonl"; then
+		ok "(f2) Wayfire command $command is recorded as not-run"
+	else
+		bad "(f2) Wayfire command $command did not report not-run"
+	fi
+done
+# Exercise the whole rc entry point with overrides supplied only by load_rc_config.
+(
+	config=$FAKE/rc-config
+	mkdir -p "$config/linux/rl9/usr/bin" "$config/linux/rl9/usr/lib" "$config/build"
+	: > "$config/linux/rl9/usr/lib/ld-linux-aarch64.so.1"
+	: > "$config/build/shim.so"
+	: > "$config/build/cuda_smoke"
+	: > "$config/cuda-launcher"
+	: > "$config/uvm.ko"
+	printf '#!/bin/sh\nexit 0\n' > "$config/linux/rl9/usr/bin/vulkaninfo"
+	chmod +x "$config/linux/rl9/usr/bin/vulkaninfo"
+	cat > "$config/rc.subr" <<'RCSTUB'
+load_rc_config() {
+	prime_import_testboot_logroot=$config/new/logs
+	prime_import_testboot_log=$config/recorder.log
+	prime_import_testboot_probe=$FAKE/probe-good
+	prime_import_testboot_linuxroot=$config/linux
+	prime_import_testboot_cudarun=$config/cuda-launcher
+	prime_import_testboot_work=$config
+	prime_import_testboot_builddir=$config/build
+	prime_import_testboot_user=fixture
+}
+run_rc_command() { "$start_cmd"; }
+getent() { printf 'fixture:*:123:123::%s:/bin/sh\n' "$config"; }
+su() {
+	printf '%s\n' "$@" >> "$config/launch-args"
+	printf 'NVIDIA GeForce RTX 5060 Ti\n'
+}
+pgrep() {
+	[ "$*" = '-x Xorg' ]
+}
+xrandr() { printf 'fixture monitor\n'; }
+logger() { printf '%s\n' "$@" >> "$config/system.log"; }
+RCSTUB
+	sed -e 's|^\. /etc/rc.subr$|. "$config/rc.subr"|' \
+	    -e 's|/boot/modules.nvtest/nvidia-uvm.ko|"$config/uvm.ko"|' \
+	    "$KIT/prime_import_testboot" > "$config/recorder"
+	export FAKE config
+	PATH="$FAKE/bin:$PATH"
+	export prime_import_testboot_src=/dev/null prime_import_testboot_dst=/dev/null
+	export prime_import_testboot_loops=4 prime_import_testboot_deadman=0
+	export prime_import_testboot_logroot="$config/unused" prime_import_testboot_probe="$config/absent"
+	sh "$config/recorder" onestart > "$config/console" 2>&1
+	d=$(find "$config/new/logs" -name results.jsonl 2>/dev/null | head -1)
+	if [ -n "$d" ] && grep -q '"row":"import","result":"pass"' "$d" &&
+	    grep -q '"row":"xorg","result":"info"' "$d" &&
+	    grep -qxF "LINUXROOT=$config/linux" "$config/launch-args" &&
+	    grep -qxF "GB10_WORK=$config" "$config/launch-args" &&
+	    grep -qxF "BUILDDIR=$config/build" "$config/launch-args" &&
+	    grep -qxF "$config/cuda-launcher" "$config/launch-args"; then
+		echo paths
+	fi
+	mv "$config/new/logs" "$config/first-run" 2>/dev/null
+	mv "$config/cuda-launcher" "$config/disabled-cuda"
+	mv "$config/linux/rl9/usr/bin/vulkaninfo" "$config/disabled-vulkan"
+	sh "$config/recorder" onestart > "$config/console" 2>&1
+	d=$(find "$config/new/logs" -name results.jsonl 2>/dev/null | head -1)
+	if [ -n "$d" ]; then
+		sh "$KIT/summarize.sh" "$d" > "$config/summary"
+		if [ "$?" -eq 3 ] && grep -q '^not-run cuda-smoke' "$config/summary" &&
+		    grep -q '^not-run vulkan' "$config/summary"; then
+			echo incomplete
+		fi
+	fi
+	# Start from a base BE with explicitly required, now missing probe inputs.
+	# Feed the cloned configuration to the real recorder and its summary.
+	for form in file directory; do
+		base=$config/base-$form
+		service=$base/etc/rc.conf.d/prime_import_testboot
+		mkdir -p "${service%/*}"
+		if [ "$form" = directory ]; then
+			mkdir "$service"
+			service=$service/settings
+		fi
+		printf '%s\n' "prime_import_testboot_cudarun=$config/missing-launcher" \
+		    "prime_import_testboot_linuxroot=$config/missing-linuxroot" \
+		    "prime_import_testboot_logroot=$config/results-$form" > "$service"
+		out=$(FAKE_BASE_DIR="$base" run_be "$KIT/make-be.sh" -b base -m "$TMPD/mods" --activate)
+		rc=$?
+		if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -qF "results land in $config/results-$form/prime-import-"; then
+			echo "armed-$form"
+		fi
+		# Keep the base's log and probe fakes, while taking the probe options
+		# and result directory from the configuration in the clone.
+		sed -E '/^[[:space:]]*prime_import_testboot_(logroot|linuxroot|cudarun|work|builddir)=/d
+		    /^load_rc_config[(][)] [{]/a\
+	. "$config/clone-settings"
+		' "$config/rc.subr" > "$config/rc.clone"
+		clone=$TMPD/mnt/etc/rc.conf.d/prime_import_testboot
+		if [ -d "$clone" ]; then
+			cat "$clone"/* > "$config/clone-settings"
+		else
+			cat "$clone" > "$config/clone-settings"
+		fi
+		sed -e 's|"$config/rc.subr"|"$config/rc.clone"|' \
+		    -e 's|/usr/local/share/gpu-test|"$config"/missing-default|g' "$config/recorder" > "$config/clone-recorder"
+		sh "$config/clone-recorder" onestart > "$config/clone-console" 2>&1
+		# Only the directory the clone names counts, not the recorder's own default.
+		d=$(find "$config/results-$form" -name results.jsonl 2>/dev/null | head -1)
+		if [ -n "$d" ]; then
+			sh "$KIT/summarize.sh" "$d" > "$config/clone-summary"
+			if [ "$?" -eq 3 ] && grep -q '^not-run cuda-smoke' "$config/clone-summary" &&
+			    grep -q '^not-run vulkan' "$config/clone-summary"; then
+				echo "incomplete-$form"
+			fi
+		fi
+	done
+	mv "$config/new" "$config/second-run" 2>/dev/null
+	: > "$config/new"
+	if ! sh "$config/recorder" onestart > "$config/console" 2>&1 &&
+	    grep -q 'cannot create' "$config/console" &&
+	    grep -q 'cannot create' "$config/system.log"; then
+		echo diagnostic
+	fi
+) > "$FAKE/rc-config-checks"
+for check in paths incomplete armed-file incomplete-file armed-directory incomplete-directory diagnostic; do
+	grep -qx "$check" "$FAKE/rc-config-checks" &&
+	    ok "(f2) rc settings: $check" || bad "(f2) rc settings: $check"
+done
+
 echo 2 > "$FAKE/refused"
 d=$(rc_run trip "$KIT/prime_import_testboot" "$FAKE/probe-good")
 if [ -n "$d" ] && [ -f "$d/results.jsonl" ]; then
@@ -925,8 +1089,8 @@ _dm=$(sed -n 's/^: "${prime_import_testboot_deadman:=\([0-9]*\)}".*/\1/p' "$KIT/
 _pt=$(sed -n 's/^: "${prime_import_testboot_probe_timeout:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
 _lt=$(sed -n 's/^: "${prime_import_testboot_loop_timeout:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
 _lp=$(sed -n 's/^: "${prime_import_testboot_loops:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
-_cu=$(sed -n 's/.*timeout -k 5 \([0-9]*\) sh \$CUDARUN.*/\1/p' "$KIT/prime_import_testboot")
-_vk=$(sed -n 's/.*timeout -k 5 \([0-9]*\) \$LINUXROOT.*vulkaninfo.*/\1/p' "$KIT/prime_import_testboot")
+_cu=$(sed -nE 's/.*timeout -k 5 ([0-9]+) sh "?\$CUDARUN.*/\1/p' "$KIT/prime_import_testboot")
+_vk=$(sed -nE 's/.*timeout -k 5 ([0-9]+) "?\$(LINUXROOT.*vulkaninfo|VULKANINFO).*/\1/p' "$KIT/prime_import_testboot")
 _worst=$(( (_pt + 5) + _lp * (_lt + 5) + (_pt + 5) + (_cu + 5) + (_vk + 5) ))
 [ -n "$_cu" ] && [ -n "$_vk" ] || bad "(f2) the CUDA and Vulkan timeouts have no -k, or cannot be read from the script"
 if [ -n "$_dm" ] && [ $((_dm * 60)) -gt "$_worst" ]; then
@@ -1060,7 +1224,7 @@ else
 	bad "(guard G4) the real rc script fails the static shutdown guard rule '$_gs_out'"
 fi
 
-# F3: dm_decide is pure; run it over a table of every single failure plus the all-true row.
+# dm_decide is pure; run it over a table of every single failure plus the all-true row.
 # Fields: expected status | uid | autoboot | rc_fast | rc_arg | marker | current BE | refusal text must contain
 dm_table_wrong() {	# dm_table_wrong <rc script>: the numbers of the table rows that give a wrong answer
 	sed -n '/^dm_decide()/,/^}/p' "$1" > "$TMPD/dm-decide.sh"
@@ -1094,9 +1258,9 @@ EOF
 }
 _dtw=$(dm_table_wrong "$KIT/prime_import_testboot")
 if [ -z "$_dtw" ]; then
-	ok "(guard F3) dm_decide: the all-true row returns 0 and each of 10 single-condition failures is refused with its reason"
+	ok "(guard) dm_decide: the all-true row returns 0 and each of 10 single-condition failures is refused with its reason"
 else
-	bad "(guard F3) dm_decide table rows wrong:$_dtw"
+	bad "(guard) dm_decide table rows wrong:$_dtw"
 fi
 for _mv in uid:'s/^	if \[ "\$1" != 0 \]; then$/	if false; then/' \
     autoboot:'s/^	if \[ "\$2" != yes \]; then$/	if [ "$2" = yes ]; then/' \
@@ -1106,11 +1270,11 @@ for _mv in uid:'s/^	if \[ "\$1" != 0 \]; then$/	if false; then/' \
 	_mve=${_mv#*:}
 	sed "$_mve" "$KIT/prime_import_testboot" > "$TMPD/mdm-$_mvn"
 	if cmp -s "$KIT/prime_import_testboot" "$TMPD/mdm-$_mvn"; then
-		bad "(guard F3) mutant $_mvn changed nothing (stale test)"
+		bad "(guard) mutant $_mvn changed nothing (stale test)"
 	elif [ -n "$(dm_table_wrong "$TMPD/mdm-$_mvn")" ]; then
-		ok "(guard F3) control: mutant '$_mvn test removed' is seen as a wrong table row ($(dm_table_wrong "$TMPD/mdm-$_mvn" | tr -d ' ' | cut -c1-1) first)"
+		ok "(guard) control: mutant '$_mvn test removed' is seen as a wrong table row ($(dm_table_wrong "$TMPD/mdm-$_mvn" | tr -d ' ' | cut -c1-1) first)"
 	else
-		bad "(guard F3) mutant $_mvn gave the right table: not seen"
+		bad "(guard) mutant $_mvn gave the right table: not seen"
 	fi
 done
 
@@ -1140,53 +1304,53 @@ elif [ "$G3_SAFE" = 1 ]; then
 	fi
 fi
 
-# F1: at an rc boot (autoboot=yes) a stub override is ignored: the real conditions
+# at an rc boot (autoboot=yes) a stub override is ignored: the real conditions
 # apply and the override program is never called.  Run on the G3 sentinel copy.
 if [ "$(id -u)" = 0 ] || [ "$G3_SAFE" != 1 ]; then
-	bad "(guard F1) needs a non-root user and a proven sentinel copy"
+	bad "(guard) needs a non-root user and a proven sentinel copy"
 else
 	rm -f "$SENT2/hits"
 	d=$(RC_AUTOBOOT=yes rc_run f1boot "$_g3" "$FAKE/probe-good")
 	if [ ! -s "$FAKE/dead-man.log" ] && [ ! -e "$SENT2/hits" ] && [ ! -s "$SENT/hits" ] &&
 	    grep -q '"row":"deadman","result":"fail","detail":"REFUSED: not calling shutdown: uid ' "$d/results.jsonl"; then
-		ok "(guard F1) with autoboot=yes the stub override is ignored: refused (uid), the stub and the real-path sentinel are not called"
+		ok "(guard) with autoboot=yes the stub override is ignored: refused (uid), the stub and the real-path sentinel are not called"
 	else
-		bad "(guard F1) a stub override was honoured at an rc boot: stub log '$(cat "$FAKE/dead-man.log" 2> /dev/null)' rows $(grep '"row":"deadman"' "$d/results.jsonl" 2> /dev/null | head -1)"
+		bad "(guard) a stub override was honoured at an rc boot: stub log '$(cat "$FAKE/dead-man.log" 2> /dev/null)' rows $(grep '"row":"deadman"' "$d/results.jsonl" 2> /dev/null | head -1)"
 	fi
 	rm -f "$SENT2/hits"
 	_mf1=$TMPD/mf1-honour-override
 	sed 's/^	if \[ "\${autoboot:-}" != yes \] &&$/	if true \&\&/' "$_g3" > "$_mf1"
 	if cmp -s "$_g3" "$_mf1"; then
-		bad "(guard F1) mutant honouring the override at boot changed nothing (stale test)"
+		bad "(guard) mutant honouring the override at boot changed nothing (stale test)"
 	else
 		RC_AUTOBOOT=yes rc_run mf1 "$_mf1" "$FAKE/probe-good" > /dev/null
 		if grep -q 'shutdown -r' "$FAKE/dead-man.log" 2> /dev/null; then
-			ok "(guard F1) control: a mutant that honours the override at an rc boot is seen (the stub is called)"
+			ok "(guard) control: a mutant that honours the override at an rc boot is seen (the stub is called)"
 		else
-			bad "(guard F1) the override-at-boot mutant was not seen"
+			bad "(guard) the override-at-boot mutant was not seen"
 		fi
 	fi
 	rm -f "$SENT2/hits"
 fi
 
-# F4: with the lock file present, shutdown is not called at all (the stub log stays empty)
+# with the lock file present, shutdown is not called at all (the stub log stays empty)
 touch "$FAKE/noshutdown"
 d=$(rc_run f4lock "$KIT/prime_import_testboot" "$FAKE/probe-good")
 rm -f "$FAKE/noshutdown"
 if [ ! -s "$FAKE/dead-man.log" ] && grep -q '"row":"deadman","result":"fail","detail":"the dead-man timer was requested but is not pending (the lock file .*shutdown was not called' "$d/results.jsonl"; then
-	ok "(guard F4) with the lock file present shutdown is not called and the deadman row is fail"
+	ok "(guard) with the lock file present shutdown is not called and the deadman row is fail"
 else
-	bad "(guard F4) the lock file case called shutdown or has the wrong row: log '$(cat "$FAKE/dead-man.log" 2> /dev/null)'"
+	bad "(guard) the lock file case called shutdown or has the wrong row: log '$(cat "$FAKE/dead-man.log" 2> /dev/null)'"
 fi
 
 # G5/M1: a bare command must find only the PATH sentinel, and static checks fail.
-# F11: the mutant is never run unless the sentinel dir is first in PATH with an executable shutdown.
+# The mutant is never run unless the sentinel dir is first in PATH with an executable shutdown.
 _m1=$TMPD/m1-bare-shutdown
 sed 's|^	"\$prime_import_testboot_shutdown" -r |	shutdown -r |' "$KIT/prime_import_testboot" > "$_m1"
 if cmp -s "$KIT/prime_import_testboot" "$_m1"; then
 	bad "(guard G5) M1 mutation changed nothing"
 elif [ "${PATH%%:*}" != "$SENT" ] || [ ! -x "$SENT/shutdown" ] || [ -u "$SENT/shutdown" ]; then
-	bad "(guard F11) M1 not run: the PATH sentinel dir is not first in PATH with an executable shutdown"
+	bad "(guard) M1 not run: the PATH sentinel dir is not first in PATH with an executable shutdown"
 else
 	_m1_static=$(guard_static "$_m1")
 	rm -f "$SENT/hits"
@@ -1234,7 +1398,7 @@ else
 	fi
 fi
 
-# G5/M4 (F5): the call rewritten behind an if ! is a bare call.  Never run: only the detector looks at it.
+# G5/M4: the call rewritten behind an if ! is a bare call.  Never run: only the detector looks at it.
 _m4=$TMPD/m4-if-bare
 sed 's|^	"\$prime_import_testboot_shutdown" -r .*$|	if ! shutdown -r "+$prime_import_testboot_deadman" "m"; then :; fi|' "$KIT/prime_import_testboot" > "$_m4"
 if cmp -s "$KIT/prime_import_testboot" "$_m4"; then

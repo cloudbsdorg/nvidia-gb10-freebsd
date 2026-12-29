@@ -26,7 +26,7 @@
 #       NULL): every page managed system RAM -> system-memory policy;
 #       no managed RAM page -> BAR policy; a range mixing RAM and
 #       non-RAM -> refuse the mapping (a BAR attribute on a RAM page is
-#       the Track #1908 hazard);
+#       the Altra cache-attribute hazard);
 #   (e) the nv_memattr_ram() system-RAM policy: CACHED/DEFAULT ->
 #       WRITE_BACK, UNCACHED/WRITECOMBINED -> NORMAL_NC (never DEVICE on
 #       RAM), anything else -> INVALID so os_map_kernel_space() keeps

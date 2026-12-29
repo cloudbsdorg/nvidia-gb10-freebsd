@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # make-be.sh - assemble the one-shot test boot environment for the
-# seat check on the DRM path (Track #2375, nvidia(4) "The DRM path").
+# seat check on the DRM path (nvidia(4) "The DRM path").
 #
 # Usage: make-be.sh -b BASE_BE [-D YYYYMMDD] [-n SEQ] [-m MODDIR] [-u UVM_KO]
 #                   [-V COMMIT] [--dry-run] [--activate]
@@ -24,16 +24,21 @@
 #               refused.  The commit is recorded in the BE and in the run's results (row kit-version).
 #   --dry-run   print every command and change nothing
 #   --activate  finish with `bectl activate -t`.  Without it the BE is left
-#               unactivated: arming a boot is the orchestrator's decision.
+#               unactivated until the operator arms it.
 #
 # The BE is named nvidia-seat-drm-test-<date>-<n>.  Everything that
 # differs from the base BE goes into the clone only; the running system is
 # not touched.  No module is loaded or unloaded and nothing is rebooted.
+# The clone must contain the configured local seat_drm_testboot_user (default
+# gpu-test), an unprivileged member of video. The in-tree runner and its
+# dependencies are staged under /usr/local/share/seat-drm. Set
+# seat_drm_testboot_work to a work directory visible in the clone with prepared
+# headers (or extracted sources). A custom seat_drm_testboot_runscript must
+# already be present in the clone.
 #
 # Environment: GB10_WORK (default $HOME/work/gb10), BECTL (default bectl), SEATDRM_MNT (the mount point of
 # the clone, default $GB10_WORK/tmp/<BE name>.mnt).  Test hooks, honoured only with GB10_TEST_HOOKS=1:
-# (no test hooks beyond SEATDRM_ALLOW_DIRTY) and
-# SEATDRM_ALLOW_DIRTY=1 (skips the committed-kit checks).
+# TESTBOOT_CHROOT (replaces chroot) and SEATDRM_ALLOW_DIRTY=1 (skips the committed-kit checks).
 
 set -eu
 
@@ -42,6 +47,14 @@ LC_ALL=C
 export PATH LC_ALL
 
 KITDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$KITDIR/../.." && pwd)
+KIT_FILES="tests/seat-drm-testboot/make-be.sh tests/seat-drm-testboot/seat_drm_testboot
+tests/seat-drm-testboot/summarize.sh tests/seat-drm-testboot/bare-shutdown-check.sh tests/seat-drm-testboot/KIT-COMMIT"
+RUNNER_ROOT=/usr/local/share/seat-drm
+DEFAULT_RUNNER=$RUNNER_ROOT/tests/seat-drm-host/run.sh
+RUNNER_FILES="SOURCES scripts/lib.sh tests/patch_lib.sh
+patches/freebsd/display/02-modeset-os-layer.diff tests/seat-display-write-host/display_write_probe.c
+tests/seat-drm-host/run.sh tests/seat-drm-host/checks.sh tests/seat-drm-host/sources.sh tests/seat-drm-host/drm_seat_probe.c"
 WORK=${GB10_WORK:-$HOME/work/gb10}
 BECTL=${BECTL:-bectl}
 BASE=
@@ -133,17 +146,16 @@ else
 	elif [ "$_repo" -eq 1 ]; then
 		# every file of the kit that is installed must be tracked: an untracked or ignored kit inside somebody
 		# else's repository is not a committed kit
-		for _kf in make-be.sh seat_drm_testboot summarize.sh bare-shutdown-check.sh KIT-COMMIT; do
-			git -C "$KITDIR" ls-files --error-unmatch -- "$_kf" > /dev/null 2>&1 || {
+		for _kf in $KIT_FILES $RUNNER_FILES; do
+			git -C "$REPO" ls-files --error-unmatch -- "$_kf" > /dev/null 2>&1 || {
 				echo "make-be.sh: $_kf is not tracked by the git repository around it; build from git archive of the reviewed commit" >&2
 				exit 2
 			}
 		done
 		# the content of each installed file is compared with the committed one: assume-unchanged, skip-worktree, ignore
 		# rules and status settings cannot hide a difference from git hash-object
-		_prefix=$(git -C "$KITDIR" rev-parse --show-prefix)
-		for _kf in make-be.sh seat_drm_testboot summarize.sh bare-shutdown-check.sh KIT-COMMIT; do
-			[ "$(git -C "$KITDIR" hash-object -- "$_kf" 2>/dev/null)" = "$(git -C "$KITDIR" rev-parse "HEAD:$_prefix$_kf" 2>/dev/null)" ] || {
+		for _kf in $KIT_FILES $RUNNER_FILES; do
+			[ "$(git -C "$REPO" hash-object -- "$_kf" 2>/dev/null)" = "$(git -C "$REPO" rev-parse "HEAD:$_kf" 2>/dev/null)" ] || {
 				echo "make-be.sh: $_kf differs from the committed one (uncommitted changes); build from git archive of the reviewed commit extracted into a fresh directory" >&2
 				exit 2
 			}
@@ -191,6 +203,10 @@ for f in seat_drm_testboot; do
 	[ -f "$KITDIR/$f" ] || { echo "make-be.sh: missing $KITDIR/$f" >&2; exit 1; }
 done
 
+for f in $RUNNER_FILES; do
+	[ -r "$REPO/$f" ] || { echo "make-be.sh: missing runner file $REPO/$f; extract the full repository archive" >&2; exit 1; }
+done
+
 # The module set: the three modules the DRM seat check lives in.  The probe the rc script runs is built by
 # tests/seat-drm-host/run.sh on the host, from the sources.
 KO_SHA=
@@ -222,6 +238,60 @@ run "$BECTL" create -e "$BASE" "$BE"
 BE_MADE=1
 run mkdir -p "$MNT"
 run "$BECTL" mount "$BE" "$MNT"
+
+# Check the parent shared by the service settings and kld_list before
+# creating it or writing either file.
+if [ "$DRY" -eq 0 ]; then
+	_root=$(realpath "$MNT")
+	case $(realpath "$MNT/etc" 2>/dev/null) in
+	"$_root"/*) ;;
+	*) echo "make-be.sh: the clone's etc directory is unavailable or resolves outside the clone" >&2; exit 1 ;;
+	esac
+	_rc_dir=$MNT/etc/rc.conf.d
+	if [ -e "$_rc_dir" ] || [ -L "$_rc_dir" ]; then
+		case $(realpath "$_rc_dir" 2>/dev/null) in
+		"$_root"/*) ;;
+		*) echo "make-be.sh: $_rc_dir is unavailable or resolves outside the clone" >&2; exit 1 ;;
+		esac
+	fi
+fi
+
+validate_seat_setup() (
+	_seat_runner=$1 _seat_user=$2 _seat_work=$3
+	if [ "$_seat_runner" = "$DEFAULT_RUNNER" ]; then
+		for _seat_file in $RUNNER_FILES; do
+			_dest=$MNT$RUNNER_ROOT/$_seat_file
+			run install -d "$(dirname "$_dest")"
+			run install -m 0444 "$REPO/$_seat_file" "$_dest"
+		done
+		# The recorder also leaves the default work path to the staged runner.
+		unset GB10_WORK
+		set -- --check-only --root "$MNT" -u "$_seat_user"
+		if [ -n "$_seat_work" ]; then
+			set -- "$@" -w "$_seat_work"
+		fi
+		sh "$MNT$_seat_runner" "$@"
+	else
+		sh "$REPO/tests/seat-drm-host/run.sh" --check-only --root "$MNT" --account-only -u "$_seat_user" || exit 1
+		_seat_path=$(realpath "$MNT$_seat_runner" 2>/dev/null) || _seat_path=
+		case $_seat_runner:$_seat_path in
+		/*:"$_root"/*)
+			if [ -f "$_seat_path" ] && [ -r "$_seat_path" ]; then
+				[ -n "$_seat_work" ] || exit 0
+				_work_path=$(realpath "$MNT$_seat_work" 2>/dev/null) || _work_path=
+				case $_seat_work:$_work_path in
+				/*:"$_root"|/*:"$_root"/*)
+					[ ! -d "$_work_path" ] || exit 0 ;;
+				esac
+				echo "make-be.sh: missing work directory $_seat_work in the boot environment" >&2
+				exit 1
+			fi
+			;;
+		esac
+		echo "make-be.sh: missing runner $_seat_runner in the boot environment" >&2
+		exit 1
+	fi
+)
 
 # The clone inherits the base BE's rc.conf and module directory, and this boot
 # must run the kit alone.  Any other *_testboot_enable in it is turned off
@@ -347,20 +417,107 @@ fi
 run install -d "$MNT/usr/local/etc/rc.d"
 run install -m 0555 "$KITDIR/seat_drm_testboot" "$MNT/usr/local/etc/rc.d/seat_drm_testboot"
 if [ "$DRY" -eq 1 ]; then
-	echo "+ write $MNT/etc/rc.conf.d/seat_drm_testboot: seat_drm_testboot_enable=YES"
+	echo "+ stage $DEFAULT_RUNNER and check its prerequisites in the clone, or validate the configured custom runner"
+	echo "+ enable seat_drm_testboot in the clone and check its effective rc settings"
 else
-	mkdir -p "$MNT/etc/rc.conf.d"
-	printf 'seat_drm_testboot_enable="YES"\n' > "$MNT/etc/rc.conf.d/seat_drm_testboot"
+	# Append so existing service settings survive in either rc.conf.d form.
+	_config=$_rc_dir/seat_drm_testboot
+	if [ -d "$_config" ]; then
+		_config=$_config/enable
+	fi
+	case $(realpath "${_config%/*}") in
+	"$_root"/*) ;;
+	*) echo "make-be.sh: $_config resolves outside the clone" >&2; exit 1 ;;
+	esac
+	if [ -L "$_config" ]; then
+		echo "make-be.sh: $_config is a symbolic link" >&2
+		exit 1
+	fi
+
+	# Use the clone's rc.subr and configuration from a clean environment.
+	readback() (
+		_chroot=/usr/sbin/chroot
+		if [ "${GB10_TEST_HOOKS:-0}" = 1 ] && [ -n "${TESTBOOT_CHROOT:-}" ]; then
+			_chroot=$TESTBOOT_CHROOT
+		elif [ ! -c "$MNT/dev/null" ]; then
+			# A mounted BE may have an empty /dev. rc.subr uses /dev/null.
+			[ "$(realpath "$MNT/dev")" = "$_root/dev" ] || exit 1
+			mount -t devfs devfs "$MNT/dev" || exit 1
+			trap 'umount "$MNT/dev" || exit 1' EXIT
+		fi
+		_default_logroot=$(sed -n 's/^: "${seat_drm_testboot_logroot:=\(.*\)}"$/\1/p' "$KITDIR/seat_drm_testboot")
+		_localbase=$(sysctl -n user.localbase 2>/dev/null) || _localbase=/usr/local
+		env -i HOME=/ PATH=/sbin:/bin:/usr/sbin:/usr/bin "$_chroot" "$MNT" /bin/sh -c '
+			_log_default=$1
+			_localbase=$2
+			_runner_default=$3
+			_mode=$4
+			_expected_work=${5-}
+			_expected_user=${6-}
+			_expected_runner=${7-}
+			_boot=faststart
+			set -- "$_boot"
+			autoboot=yes
+			rc_fast=yes
+			. /etc/rc.subr
+			name=seat_drm_testboot
+			rcvar=seat_drm_testboot_enable
+			load_rc_config "$name" >&2
+			_runner=${seat_drm_testboot_runscript:-$_runner_default}
+			_user=${seat_drm_testboot_user:-gpu-test}
+			_work=${seat_drm_testboot_work:-}
+			if [ "$_mode" = inputs ]; then
+				_newline="
+"
+				case $_work$_user$_runner in
+				*"$_newline"*) exit 1 ;;
+				esac
+				printf "%s\n" "$_work" "$_user" "$_runner"
+			else
+				checkyesno "$rcvar" || exit 1
+				if [ "$_work" != "$_expected_work" ] || [ "$_user" != "$_expected_user" ] ||
+				    [ "$_runner" != "$_expected_runner" ]; then
+					echo "make-be.sh: the clone changed the Seat runner settings after enablement" >&2
+					exit 1
+				fi
+				printf "%s\n" "${seat_drm_testboot_logroot:-$_log_default}"
+			fi
+		' sh "$_default_logroot" "$_localbase" "$DEFAULT_RUNNER" "$@"
+	)
+	if ! _inputs=$(readback inputs); then
+		echo "make-be.sh: cannot read the Seat runner settings from the clone" >&2
+		exit 1
+	fi
+	{
+		IFS= read -r _work
+		IFS= read -r _user
+		IFS= read -r _runner
+	} <<EOF
+$_inputs
+EOF
+	validate_seat_setup "$_runner" "$_user" "$_work"
+
+	printf '\nseat_drm_testboot_enable="YES"\n' >> "$_config"
+
 	printf '%s\n' "$COMMIT" > "$MNT/usr/local/etc/seat_drm_testboot.version"
 	printf '%s\n' "$BE" > "$MNT/usr/local/etc/seat_drm_testboot.marker"
 	chmod 0444 "$MNT/usr/local/etc/seat_drm_testboot.marker"
+
+	if ! LOGROOT=$(readback enabled "$_work" "$_user" "$_runner") || [ -z "$LOGROOT" ]; then
+		echo "make-be.sh: cannot verify effective seat_drm_testboot_enable and log root in the clone" >&2
+		exit 1
+	fi
 fi
 
 run "$BECTL" umount "$BE"
 BE_DONE=1
 if [ "$ACTIVATE" -eq 1 ]; then
 	run "$BECTL" activate -t "$BE"
-	echo "armed: $BE boots once; results land in $(sed -n 's/^: "${seat_drm_testboot_logroot:=\(.*\)}"$/\1/p' "$KITDIR/seat_drm_testboot")/seat-drm-<stamp>/"
+	if [ "$DRY" -eq 1 ]; then
+		echo "would arm: $BE boots once; results use the clone's configured log root"
+	else
+		echo "armed: $BE boots once; results land in $LOGROOT/seat-drm-<stamp>/"
+	fi
 else
-	echo "built: $BE (not armed; the orchestrator arms it with a one-shot boot environment activation)"
+	echo "built: $BE (not armed; arm it with a one-shot boot environment activation)"
 fi

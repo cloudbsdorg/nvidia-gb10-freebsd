@@ -114,7 +114,7 @@ trap 'exit 143' TERM
 # is set (case (g) proves it).
 GB10_TEST_HOOKS=1
 export GB10_TEST_HOOKS
-# Pin the aarch64 path so these cases stay valid on amd64 hosts (Track #2475).
+# Pin the aarch64 path so these cases stay valid on amd64 hosts.
 GB10_TEST_ARCH=aarch64
 export GB10_TEST_ARCH
 
@@ -137,7 +137,7 @@ fi
 
 # Fake source checkout: a git repo shaped like ogkm (has src/nvidia), at a
 # known commit. hooksPath is pointed at an empty dir and --no-verify is
-# used so no host git hook (e.g. the commit review gate) fires in tests.
+# used so no host git hook fires in tests.
 SRC="$TESTROOT/sources/$OGKMDIR"
 mkdir -p "$SRC/src/nvidia" "$SRC/src/nvidia-modeset"
 printf 'int dummy(void) { return 0; }\n' > "$SRC/src/nvidia/dummy.c"
@@ -163,7 +163,7 @@ cat >> "$SRC/src/nvidia/Makefile" <<'MKEOF'
 
 .PHONY: clean
 MKEOF
-# The repo's other ogkm patches (the cross-GPU import, Track #2228) patch
+# The repo's other ogkm patches (the cross-GPU import) patch
 # source files that the fake checkout does not have.  Give it, for each, a
 # pre-image rebuilt from the patch itself: the lines each hunk expects, at
 # the line each hunk starts on (filler lines in between; patch(1) ignores a
@@ -173,7 +173,18 @@ EXTRA=
 . "$TESTSDIR/patch_lib.sh"
 for _e in $(series_list "$TESTSDIR/../patches/ogkm"); do
 	[ "$_e" = core/01-build.diff ] && continue
+	# Two series members change disjoint functions of nvkms.c. Keep
+	# the first one's context where the second has only filler.
+	_common=$SRC/src/nvidia-modeset/src/nvkms.c
+	if [ "$_e" = seat/02-display-write.diff ]; then
+		cp "$_common" "$TESTROOT/first"
+	fi
 	EXTRA="$EXTRA $(preimage_from_diff "$TESTSDIR/../patches/ogkm/$_e" "$SRC" | tr '\n' ' ')"
+	if [ "$_e" = seat/02-display-write.diff ]; then
+		awk 'NR == FNR { if ($0 !~ /^\/\* filler /) lines[FNR]=$0; next }
+		    { print (FNR in lines ? lines[FNR] : $0) }' "$_common" "$TESTROOT/first" > "$TESTROOT/merged"
+		mv "$TESTROOT/merged" "$_common"
+	fi
 done
 git -C "$SRC" init -q
 git -C "$SRC" add src/nvidia/dummy.c src/nvidia/Makefile \
@@ -196,7 +207,7 @@ printf 'ogkm_commit %s\n' "0000000000000000000000000000000000000000" \
 # requires before "state done" (pass-3 u09 #2); the second copy, built
 # WITHOUT the flag, is the note-less object case (r) must refuse.
 # -target aarch64-unknown-freebsd is required so this compile succeeds on
-# amd64 hosts too, where the aarch64 path is pinned (Track #2475).
+# amd64 hosts too, where the aarch64 path is pinned.
 printf 'extern int rmcore_missing_1(void);\nint f(void) { return rmcore_missing_1(); }\n' \
 	> "$TESTROOT/fake-kernel.c"
 cc -c -fno-stack-protector -target aarch64-unknown-freebsd \
@@ -287,11 +298,12 @@ fi
 mkdir -p "$TESTROOT/build/tree/nvidia"
 cp "$TESTROOT/fake-os.o" "$TESTROOT/build/tree/nvidia/freebsd_fake.o"
 rc=0
-GB10_WORK="$TESTROOT" SOURCES="$TESTROOT/SOURCES-good" \
+RMCORE_JOBS=1 GB10_WORK="$TESTROOT" SOURCES="$TESTROOT/SOURCES-good" \
 	GMAKE="$TESTROOT/fake-gmake-ok" \
 	sh "$SCRIPT" "$TESTROOT/build/nv-kernel-aarch64.o" "$TESTROOT/log-d" \
 	>"$TESTROOT/out-d" 2>"$TESTROOT/err-d" || rc=$?
 d_ok=1
+grep -qx -- "-j1" "$TESTROOT/gmake-args" || d_ok=0
 [ "$rc" -eq 0 ] || d_ok=0
 [ -f "$TESTROOT/build/nv-kernel-aarch64.o" ] || d_ok=0
 [ -f "$TESTROOT/build/ogkm/.gb10-ogkm" ] || d_ok=0

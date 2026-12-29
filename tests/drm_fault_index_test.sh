@@ -4,13 +4,13 @@
 #
 # drm_fault_index_test.sh - the FreeBSD build of nvidia-drm's GEM fault
 # handlers must map each page of a buffer to its own page and must not panic
-# on a bad index (#2101).
+# on a bad index.
 #
 # linuxkpi's pager passes vmf->pgoff = 0 and the page index in vmf->address
 # (vma->vm_start = 0), and its vmf_insert_pfn() uses the pfn as given.
 # NVIDIA's handlers derive the index from vmf->pgoff and add it to the
 # video-memory pfn only on Linux: on FreeBSD every page of a buffer mapped
-# the first page (amp001, 2026-11-18, DTrace), and the BUG_ON on the wrapped
+# the first page (the Ampere Altra test server, 2026-11-18, DTrace), and the BUG_ON on the wrapped
 # index panicked. What the compiler sees on FreeBSD is the source with
 # NV_LINUX undefined, so unifdef(1) -UNV_LINUX gives exactly that code; each
 # handler's FreeBSD body must then:
@@ -115,7 +115,7 @@ r=$(check "$TREE/$USERM" __nv_drm_gem_user_memory_handle_vma_fault no)
 
 # (e) the video-memory mmap must ask for write-combining on FreeBSD: a
 # write-back attribute on a BAR is cached on arm64 (no MTRRs), so writes
-# never reach video memory (amp001, 2026-11-18).
+# never reach video memory (the Ampere Altra test server, 2026-11-18).
 wc_check() {
 	body "$1" __nv_drm_gem_nvkms_mmap "$TMPD/mmap.c" || { echo "cannot extract __nv_drm_gem_nvkms_mmap"; return; }
 	grep -Eq 'vm_page_prot[[:space:]]*=[[:space:]]*pgprot_writecombine' "$TMPD/mmap.c" \
@@ -131,7 +131,7 @@ r=$(wc_check "$TREE/$NVKMS")
 # (f) the video memory a user maps must have vm_pages: linuxkpi's
 # vmf_insert_pfn() looks the pfn up with PHYS_TO_VM_PAGE() and returns
 # VM_FAULT_SIGBUS when there is none, which the VM turns into a zero-filled
-# RAM page in the mapping (amp001, 2026-11-19, DTrace: every insert returned
+# RAM page in the mapping (the Ampere Altra test server, 2026-11-19, DTrace: every insert returned
 # 2, every fault was satisfied with RAM; the monitor stayed black). A PCIe
 # BAR has vm_pages only while a fictitious range is registered for it. The
 # FreeBSD text must therefore:

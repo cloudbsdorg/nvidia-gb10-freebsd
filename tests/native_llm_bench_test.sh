@@ -110,6 +110,25 @@ run_tool() {
 	RC=$?
 }
 
+# Run the documented default lookup with the fixture helper on PATH.
+setup_case default-helper radeon radeon radeon
+(
+	unset NLB_HW_PREFLIGHT HW_PREFLIGHT
+	PATH="$CASE/bin:$PATH" "$SCRIPT" --gpu "$GPU" --build "$CASE/build" \
+	    --models "$CASE/models" --out "$CASE/out" --icd-dir "$ICD_DIR" \
+	    --medians "$MEDIANS" --dry-run
+) > "$CASE/stdout.json" 2> "$CASE/stderr.txt"
+if [ "$?" -eq 0 ] && python3 -I -c '
+import json, sys
+data = json.load(open(sys.argv[1]))
+steps = [step for step in data["steps"] if step["step"] == "preflight"]
+assert len(steps) == 1 and steps[0]["command"][0] == "hw-preflight"
+' "$CASE/stdout.json"; then
+	ok "default hardware preflight helper runs from PATH without an override"
+else
+	fail "default hardware preflight helper: $(cat "$CASE/stdout.json")"
+fi
+
 basic_result() {
 	# NAME WANT_RC WANT_STATUS [ERROR_SUBSTRING]
 	name=$1 want_rc=$2 want_status=$3 text=${4:-}
@@ -130,6 +149,22 @@ if len(sys.argv) > 3:
 	fi
 	return 0
 }
+
+setup_case missing-helper radeon radeon radeon
+(
+	unset NLB_HW_PREFLIGHT
+	HW_PREFLIGHT="$CASE/missing-helper" "$SCRIPT" --gpu "$GPU" --build "$CASE/build" \
+	    --models "$CASE/models" --out "$CASE/out" --icd-dir "$ICD_DIR" --medians "$MEDIANS"
+) > "$CASE/stdout.json" 2> "$CASE/stderr.txt"
+RC=$?
+if basic_result "missing hardware preflight helper" 3 refused "checks the GPU and driver before benchmarking" &&
+    grep -qF 'HW_PREFLIGHT' "$CASE/stderr.txt" &&
+    grep -qF 'No benchmark was run' "$CASE/stderr.txt" &&
+    [ ! -e "$FAKE_LOG/llama-bench.jsonl" ]; then
+	ok "missing hardware preflight helper explains its purpose and stops the benchmark"
+else
+	fail "missing hardware preflight helper gave the wrong diagnostic or launched a benchmark"
+fi
 
 # a. Native Radeon happy path, both model files and all median arithmetic.
 setup_case a radeon radeon radeon

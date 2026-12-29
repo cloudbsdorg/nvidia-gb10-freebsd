@@ -7,14 +7,13 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# One-shot test-boot recorder for the seat check on the DRM path (Track #2375,
-# man nvidia(4), "The DRM path").  Installed into a test boot environment by
+# One-shot test-boot recorder for the seat check on the DRM path (see nvidia(4), "The DRM path"). Installed into a test boot environment by
 # make-be.sh; it runs once, after the nvidia stack is loaded by kld_list, and
 # records everything under <logroot>/seat-drm-<UTC stamp>/:
 #
 #   results.jsonl   one object per row: {"row","result","detail"}; result is
-#                   pass, fail, info or skip (a skip names why: a missing tool
-#                   is never a pass); the schema is seat-drm-results.schema.json (the probe's own lines: seat-drm-probe.schema.json)
+#                   pass, fail, info, skip, running or not-run (with the missing
+#                   prerequisites named); the schema is seat-drm-results.schema.json (the probe's own lines: seat-drm-probe.schema.json)
 #   host-run.txt    the output of tests/seat-drm-host/run.sh
 #   dmesg*.txt, kldstat.txt, ...
 #
@@ -31,8 +30,8 @@
 # what run.sh does (nothing visible).  Its only restart is the dead-man timer
 # of deadman_arm(), armed at the start and cancelled at the done row.
 # Overrides (rc.conf): seat_drm_testboot_user (the video-group user without a
-# grant, default mlapointe), _runscript (default /usr/local/share/seat-drm/run.sh),
-# _logroot, _log, _deadman (minutes, 60, 0 disables), _lockfile, _timeout
+# grant, default gpu-test), _runscript (default /usr/local/share/seat-drm/tests/seat-drm-host/run.sh),
+# _work, _logroot, _log, _deadman (minutes, 60, 0 disables), _lockfile, _timeout
 # (seconds for the host run, 600).
 
 . /etc/rc.subr
@@ -41,6 +40,8 @@ name=seat_drm_testboot
 rcvar=seat_drm_testboot_enable
 start_cmd=seat_drm_testboot_start
 stop_cmd=:
+
+load_rc_config "$name"
 
 : "${seat_drm_testboot_lockfile:=/var/run/noshutdown}"
 : "${seat_drm_testboot_version:=/usr/local/etc/seat_drm_testboot.version}"
@@ -51,7 +52,7 @@ seat_drm_testboot_real_shutdown=/sbin/shutdown
 : "${seat_drm_testboot_deadman:=60}"	# minutes until the dead-man timer fires; 0 disables.
 # Longer than the bounded worst case of the run, every timeout plus its -k 5:
 
-: "${seat_drm_testboot_logroot:=/home/mlapointe/work/gb10/logs}"
+: "${seat_drm_testboot_logroot:=/var/log/gpu-test/logs}"
 
 : "${seat_drm_testboot_incomplete:=3}"	# run.sh's exit status: none failed, some did not run
 : "${seat_drm_testboot_log:=/var/log/seat-drm-testboot.log}"
@@ -59,9 +60,8 @@ LOGROOT=$seat_drm_testboot_logroot
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$LOGROOT/seat-drm-$STAMP
 LOG=$seat_drm_testboot_log
-U="env HOME=/home/mlapointe USER=mlapointe PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin"
 
-row()	# row <name> <pass|fail|info|skip> <detail>
+row()	# row <name> <pass|fail|info|skip|running|not-run> <detail>
 {
 	printf '{"row":"%s","result":"%s","detail":"%s"}\n' "$1" "$2" \
 	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" >> "$OUT/results.jsonl"
@@ -232,14 +232,19 @@ deadman_cancel()
 	fi
 }
 
-: "${seat_drm_testboot_user:=mlapointe}"
-: "${seat_drm_testboot_runscript:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd/tests/seat-drm-host/run.sh}"
+: "${seat_drm_testboot_user:=gpu-test}"
+default_runner=/usr/local/share/seat-drm/tests/seat-drm-host/run.sh
+: "${seat_drm_testboot_runscript:=$default_runner}"
 : "${seat_drm_testboot_timeout:=600}"
 
 seat_drm_testboot_start()
 {
-	# root writes here: refuse a directory somebody else could have planted
-	mkdir -m 0755 "$OUT" || { echo "cannot create $OUT"; return 1; }
+	# Create the parent, but keep the timestamped directory exclusive.
+	if ! mkdir -p "$LOGROOT" || ! mkdir -m 0755 "$OUT"; then
+		echo "cannot create $OUT" >&2
+		logger -t "$name" -- "cannot create $OUT"
+		return 1
+	fi
 	cd "$OUT" || return 1
 	: > "$OUT/results.jsonl"
 	(
@@ -255,9 +260,23 @@ seat_drm_testboot_start()
 	fi
 	status_before=$(sysctl -n kern.vt.share.status 2>/dev/null || echo none)
 
-	running host-run "the host run is about to start: a panic from here leaves this row last"
-	if [ -f "$seat_drm_testboot_runscript" ] && [ -c /dev/dri/card0 ]; then
-		timeout -k 5 "$seat_drm_testboot_timeout" sh "$seat_drm_testboot_runscript" -u "$seat_drm_testboot_user" > "$OUT/host-run.txt" 2>&1
+	set -- -u "$seat_drm_testboot_user"
+	if [ -n "${seat_drm_testboot_work:-}" ]; then
+		set -- "$@" -w "$seat_drm_testboot_work"
+	fi
+	if [ "$seat_drm_testboot_runscript" = "$default_runner" ]; then
+		unset GB10_WORK
+	fi
+	if [ ! -f "$seat_drm_testboot_runscript" ] || [ ! -r "$seat_drm_testboot_runscript" ]; then
+		row host-run not-run "missing runner $seat_drm_testboot_runscript"
+	elif [ "$seat_drm_testboot_runscript" = "$default_runner" ] &&
+	    ! sh "$seat_drm_testboot_runscript" --check-only "$@" > "$OUT/host-run.txt" 2>&1; then
+		row host-run not-run "$(cat "$OUT/host-run.txt")"
+	elif [ ! -c /dev/dri/card0 ]; then
+		row host-run not-run "no /dev/dri/card0"
+	else
+		running host-run "the host run is about to start: a panic from here leaves this row last"
+		timeout -k 5 "$seat_drm_testboot_timeout" sh "$seat_drm_testboot_runscript" "$@" > "$OUT/host-run.txt" 2>&1
 		rc=$?
 		sed -n 's/^ok   \(.*\)$/\1/p' "$OUT/host-run.txt" | while IFS= read -r line; do row check pass "$line"; done
 		sed -n 's/^FAIL \(.*\)$/\1/p' "$OUT/host-run.txt" | while IFS= read -r line; do row check fail "$line"; done
@@ -271,8 +290,6 @@ seat_drm_testboot_start()
 		else
 			row host-run fail "run.sh exited $rc: $(tail -1 "$OUT/host-run.txt")"
 		fi
-	else
-		row host-run skip "no run.sh at $seat_drm_testboot_runscript or no /dev/dri/card0"
 	fi
 	[ "$(sysctl -n kern.vt.share.status 2>/dev/null || echo none)" = "$status_before" ] \
 	    && row console pass "kern.vt.share.status is what it was before the run" \
@@ -290,5 +307,4 @@ seat_drm_testboot_start()
 	chown -R "$seat_drm_testboot_user" "$OUT" 2>/dev/null
 }
 
-load_rc_config $name
 run_rc_command "$1"

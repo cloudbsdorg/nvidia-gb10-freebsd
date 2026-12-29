@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# native_tools_kit_test.sh - the native-tools test-boot kit (tests/native-tools-testboot/, Track #2362) is sound
+# native_tools_kit_test.sh - the native-tools test-boot kit (tests/native-tools-testboot/) is sound
 # without a boot:
 #   (a) guard_env: a listing with a linux module (linux64, nvidia_linux.ko without linux64, linuxkpi) fails; a
 #       compat.linux that answers fails; a kldstat that failed, printed nothing or lacks kernel or a required file is
@@ -59,7 +59,7 @@ LC_ALL=C
 export PATH LC_ALL
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 KIT=$repo/tests/native-tools-testboot
-. "$repo/tests/libnvrm/board-amp001.env"
+. "$repo/tests/libnvrm/board-altra-rtx5060ti.env"
 WORK=${GB10_WORK:-$repo/work}
 mkdir -p "$WORK/tmp"
 # check-be.sh finds the dataset of the copy-out directory with zfs(8) and refuses a copy-out it cannot place.  On a
@@ -101,7 +101,7 @@ printf '%s\n' "\$*" >> "$T/shutdown-args"
 "$SENT/shutdown-child/shutdown" 300 &
 _child=\$!
 printf '%s\n' "\$_child" >> "$T/shutdown-children"
-# F6: the pid is not printed until the child is a process named shutdown (the fork has exec'd); a bounded poll on ps, no sleep
+# the pid is not printed until the child is a process named shutdown (the fork has exec'd); a bounded poll on ps, no sleep
 _i=0
 while [ "\$(ps -o comm= -p "\$_child" 2> /dev/null | tr -d ' ')" != shutdown ]; do
 	_i=\$((_i + 1))
@@ -147,6 +147,17 @@ SHAFILE=$STAGE/SHA256.txt
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok   $*"; }
 no() { fail=$((fail + 1)); echo "FAIL $*"; }
+
+# The guide should describe the configurable return target and its default.
+normal_default=$(sed -n 's/^NORMAL=//p' "$KIT/make-be.sh")
+if [ -n "$normal_default" ] &&
+    grep -Fq 'normal boot environment selected with `-N`' "$KIT/ROWS.md" &&
+    grep -Fq "(default \`$normal_default\`)" "$KIT/ROWS.md" &&
+    grep -Fq 'Use `-b` to select a different base.' "$KIT/ROWS.md"; then
+	ok "the guide gives the configurable return target, its default and the base selector"
+else
+	no "the guide does not describe the return and base boot environments"
+fi
 skip() { echo "skip $1: $2 not set ($3)"; }
 ok "G1 sentinels are first in PATH and the exported shutdown override is a non-setuid executable stub"
 expect() {	# expect <want status> <got status> <what>
@@ -429,7 +440,7 @@ printf '%s\n' "$_l23u" | grep -q '^drm_unknown|?|unknown|' && ok "guard_rc_offen
 printf '%s\n' "$_l23u" | grep -q '^drm_unknown|drm_unknown_enable|' && no "guard_rc_offenders: the service that cannot be read is reported as a known offender" || ok "guard_rc_offenders: the service that cannot be read is not reported as a known offender"
 # a service whose enable state cannot be read (it has no rcvar: devd starts it per device) and whose modules are
 # known is an offender only when the modules it loads are forbidden: the kit refused a base because of
-# /etc/rc.d/bluetooth, whose modules are ng_bluetooth and friends, and none of them is a driver (Track #2437)
+# /etc/rc.d/bluetooth, whose modules are ng_bluetooth and friends, and none of them is a driver
 mkdir -p "$T/fakeroot-bt/etc/rc.d"
 cat > "$T/fakeroot-bt/etc/rc.d/bluetooth" <<'EOF'
 #!/bin/sh
@@ -584,7 +595,79 @@ SUMM="/usr/local/bin/python3 -I $KIT/summarize.py"
 VALID="/usr/local/bin/python3 -I $repo/tests/libnvrm/schema_validate.py $KIT/native-tools-summary.schema.json"
 rowf() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r[sys.argv[3]] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$1" "$2" "$3" 2> /dev/null; }
 planned=$($SUMM --planned)
-[ "$(echo $planned | wc -w | tr -d ' ')" = 43 ] && ok "summarize --planned lists the 43 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
+# planned_rows FILE: the PLANNED list of summarize.py FILE, read from its source (not by running it), one row per
+# line.  The count the check expects comes from here, so adding a row to the list never leaves a stale number behind.
+# Time: O(size of FILE).  Space: O(rows).
+planned_rows() {
+	/usr/local/bin/python3 -I -c '
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+for node in tree.body:
+    if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["PLANNED"]:
+        print("\n".join(ast.literal_eval(node.value)))
+        break
+else:
+    sys.exit("no PLANNED list in " + sys.argv[1])' "$1"
+}
+# planned_ok FILE OUTPUT: the --planned OUTPUT names every row of FILE's list once, in its order, ending with done.
+# Time: O(rows).  Space: O(rows).
+planned_ok() {
+	_want=$(planned_rows "$1") && [ -n "$_want" ] &&
+	    [ "$(echo $2 | tr ' ' '\n')" = "$_want" ] &&
+	    [ -z "$(echo "$_want" | sort | uniq -d)" ] &&
+	    [ "$(echo "$_want" | tail -n 1)" = done ]
+}
+n_planned=$(planned_rows "$KIT/summarize.py" | wc -l | tr -d ' ')
+# PLANNED holds 44 rows since 5b33dc7 added device-cuda-rows (the old fixed 43 had failed ever since).  A deleted row
+# fails the floor; a new one only raises the count.
+MIN_PLANNED=44
+floor_ok() { [ "$1" -ge "$MIN_PLANNED" ]; }
+floor_ok "$n_planned" && ok "the PLANNED list keeps at least the $MIN_PLANNED rows of the plan" || no "the PLANNED list has $n_planned rows, fewer than the $MIN_PLANNED of the plan"
+planned_ok "$KIT/summarize.py" "$planned" && ok "summarize --planned lists the $n_planned planned rows of its PLANNED list, each once" ||
+	no "summarize --planned lists $(echo $planned | wc -w | tr -d ' ') rows, not the $n_planned of its PLANNED list"
+# The check is not a tautology: --planned output that drops a row, or a list that names one twice, fails it.
+short=$(echo $planned | tr ' ' '\n' | sed '$d' | tr '\n' ' ')
+[ "$short" != "$planned " ] && ok "the shortened --planned output differs from the full one" || no "the shortened --planned output is the full one"
+planned_ok "$KIT/summarize.py" "$short" && no "planned_ok passes an output without the done row" || ok "planned_ok refuses an output that drops a row"
+sed 's/"deadman", /"deadman", "deadman", /' "$KIT/summarize.py" > "$T/summarize-dup.py"
+# The floor refuses a list one row short of it, whatever the list grows to.
+floor_ok "$((MIN_PLANNED - 1))" && no "the floor passes a list one row short of it" || ok "the floor refuses a list one row short of it"
+cmp -s "$KIT/summarize.py" "$T/summarize-dup.py" && no "the sed did not put a row into the list twice" || ok "the sed put a row into the list twice"
+# The output equals the doubled list, so only the uniqueness clause of planned_ok can refuse it.
+dup=$(planned_rows "$T/summarize-dup.py" | tr '\n' ' ')
+planned_ok "$T/summarize-dup.py" "$dup" && no "planned_ok passes a PLANNED list with a row twice" || ok "planned_ok refuses a PLANNED list that names a row twice"
+# the count follows the list: every planned row is named once and is documented in ROWS.md (no fixed number to keep up)
+_pn=$(echo $planned | wc -w | tr -d ' '); _pu=$(printf '%s\n' $planned | sort -u | grep -c .)
+# (a row of a family is documented by its family: hash-nvidia.ko by hash-*, load-nvidia by load-*)
+_pdoc=; for _r in $planned; do grep -qF -- "$_r" "$KIT/ROWS.md" || grep -qF -- "${_r%%-*}-*" "$KIT/ROWS.md" || _pdoc="$_pdoc $_r"; done
+[ "$_pn" -gt 0 ] && [ "$_pn" = "$_pu" ] && [ -z "$_pdoc" ] && ok "summarize --planned lists $_pn planned rows, each once and each in ROWS.md" || no "summarize --planned: $_pn rows, $_pu distinct, not in ROWS.md:${_pdoc:- none}"
+# the MT7925 rows are optional: a run plans them only when its planned-optional.txt (written by the rc one-shot
+# from the rc.conf.d switches make-be.sh -B and -w set) names them.  Without it the plan and the verdict are those of
+# the default plan, including the stream/event/VMM probe.
+FX=$repo/tests/data/native-tools-summary-default
+for _k in pass incomplete; do
+	rm -rf "$T/fx-$_k"; mkdir -p "$T/fx-$_k"; cp "$FX/$_k/results.jsonl" "$T/fx-$_k/"
+	$SUMM "$T/fx-$_k" > /dev/null 2>&1
+	/usr/local/bin/python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); k=("planned","verdict","native_verdict","failed_rows","skipped_rows","native_rows","linuxkpi_rows","counts","rows"); sys.exit(0 if all(a.get(x)==b.get(x) for x in k) else 1)' "$T/fx-$_k/summary.json" "$FX/$_k/summary.json" 2> /dev/null \
+	    && ok "summarize: a run without -B and -w ($_k) has the expected default plan and verdict" || no "summarize: the $_k run without -B and -w differs from the default fixture: $(grep -E '"(verdict|native_verdict)"' "$T/fx-$_k/summary.json" 2> /dev/null | tr -d '\n')"
+	# the committed fixture is a valid schema/1 document, and so is the summary generated from the same results
+	for _f in "committed:$FX/$_k/summary.json" "generated:$T/fx-$_k/summary.json"; do
+		/usr/local/bin/python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "${_f#*:}" > "$T/fx-$_k.l"
+		$VALID "$T/fx-$_k.l" > "$T/fx-$_k.v" 2>&1 && ok "schema: the ${_f%%:*} summary of the default $_k fixture validates" || no "schema: the ${_f%%:*} summary of the default $_k fixture does not validate: $(head -c 200 "$T/fx-$_k.v")"
+	done
+	# schema/1 gained linuxkpi_rows without a new version: a summary written before it existed still validates
+	/usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("linuxkpi_rows"); print(json.dumps(d))' "$T/fx-$_k/summary.json" > "$T/fx-$_k.o"
+	$VALID "$T/fx-$_k.o" > "$T/fx-$_k.v" 2>&1 && ok "schema: a summary of the $_k fixture without linuxkpi_rows (written before the field existed) validates" || no "schema: a summary of the $_k fixture without linuxkpi_rows does not validate: $(head -c 200 "$T/fx-$_k.v")"
+done
+[ "$planned" = "$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"]))' "$FX/pass/summary.json")" ] && ok "summarize --planned is the plan of the default fixture (no optional row)" || no "summarize --planned is not the plan of the default fixture: $planned"
+rm -rf "$T/fx-opt"; mkdir -p "$T/fx-opt"; cp "$FX/pass/results.jsonl" "$T/fx-opt/"; printf 'bt-mt7925\nwifi-mt7925\n' > "$T/fx-opt/planned-optional.txt"
+$SUMM "$T/fx-opt" > /dev/null 2>&1
+_otail=$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"][-4:]))' "$T/fx-opt/summary.json" 2> /dev/null)
+[ "$_otail" = "env-after-delta bt-mt7925 wifi-mt7925 done" ] && ok "summarize: a run with both switches plans bt-mt7925 and wifi-mt7925 after env-after-delta, wifi-mt7925 last before done" || no "summarize: the plan with both switches ends '$_otail'"
+[ "$(rowf "$T/fx-opt/summary.json" wifi-mt7925 status)" = error ] && ok "summarize: a planned optional row the run never wrote (no failure before it) is an error" || no "summarize: the unwritten planned wifi-mt7925 is '$(rowf "$T/fx-opt/summary.json" wifi-mt7925 status)'"
+printf 'bt-mt7925\nfoo-row\n' > "$T/fx-opt/planned-optional.txt"; $SUMM "$T/fx-opt" > /dev/null 2>&1
+[ "$(rowf "$T/fx-opt/summary.json" planned-optional status)" = error ] && ok "summarize: an unknown name in planned-optional.txt is an error, not ignored" || no "summarize: an unknown optional row name was not an error"
+for _r in bt-mt7925 wifi-mt7925; do grep -qF -- "$_r" "$KIT/ROWS.md" || no "ROWS.md does not document the optional row $_r"; done
 mkrun() {	# mkrun <dir> <status of the static rows>
 	mkdir -p "$1"; : > "$1/results.jsonl"
 	for _r in $planned; do
@@ -616,8 +699,21 @@ mkdir -p "$T/r7"; printf '{"row":"deadman","status":"pass","detail":"d"}\n{"row"
 $SUMM "$T/r7" > /dev/null; [ "$(rowf "$T/r7/summary.json" load-nvidia status)" = not-run ] && ok "summarize: after a failed row that is not planned (preloaded), a missing row is not-run" || no "summarize: load-nvidia is $(rowf "$T/r7/summary.json" load-nvidia status) after preloaded failed"
 mkrun "$T/r6" pass; grep -v '"row":"gpu-verify"' "$T/r6/results.jsonl" > "$T/r6/x"; mv "$T/r6/x" "$T/r6/results.jsonl"; $SUMM "$T/r6" > /dev/null; expect 1 $? "summarize: a planned row missing with no earlier failure fails"
 [ "$(rowf "$T/r6/summary.json" gpu-verify status)" = error ] && ok "summarize: the missing row is an error" || no "summarize: the missing row is not an error"
+# wifi-mt7925 runs on LinuxKPI after env-after: its failure fails the run, never the native verdict
+mkrun "$T/r11" pass; printf '{"row":"wifi-mt7925","status":"fail","detail":"scan timed out"}\n' >> "$T/r11/results.jsonl"; $SUMM "$T/r11" > "$T/r11.out"; expect 1 $? "summarize: a failed wifi-mt7925 row fails the run"
+/usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["native_verdict"] == "pass" and d["linuxkpi_rows"] == ["wifi-mt7925"] and "wifi-mt7925" not in d["native_rows"] and "wifi-mt7925" in d["failed_rows"] else 1)' "$T/r11/summary.json" 2> /dev/null \
+    && ok "summarize: wifi-mt7925 is a LinuxKPI row, not a native row: native_verdict stays pass" || no "summarize: the LinuxKPI row counts against the native rows: $(grep -E '"(native_verdict|linuxkpi_rows)"' "$T/r11/summary.json" 2> /dev/null | tr -d '\n')"
+grep -q '^native rows: [0-9]* ran, 0 failed (none)$' "$T/r11.out" && grep -q '^LinuxKPI rows .*wifi-mt7925 (fail)' "$T/r11.out" \
+    && ok "summarize: the text says no native row failed and names wifi-mt7925 only as a failed LinuxKPI row" || no "summarize: the text counts a LinuxKPI failure as native: $(grep -E '^(native rows|LinuxKPI)' "$T/r11.out" | tr '\n' ';')"
+oneline "$T/r11/summary.json" > "$T/r11.l";$VALID "$T/r11.l" > /dev/null 2>&1; expect 0 $? "summarize: summary.json with linuxkpi_rows validates against the schema"
+mkrun "$T/r12" pass; printf '{"row":"bt-mt7925","status":"fail","detail":"inquiry timed out"}\n' >> "$T/r12/results.jsonl"; $SUMM "$T/r12" > /dev/null
+mkrun "$T/r13" pass; printf '{"row":"env-after","status":"fail","detail":"x"}\n' >> "$T/r13/results.jsonl"; printf 'bt-mt7925\nwifi-mt7925\n' > "$T/r13/planned-optional.txt"; $SUMM "$T/r13" > "$T/r13.out"
+# a LinuxKPI row that was not reached is not described as one that was not run natively
+grep '^not run natively:' "$T/r13.out" | grep -q 'wifi-mt7925' && no "summarize: the text says wifi-mt7925 was not run natively: $(grep '^not run natively:' "$T/r13.out")" || ok "summarize: an unreached LinuxKPI row is not listed under not run natively"
+grep -q '^LinuxKPI rows not run: .*wifi-mt7925 (not-run)' "$T/r13.out" && ok "summarize: an unreached wifi-mt7925 is listed under the LinuxKPI rows not run" || no "summarize: no LinuxKPI line for the unreached wifi-mt7925: $(grep -E '^(LinuxKPI|not run)' "$T/r13.out" | tr '\n' ';')"
+grep -q '"native_verdict": "fail"' "$T/r12/summary.json" && ok "summarize: bt-mt7925 is native: its failure fails the native verdict" || no "summarize: a failed bt-mt7925 left the native verdict pass"
 
-# (d2) the S2 memory row of the rc one-shot: the row function itself, driven with a fixture
+# (d2) the memory row of the rc one-shot: the row function itself, driven with a fixture
 sed -n '/^row()/,/^}/p; /^s2_memory_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s2.sh"
 if [ -s "$T/s2.sh" ]; then
 	s2case() {	# s2case <line of results.txt> [content of mem_probe.txt]
@@ -639,20 +735,27 @@ if [ -s "$T/s2.sh" ]; then
 PASS gpu 0 (0000:01:00.0) nothing_left: ok'
 	s2summary
 	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)
-	[ "$_s2s" = pass ] && ok "the S2 memory row: a probe that passed every step is a pass" || no "the S2 memory row: the pass fixture gave $_s2s"
+	[ "$_s2s" = pass ] && ok "the memory row: a probe that passed every step is a pass" || no "the memory row: the pass fixture gave $_s2s"
 	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
-	printf '%s' "$_s2d" | grep -q '2 GPU' && ok "the S2 memory row: the detail counts the GPUs the probe measured" || no "the S2 memory row: the detail does not count the GPUs: $_s2d"
+	printf '%s' "$_s2d" | grep -q '^1 GPU(s):' && ok "the S2 memory row: the detail counts the GPUs the probe measured" || no "the S2 memory row: the detail does not count the GPUs: $_s2d"
+	s2case 'PASS mem_probe: every memory step passed on every GPU' 'PASS gpu 0 (0000:01:00.0) client_open: ok
+PASS gpu 1 (0000:02:00.0) client_open: ok
+PASS gpu 0 (0000:01:00.0) nothing_left: ok
+PASS gpu 1 (0000:02:00.0) nothing_left: ok'
+	s2summary
+	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
+	printf '%s' "$_s2d" | grep -q '^2 GPU(s):' && ok "the S2 memory row counts distinct GPUs" || no "the S2 memory row counted steps: $_s2d"
 	s2case 'FAIL mem_probe exited 3 (nvrm-info/mem_probe.txt)'
 	s2summary
 	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)
-	[ "$_s2s" = fail ] && ok "the S2 memory row: a probe that failed is a fail" || no "the S2 memory row: the fail fixture gave $_s2s"
+	[ "$_s2s" = fail ] && ok "the memory row: a probe that failed is a fail" || no "the memory row: the fail fixture gave $_s2s"
 	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
-	printf '%s' "$_s2d" | grep -q 'FAIL mem_probe exited 3' && ok "the S2 memory row: the detail holds the FAIL line" || no "the S2 memory row: the detail does not hold the FAIL line: $_s2d"
+	printf '%s' "$_s2d" | grep -q 'FAIL mem_probe exited 3' && ok "the memory row: the detail holds the FAIL line" || no "the memory row: the detail does not hold the FAIL line: $_s2d"
 else
-	no "the S2 memory row: the row function of the rc script could not be read"
+	no "the memory row: the row function of the rc script could not be read"
 fi
 
-# (d3) the S3 channel row of the rc one-shot: the row function itself, driven with a fixture
+# (d3) the channel row of the rc one-shot: the row function itself, driven with a fixture
 sed -n '/^row()/,/^}/p; /^s3_channel_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s3.sh"
 if [ -s "$T/s3.sh" ]; then
 	s3case() {	# s3case <line of results.txt> [content of chan_probe.txt]
@@ -676,29 +779,29 @@ PASS gpu 0 (0000:01:00.0) stress: done 100000/100000 in 3 s, every wait returned
 PASS gpu 0 (0000:01:00.0) isolation: the second channel died (state dead, error 31, gp_get 0, gp_put 2, submitted 1, completed 0)'
 	s3summary
 	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
-	[ "$_s3s" = pass ] && ok "the S3 channel row: a probe that passed every step is a pass" || no "the S3 channel row: the pass fixture gave $_s3s"
+	[ "$_s3s" = pass ] && ok "the channel row: a probe that passed every step is a pass" || no "the channel row: the pass fixture gave $_s3s"
 	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
-	printf '%s' "$_s3d" | grep -q 'p50 6000 ns' && ok "the S3 channel row: the detail holds the latency line" || no "the S3 channel row: the detail does not hold the latency line: $_s3d"
-	printf '%s' "$_s3d" | grep -q 'done 100000/100000' && ok "the S3 channel row: the detail holds the stress line" || no "the S3 channel row: the detail does not hold the stress line: $_s3d"
+	printf '%s' "$_s3d" | grep -q 'p50 6000 ns' && ok "the channel row: the detail holds the latency line" || no "the channel row: the detail does not hold the latency line: $_s3d"
+	printf '%s' "$_s3d" | grep -q 'done 100000/100000' && ok "the channel row: the detail holds the stress line" || no "the channel row: the detail does not hold the stress line: $_s3d"
 	# a FAIL line of the probe: the row is a fail and the detail holds it
 	s3case 'FAIL chan_probe exited 1 (nvrm-info/chan_probe.txt)' 'FAIL gpu 0 (0000:01:00.0) release: wait: the channel is dead (state dead, error 31)'
 	s3summary
 	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
-	[ "$_s3s" = fail ] && ok "the S3 channel row: a probe that failed is a fail" || no "the S3 channel row: the fail fixture gave $_s3s"
+	[ "$_s3s" = fail ] && ok "the channel row: a probe that failed is a fail" || no "the channel row: the fail fixture gave $_s3s"
 	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
-	printf '%s' "$_s3d" | grep -q 'FAIL gpu 0' && ok "the S3 channel row: the detail holds the FAIL line" || no "the S3 channel row: the detail does not hold the FAIL line: $_s3d"
+	printf '%s' "$_s3d" | grep -q 'FAIL gpu 0' && ok "the channel row: the detail holds the FAIL line" || no "the channel row: the detail does not hold the FAIL line: $_s3d"
 	# a channel that timed out: the row is a fail and the status is in the detail
 	s3case 'FAIL chan_probe exited 1 (nvrm-info/chan_probe.txt)' 'FAIL gpu 0 (0000:01:00.0) isolation: the second channel is alive (state alive, error 0, gp_get 0, gp_put 2, submitted 1, completed 0)'
 	s3summary
 	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
 	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
-	if [ "$_s3s" = fail ] && printf '%s' "$_s3d" | grep -q 'state alive'; then ok "the S3 channel row: a channel that did not die is a fail and the detail holds its status"
-	else no "the S3 channel row: the timeout fixture gave $_s3s: $_s3d"; fi
+	if [ "$_s3s" = fail ] && printf '%s' "$_s3d" | grep -q 'state alive'; then ok "the channel row: a channel that did not die is a fail and the detail holds its status"
+	else no "the channel row: the timeout fixture gave $_s3s: $_s3d"; fi
 else
-	no "the S3 channel row: the row function of the rc script could not be read"
+	no "the channel row: the row function of the rc script could not be read"
 fi
 
-# (d4) the S4 launch row of the rc one-shot: the row function itself, driven with a fixture
+# (d4) the launch row of the rc one-shot: the row function itself, driven with a fixture
 sed -n '/^row()/,/^}/p; /^s4_launch_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s4.sh"
 if [ -s "$T/s4.sh" ]; then
 	s4case() {	# s4case <line of results.txt> [content of launch_probe.txt]
@@ -722,44 +825,44 @@ PASS gpu 0 (0000:01:00.0 10de:2d04) launch_vid: the program in video memory: the
 INFO gpu 0 (0000:01:00.0 10de:2d04) latency_ns: p50 9000 ns, p99 9400 ns, max 12000 ns (launch, wait and read back)'
 	s4summary
 	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
-	[ "$_s4s" = pass ] && ok "the S4 launch row: a probe that passed every step is a pass" || no "the S4 launch row: the pass fixture gave $_s4s"
+	[ "$_s4s" = pass ] && ok "the launch row: a probe that passed every step is a pass" || no "the launch row: the pass fixture gave $_s4s"
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	printf '%s' "$_s4d" | grep -q 'launch_sys: the program in system memory' && ok "the S4 launch row: the detail holds the launch_sys line" || no "the S4 launch row: the detail does not hold the launch_sys line: $_s4d"
-	printf '%s' "$_s4d" | grep -q 'launch_vid: the program in video memory' && ok "the S4 launch row: the detail holds the launch_vid line" || no "the S4 launch row: the detail does not hold the launch_vid line: $_s4d"
-	printf '%s' "$_s4d" | grep -q 'p50 9000 ns' && ok "the S4 launch row: the detail holds the latency line" || no "the S4 launch row: the detail does not hold the latency line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'launch_sys: the program in system memory' && ok "the launch row: the detail holds the launch_sys line" || no "the launch row: the detail does not hold the launch_sys line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'launch_vid: the program in video memory' && ok "the launch row: the detail holds the launch_vid line" || no "the launch row: the detail does not hold the launch_vid line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'p50 9000 ns' && ok "the launch row: the detail holds the latency line" || no "the launch row: the detail does not hold the latency line: $_s4d"
 	# a FAIL line of the probe: the row is a fail and the detail holds it with its reason
 	s4case 'FAIL launch_probe exited 1 (nvrm-info/launch_probe.txt)' 'FAIL gpu 0 (0000:01:00.0 10de:2d04) launch_sys: the wait for point 1 returned, but the word at 0x1e040 holds 0xdeadbeef, not 0xc0def00d (it was reset to 0xdeadbeef): the kernel ran and wrote nothing, or did not run; state alive, error 0'
 	s4summary
 	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
-	[ "$_s4s" = fail ] && ok "the S4 launch row: a probe that failed is a fail" || no "the S4 launch row: the fail fixture gave $_s4s"
+	[ "$_s4s" = fail ] && ok "the launch row: a probe that failed is a fail" || no "the launch row: the fail fixture gave $_s4s"
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	printf '%s' "$_s4d" | grep -q 'FAIL gpu 0' && printf '%s' "$_s4d" | grep -q 'holds 0xdeadbeef, not 0xc0def00d' && ok "the S4 launch row: the detail holds the FAIL line and its reason" || no "the S4 launch row: the detail does not hold the FAIL line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'FAIL gpu 0' && printf '%s' "$_s4d" | grep -q 'holds 0xdeadbeef, not 0xc0def00d' && ok "the launch row: the detail holds the FAIL line and its reason" || no "the launch row: the detail does not hold the FAIL line: $_s4d"
 	# a probe that did not write its file: the FAIL lines of results.txt are the detail
 	s4case 'FAIL launch_probe: timed out after 120 s'
 	s4summary
 	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	if [ "$_s4s" = fail ] && printf '%s' "$_s4d" | grep -q 'timed out after 120 s'; then ok "the S4 launch row: a probe that timed out is a fail and the detail says so"
-	else no "the S4 launch row: the timeout fixture gave $_s4s: $_s4d"; fi
+	if [ "$_s4s" = fail ] && printf '%s' "$_s4d" | grep -q 'timed out after 120 s'; then ok "the launch row: a probe that timed out is a fail and the detail says so"
+	else no "the launch row: the timeout fixture gave $_s4s: $_s4d"; fi
 	# neither a FAIL line nor a probe file: the row names what is missing
 	s4case 'PASS something else'
 	s4summary
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe.txt missing'; then ok "the S4 launch row: no probe file and no FAIL line is a fail that says the file is missing"
-	else no "the S4 launch row: the missing-file fixture gave: $_s4d"; fi
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe.txt missing'; then ok "the launch row: no probe file and no FAIL line is a fail that says the file is missing"
+	else no "the launch row: the missing-file fixture gave: $_s4d"; fi
 	# the same with a probe file that holds no FAIL line
 	s4case 'PASS something else' 'INFO backend rm, 1 GPU(s)'
 	s4summary
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe did not pass'; then ok "the S4 launch row: a probe file with no FAIL line and no PASS summary is a fail"
-	else no "the S4 launch row: the no-FAIL fixture gave: $_s4d"; fi
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe did not pass'; then ok "the launch row: a probe file with no FAIL line and no PASS summary is a fail"
+	else no "the launch row: the no-FAIL fixture gave: $_s4d"; fi
 	# no results.txt at all
 	s4case ''
 	rm -f "$T/s4/nvrm-info/results.txt"
 	( OUT=$T/s4; . "$T/s4.sh"; s4_launch_row ) > "$T/s4.out" 2>&1
-	grep -q '"row":"nvrm-s4-launch","status":"fail","detail":"launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"' "$T/s4/results.jsonl" && ok "the S4 launch row: no results.txt is a fail that says boot_nvrm_info.sh wrote none" || no "the S4 launch row: no results.txt gave: $(cat "$T/s4/results.jsonl" 2> /dev/null)"
+	grep -q '"row":"nvrm-s4-launch","status":"fail","detail":"launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"' "$T/s4/results.jsonl" && ok "the launch row: no results.txt is a fail that says boot_nvrm_info.sh wrote none" || no "the launch row: no results.txt gave: $(cat "$T/s4/results.jsonl" 2> /dev/null)"
 else
-	no "the S4 launch row: the row function of the rc script could not be read"
+	no "the launch row: the row function of the rc script could not be read"
 fi
 
 # (d5) the cuda-native-launch row of the rc one-shot: cuda_launch_missing, cuda_launch_eval and cuda_launch_row driven
@@ -1051,7 +1154,7 @@ sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q "brand 'Linux'" && ok "guard_nvk_stage: a Linux-branded file is refused" || no "guard_nvk_stage: the Linux file gave $_ns: $_nl"
 
-# (d4) the NVK row of the rc one-shot (Track #2379): the row function itself, driven with a fixture of results.txt
+# (d4) the NVK row of the rc one-shot: the row function itself, driven with a fixture of results.txt
 sed -n '/^row()/,/^}/p; /^nvk_vulkan_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/nvk.sh"
 if [ -s "$T/nvk.sh" ]; then
 	nvkcase() {	# nvkcase <lines of results.txt>
@@ -1157,8 +1260,24 @@ stage_hashes() {
 	done
 }
 mkdir -p "$STAGE"
+stage_missing=
+_tag=$(awk '$1 == "ogkm_tag" { print $2; exit }' "$repo/SOURCES")
+_ogkm=$WORK/sources/open-gpu-kernel-modules-$_tag
+_nt_arch=$(uname -p)
+case $_nt_arch in
+x86_64) _nt_arch=amd64 ;;
+arm64) _nt_arch=aarch64 ;;
+esac
+_core=$WORK/build/nv-kernel-gb10.o
+_modeset=$WORK/build/nv-modeset-kernel-${_nt_arch}.o
+for _input in "$_ogkm" "$_core" "$_modeset"; do
+	[ -e "$_input" ] || stage_missing="$stage_missing $_input"
+done
 if [ -n "${NVNT_STAGE:-}" ]; then
+	stage_missing=
 	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do stage_file "$NVNT_STAGE/$_f"; done
+elif [ -n "$stage_missing" ]; then
+	stage_error="missing$stage_missing"
 else
 	# A prepared build/tree may predate the checkout.  Prepare and build this checkout in scratch instead; only the
 	# expensive, already-built RM core objects and the pinned sources come from GB10_WORK.
@@ -1166,12 +1285,7 @@ else
 	if ! (
 		mkdir -p "$BW/build" "$BW/logs" "$BW/tmp" &&
 		ln -s "$WORK/sources" "$BW/sources" &&
-		_nt_arch=$(uname -p)
-		case $_nt_arch in
-		x86_64) _nt_arch=amd64 ;;
-		arm64) _nt_arch=aarch64 ;;
-		esac
-		cp "$WORK/build/nv-kernel-gb10.o" "$WORK/build/nv-modeset-kernel-${_nt_arch}.o" "$BW/build/" &&
+		cp "$_core" "$_modeset" "$BW/build/" &&
 		stage_step prepare-tree env GB10_WORK="$BW" TMPDIR="$BW/tmp" sh "$repo/scripts/prepare-tree.sh" &&
 		stage_step build-nvidia env -u NV_CORE_LINUX_COMPAT -u NVKMS_CORE_LINUX_COMPAT GB10_WORK="$BW" TMPDIR="$BW/tmp" sh "$repo/scripts/build-shim.sh" &&
 		stage_step build-firmware env GB10_WORK="$BW" TMPDIR="$BW/tmp" sh "$repo/scripts/build-firmware.sh" &&
@@ -1183,24 +1297,18 @@ else
 		stage_file "$BW/build/tree/nvidia-modeset/nvidia-modeset.ko"
 		stage_file "$BW/build/tree/firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko"
 	fi
-	_tag=$(awk '$1 == "ogkm_tag" { print $2; exit }' "$repo/SOURCES")
-	_ogkm=$WORK/sources/open-gpu-kernel-modules-$_tag
-	if [ ! -d "$_ogkm" ]; then
-		stage_error="$stage_error missing:$_ogkm"
+	mkdir -p "$T/obj/lib" "$T/obj/info"
+	if ! stage_step libnvrm-build env MAKEOBJDIR="$T/obj/lib" OGKM="$_ogkm" /usr/bin/make -C "$repo/lib/libnvrm"; then
+		stage_error="$stage_error libnvrm-build-failed"
+	elif ! stage_step nvrm-info-build env MAKEOBJDIR="$T/obj/info" LIBNVRM_OBJ="$T/obj/lib" /usr/bin/make -C "$repo/lib/libnvrm/nvrm-info"; then
+		stage_error="$stage_error nvrm-info-build-failed"
 	else
-		mkdir -p "$T/obj/lib" "$T/obj/info"
-		if ! stage_step libnvrm-build env MAKEOBJDIR="$T/obj/lib" OGKM="$_ogkm" /usr/bin/make -C "$repo/lib/libnvrm"; then
-			stage_error="$stage_error libnvrm-build-failed"
-		elif ! stage_step nvrm-info-build env MAKEOBJDIR="$T/obj/info" LIBNVRM_OBJ="$T/obj/lib" /usr/bin/make -C "$repo/lib/libnvrm/nvrm-info"; then
-			stage_error="$stage_error nvrm-info-build-failed"
-		else
-			stage_file "$T/obj/lib/libnvrm.so.1"
-			stage_file "$T/obj/info/nvrm-info"
-		fi
-		# the probes of the S2 and S3 rows, built against the library that was just built: the same line as the suite's
-		if ! stage_step probes sh "$repo/tests/libnvrm/build-probes.sh" "$T/obj/lib" "$STAGE"; then
-			stage_error="$stage_error probes-build-failed"
-		fi
+		stage_file "$T/obj/lib/libnvrm.so.1"
+		stage_file "$T/obj/info/nvrm-info"
+	fi
+	# the memory and channel probes, built against the library that was just built: the same line as the suite's
+	if ! stage_step probes sh "$repo/tests/libnvrm/build-probes.sh" "$T/obj/lib" "$STAGE"; then
+		stage_error="$stage_error probes-build-failed"
 	fi
 fi
 if [ -z "$stage_error" ]; then
@@ -1216,14 +1324,33 @@ if [ -z "$stage_error" ]; then
 	expect 1 $_sh_s "the stage hash builder fails when sha256 prints nothing"
 	printf '%s\n' "$_sh_msg" | grep -q "sha256 printed nothing for $STAGE/nvidia.ko" && ok "the empty stage hash failure names the file" || no "the empty stage hash failure is not clear: $_sh_msg"
 fi
-if [ -n "$stage_error" ]; then
+if [ -n "$stage_missing" ]; then
+	echo "skipped module stage: missing$stage_missing and NVNT_STAGE not set"
+elif [ -n "$stage_error" ]; then
 	no "the test stage could not be made:$stage_error; provide the pinned sources and built RM cores, or set NVNT_STAGE"
 else
 	mkclone() {
 		rm -rf "$1"; mkdir -p "$1/etc/rc.conf.d" "$1/boot/modules" "$1/boot/kernel" "$1/sbin" "$1/usr/local/etc/rc.d"
+		mkdir -p "$1/etc/rc.d"
+		# Keep the clone small while exercising the host's real dependency graph.
+		if [ ! -d "$T/rc-headers" ]; then
+			mkdir "$T/rc-headers"
+			awk -v out="$T/rc-headers" '/^# (PROVIDE|REQUIRE|BEFORE|KEYWORD):/ {
+				n=split(FILENAME,path,"/"); print > (out "/" path[n])
+			}' /etc/rc.d/*
+			chmod 0755 "$T/rc-headers"/*
+		fi
+		cp "$T/rc-headers"/* "$1/etc/rc.d/"
+		mkdir -p "$1/usr/sbin"
+		cp "$1/etc/rc.d/fsck" "$1/usr/sbin/watchdog"
+		printf 'device sbsa_wdt\noptions KDB\noptions KDB_UNATTENDED\noptions SW_WATCHDOG\n' > "$1/boot/kernel/kernel.conf"
+		printf '/dev/gpt/testswap none swap sw 0 0\n' > "$1/etc/fstab"
 		printf 'hostname="t"\nlinux_enable="YES"\nkld_list="filemon amdgpu /boot/kernel/linux64.ko"\nother_testboot_enable="YES"\ndrm_ready_enable="YES"\ndrm_ready_modules="amdgpu"\ndrm_named_enable="YES"\ncloudbsd_hwprobe_enable="YES"\n' > "$1/etc/rc.conf"
 		printf 'zfs_load="YES"\n' > "$1/boot/loader.conf"
 		printf '#!/bin/sh\nexit 0\n' > "$1/sbin/shutdown"; chmod 0755 "$1/sbin/shutdown"
+		printf '#!/bin/sh\n# init_rc\n' > "$1/sbin/init"
+		cp "$1/sbin/shutdown" "$1/sbin/reboot"
+		chmod 0755 "$1/sbin/init"
 		mkdir -p "$1/usr/local/bin"; printf '#!/bin/sh\n' > "$1/usr/local/bin/python3"; chmod 0755 "$1/usr/local/bin/python3"
 		# the users of the clone: the owner of the run directory must be one of them (the one-shot gives the run to
 		# it with chown(8)), and the one the tests name
@@ -1287,6 +1414,7 @@ EOF
 		# parent, which is what the test checks
 		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" "$@"
 	}
+	. "$KIT/staged-kernel_test.sh"
 	for _opt in u d; do
 		env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-$_opt/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -$_opt "$T/missing-$_opt.ko" > "$T/missing-$_opt.out" 2>&1
 		expect 2 $? "make-be.sh -$_opt: a missing control module is a usage error"
@@ -1344,9 +1472,101 @@ EOF
 		[ $? = 0 ] && [ -e "$T/clone-lz/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] || _lzbad="$_lzbad [control $_o: $(head -c 200 "$T/mb-lz.out")]"
 	done
 	[ -z "$_lzbad" ] && ok "make-be.sh: a number with a leading zero never reaches rc.conf.d (a real clone, a good run's arguments)" || no "make-be.sh: a number with a leading zero was written to rc.conf.d or the run did not stop at the option:$_lzbad"
+	# a stage that carries gb10smmu.ko, on a base with a loader.conf that does not select the in-kernel IOMMU
+	# and has no loader.conf.local and no loader.conf.d (a stock install): the run goes through, and a refusal always
+	# prints its reason.  A dry run once exited 1 with no message after "bectl mount": a status 1
+	# of guard_loader_iommu ("no conflict") captured in an assignment ended the script under set -e.
+	_gs=$T/stage-gb10; rm -rf "$_gs"; mkdir -p "$_gs"; cp "$STAGE"/* "$_gs/"
+	cp "$STAGE/nvidia.ko" "$_gs/gb10smmu.ko"
+	cp "$SHAFILE" "$_gs/SHA256.txt"; printf 'SHA256 (gb10smmu.ko) = %s\n' "$(sha256 -q "$_gs/gb10smmu.ko")" >> "$_gs/SHA256.txt"
+	mkclone "$T/clone-gb/root"; [ ! -e "$T/clone-gb/root/boot/loader.conf.local" ] && [ ! -e "$T/clone-gb/root/boot/loader.conf.d" ] && [ -f "$T/clone-gb/root/boot/loader.conf" ] && ok "the fake base has a loader.conf and neither loader.conf.local nor loader.conf.d" || no "the fake base is not a loader.conf-only base"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-gb/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990114 -m "$_gs" -o "$WORK/logs/native-tools-testboot" > "$T/mb-gb.out" 2>&1; expect 0 $? "make-be.sh: a stage with gb10smmu.ko on a base with only a loader.conf is built: $(tail -c 200 "$T/mb-gb.out")"
+	[ -f "$T/clone-gb/root/boot/modules.nvnative-test/gb10smmu.ko" ] && ok "make-be.sh: gb10smmu.ko is installed into the clone" || no "make-be.sh: gb10smmu.ko is not in the clone"
+	# the mode gb10smmu.ko needs, and a loader.conf with no kenv string over the limit the kernel ignores
+	grep -q '^gb10smmu\.mode="2"$' "$T/clone-gb/root/boot/loader.conf" && ok "make-be.sh: a GB10 stage writes gb10smmu.mode=\"2\" into the loader.conf of the clone" || no "make-be.sh: no gb10smmu.mode=\"2\" in the loader.conf of the clone"
+	_gl=$(guard_kenv_toolong "$T/clone-gb/root/boot/loader.conf"); _gls=$?
+	[ "$_gls" = 1 ] && ok "make-be.sh: no value of the loader.conf of the clone is over 127 bytes (the blocklist is fitted)" || no "make-be.sh: a loader.conf value is too long: $_gl"
+	grep -Eq '^devmatch_blocklist="amdgpu .*linuxkpi' "$T/clone-gb/root/boot/loader.conf" && ok "make-be.sh: the fitted loader blocklist still names amdgpu and linuxkpi" || no "make-be.sh: the fitted loader blocklist lost amdgpu or linuxkpi"
+	_cbgb() { env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$T/clone-gb/root" -U -s "$_gs/SHA256.txt" > "$T/cb-gb.out" 2>&1; }
+	_cbgb; grep -q 'FAIL.*loader files\|FAIL.*gb10smmu.mode' "$T/cb-gb.out" && no "check-be.sh fails the good GB10 clone: $(grep -E 'FAIL.*(loader files|gb10smmu.mode)' "$T/cb-gb.out" | head -2)" || ok "check-be.sh passes the loader files and the mode of the good GB10 clone"
+	cp "$T/clone-gb/root/boot/loader.conf" "$T/loader.conf.good"
+	printf 'devmatch_blocklist="%s"\n' "$(printf 'w%.0s' $(seq 1 130))" >> "$T/clone-gb/root/boot/loader.conf"; _cbgb
+	grep -q 'FAIL.*loader files.*bytes' "$T/cb-gb.out" && ok "check-be.sh: a loader.conf value over 127 bytes fails" || no "check-be.sh: a 130-byte loader.conf value did not fail"
+	grep -v '^gb10smmu\.mode=' "$T/loader.conf.good" > "$T/clone-gb/root/boot/loader.conf"; _cbgb
+	grep -q 'FAIL.*gb10smmu.mode' "$T/cb-gb.out" && ok "check-be.sh: a clone with gb10smmu.ko and no gb10smmu.mode fails" || no "check-be.sh: a GB10 clone without gb10smmu.mode did not fail"
+	cp "$T/loader.conf.good" "$T/clone-gb/root/boot/loader.conf"
+	mkclone "$T/clone-gb2/root";printf 'kernel="kernel.iommu"\n' >> "$T/clone-gb2/root/boot/loader.conf"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-gb2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990115 -m "$_gs" -o "$WORK/logs/native-tools-testboot" > "$T/mb-gb2.out" 2>&1; _gs2=$?
+	[ "$_gs2" != 0 ] && grep -q 'is not known to be free of the in-kernel IOMMU.*kernel.iommu' "$T/mb-gb2.out" && ok "make-be.sh: a base that boots kernel.iommu is refused, with the reason" || no "make-be.sh: kernel.iommu base: exit $_gs2, message '$(tail -c 200 "$T/mb-gb2.out")'"
 	mkclone "$T/clone/root"
+	cat >> "$T/clone/root/etc/fstab" <<'MOUNTS'
+devfs /compat/linux/dev devfs rw,late 0 0
+tmpfs /compat/linux/dev/shm tmpfs rw,late,size=1g,mode=1777 0 0
+fdescfs /compat/linux/dev/fd fdescfs rw,late,linrdlnk 0 0
+linprocfs /compat/linux/proc linprocfs rw,late 0 0
+linsysfs /compat/linux/sys linsysfs rw,late 0 0
+tmpfs /other tmpfs rw,late 0 0
+MOUNTS
 	MB -D 20990102 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" > "$T/mb.out" 2>&1; expect 0 $? "make-be.sh builds the fake clone"
 	R=$T/clone/root
+	# A native boot must skip the whole compatibility mount tree.
+	grep -q '^/dev/gpt/testswap ' "$R/etc/fstab" &&
+	    grep -qx 'tmpfs /other tmpfs rw,late 0 0' "$R/etc/fstab" &&
+	    ! grep -E '^[^#].*/compat/linux/' "$R/etc/fstab" &&
+	    ok "native fstab preserves swap and unrelated late mounts" || no "unsafe native fstab"
+	cp "$R/etc/fstab" "$T/fstab.clean"
+	echo 'linsysfs /elsewhere linsysfs rw,late 0 0' >> "$R/etc/fstab"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/mount.out" 2>&1
+	grep -q '^FAIL unsafe compatibility mount' "$T/mount.out" &&
+	    ok "check-be refuses restored compatibility mounts" || no "check-be missed compatibility mount"
+	mv "$T/fstab.clean" "$R/etc/fstab"
+	# Replace the hardware policy and both absolute commands before running the supervisor as a user.
+	_wrapper=$R/etc/rc.native-test
+	if [ -x "$_wrapper" ] && grep -qx 'init_rc="/etc/rc.native-test"' "$R/boot/loader.conf"; then
+		sed -e 's|/etc/rc |"$T/rc.stub" |' -e 's|/sbin/reboot|"$T/reboot.stub"|g' \
+		    -e 's|/usr/local/share/nvidia-native-tools-test/boot-safety.sh|"$T/policy.stub"|g' \
+		    -e 's/\$PPID/1/g' "$_wrapper" > "$T/supervisor"
+		printf '#!/bin/sh\necho "$*" >> "$T/reboots"\n' > "$T/reboot.stub"
+		chmod +x "$T/reboot.stub"
+		printf '%s\n' 'boot_watchdog_arm() { echo arm >> "$T/order"; }; boot_watchdog_feed_start() { return 0; }' > "$T/policy.stub"
+		echo 'echo rc >> "$T/order"' > "$T/rc.stub"
+		T="$T" sh "$T/supervisor" autoboot
+		[ "$(xargs < "$T/order")" = "arm rc" ] && ok "SBSA before rc" || no "SBSA before rc"
+		: > "$T/order"
+		: > "$T/reboots"
+		T="$T" sh "$T/supervisor" onestart
+		[ ! -s "$T/order" ] && [ ! -s "$T/reboots" ] && ok "no hand-run pat" || no "hand-run pat"
+		echo 'boot_watchdog_arm() { return 1; }; boot_watchdog_feed_start() { return 0; }' > "$T/policy.stub"
+		T="$T" sh "$T/supervisor" autoboot 2>"$T/arm-error"
+		[ ! -s "$T/order" ] && [ "$(cat "$T/reboots")" = -q ] && grep -q 'SBSA' "$T/arm-error" &&
+		    ok "failed SBSA arm skips rc and requests reboot" || no "failed SBSA arm continued"
+		echo 'boot_watchdog_arm() { return 0; }; boot_watchdog_feed_start() { return 0; }' > "$T/policy.stub"
+		for _action in 'exit 0' 'exit 1' 'kill -TERM $$'; do
+			printf '%s\n' '[ "$1" = autoboot ] || exit 1' "$_action" > "$T/rc.stub"
+			: > "$T/reboots"
+			T="$T" sh "$T/supervisor" autoboot
+			case $_action in
+			'exit 0') [ ! -s "$T/reboots" ] ;;
+			*) [ "$(cat "$T/reboots")" = -q ] ;;
+			esac && ok "rc supervisor handles $_action" || no "rc supervisor mishandled $_action"
+		done
+	else
+		no "missing init_rc supervisor"
+	fi
+	echo 'init_rc="/etc/rc"' >> "$R/boot/loader.conf"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/init.out" 2>&1
+	grep -q '^FAIL init_rc' "$T/init.out" && ok "check-be refuses init_rc override" || no "check-be missed init_rc override"
+	sed -i '' '$d' "$R/boot/loader.conf"
+	cp "$R/etc/rc.conf" "$T/valid.rc.conf"
+	echo 'if' >> "$R/etc/rc.conf"
+	chmod u-x "$R/sbin/reboot"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/rc-bad.out" 2>&1
+	grep -q '^FAIL invalid startup shell syntax' "$T/rc-bad.out" &&
+	    ok "check-be refuses malformed rc.conf" || no "check-be missed malformed rc.conf"
+	grep -q '^FAIL init_rc needs' "$T/rc-bad.out" &&
+	    ok "check-be requires reboot" || no "check-be missed disabled reboot"
+	chmod u+x "$R/sbin/reboot"
+	mv "$T/valid.rc.conf" "$R/etc/rc.conf"
 	# G6: the clone's marker names the one-shot BE, is read-only, and is checked by check-be.sh.
 	_marker=$R/usr/local/etc/nvidia_native_tools_testboot.marker
 	[ "$(cat "$_marker" 2> /dev/null)" = nvidia-native-tools-test-20990102-1 ] && [ "$(stat -f %Lp "$_marker" 2> /dev/null)" = 444 ] \
@@ -1356,7 +1576,7 @@ EOF
 	sysrc -f "$R/etc/rc.conf" -n devmatch_blocklist | grep -q 'amdgpu .*linuxkpi' && ok "make-be.sh: devmatch_blocklist is set in rc.conf" || no "make-be.sh: no devmatch_blocklist in rc.conf"
 	grep -q '^devmatch_blocklist=".*amdgpu' "$R/boot/loader.conf" && ok "make-be.sh: devmatch_blocklist kenv in loader.conf" || no "make-be.sh: no devmatch_blocklist kenv"
 	# A module of the clone that depends on the Linux layer must be blocked: devmatch loads a driver of its own when
-	# it sees the device of it (Track #2437: a Wi-Fi card in the host brought if_rtw89.ko, which pulled in
+	# it sees the device of it (a Wi-Fi card in the host brought if_rtw89.ko, which pulled in
 	# linuxkpi_wlan.ko).  The stub of kldxref reads the name of the file it is given.
 	mkdir -p "$T/blkstub"
 	cat > "$T/blkstub/kldxref" <<'EOF'
@@ -1387,7 +1607,9 @@ EOF
 	printf '%s\n' $_blkv | tr ' ' '\n' | sort -u > "$T/blkgot"
 	cmp -s "$T/blkexpect" "$T/blkgot" && ok "make-be.sh: the blocklist is the list of the kit, the entry of the base and the discovered module" || no "make-be.sh: the blocklist is not that list: $(tr '\n' ' ' < "$T/blkgot")"
 	grep -q '^blocked if_rtw89' "$T/mb-blk.out" && ok "make-be.sh: the blocked module is printed" || no "make-be.sh: the blocked module is not printed: $(grep -c '^blocked' "$T/mb-blk.out") blocked lines"
-	grep -q '^devmatch_blocklist=".*if_rtw89' "$_RB/boot/loader.conf" && ok "make-be.sh: the loader.conf kenv names the blocked module" || no "make-be.sh: the loader.conf kenv does not name if_rtw89"
+	case " $_blkv " in *" if_rtw89 "*) ok "make-be.sh: the rc.conf blocklist (not limited in length) names the blocked module" ;; *) no "make-be.sh: the rc.conf blocklist does not name if_rtw89" ;; esac
+	_kv=$(sed -n 's/^devmatch_blocklist="\(.*\)"$/\1/p' "$_RB/boot/loader.conf" | tail -1)
+	[ -n "$_kv" ] && [ "${#_kv}" -le 127 ] && ok "make-be.sh: the loader.conf kenv copy of the blocklist is a kenv string (${#_kv} bytes) of leading words" || no "make-be.sh: the loader.conf kenv copy is ${#_kv} bytes"
 	# make-be.sh -K reads the paths of the NVK build one per line: a file named "*" is that file, never a glob
 	# that expands against the working directory (every file of $T would be listed and installed)
 	mknvk "$T/nvkglob"; cp /bin/sh "$T/nvkglob/*"; chmod u+w "$T/nvkglob/*"
@@ -1470,6 +1692,154 @@ EOF
 	# pass for a work tree installed with NVNT_NO_GIT_CHECK; every other check must
 	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf" ] && ok "check-be.sh: every check but the commit comparison passes on the fake clone ($(grep -c '^ok' "$T/cb.out") ok)" || no "check-be.sh on the fake clone: $_cbf"
+	# WCS.EN is the live driver's hardware enable bit. No host device is touched.
+	(
+		. "$KIT/boot-safety.sh"
+		sysctl() { [ "$*" = "-n dev.sbsa_wdt.wcs" ] && echo "$wcs"; }
+		wcs=1; boot_watchdog_ready || exit 1
+		for wcs in 0 2 unknown ''; do
+			if boot_watchdog_ready; then exit 1; fi
+		done
+		exit 0
+	) && ok "GB10 requires live SBSA WCS.EN" || no "GB10 requires live SBSA WCS.EN"
+	sh "$KIT/recovery_test.sh" "$T" && ok "early wrappers, logged refusals, one shutdown and LOGIN handoff" || no "early wrappers, logged refusals, one shutdown and LOGIN handoff"
+	# the longest first stage the driver accepts, the base of an Altra host, the card programs and the evidence of the card record
+	for _bt in watchdog_plan boot_base ptx_card_row build_manifest compiler_record; do
+		sh "$KIT/${_bt}_test.sh" "$T" > "$T/$_bt.test.out" 2>&1 && ok "${_bt}_test.sh: $(grep -c '^ok' "$T/$_bt.test.out") checks$(grep -q '^skip' "$T/$_bt.test.out" && echo ", part skipped (see the variables at its head)")" || no "${_bt}_test.sh failed: $(grep '^FAIL' "$T/$_bt.test.out" | head -3 | tr '\n' ';')"
+	done
+	# Replace the absolute hardware command before sourcing the functions.
+	sed 's|/usr/sbin/watchdog|fake_watchdog|g' "$KIT/boot-safety.sh" > "$T/policy"
+	(
+		. "$T/policy"
+		boot_timeout_check || exit 1
+		WATCHDOG_SECONDS=$((DEADMAN_MINUTES * 60))
+		! boot_timeout_check
+	) && ok "watchdog exceeds full dead-man budget" || no "watchdog exceeds full dead-man budget"
+	(
+		. "$T/policy"
+		fake_watchdog() { [ "$*" = "-t 2048" ] && [ "$arm" = yes ]; }
+		sysctl() {
+			case "$2" in
+			dev.sbsa_wdt.clk) echo 100000000 ;;
+			dev.sbsa_wdt.wor) echo "$wor" ;;
+			dev.sbsa_wdt.panic_first|dev.sbsa_wdt.wcs) echo 1 ;;
+			*) return 1 ;;
+			esac
+		}
+		arm=yes; wor=219902325556
+		boot_watchdog_arm || exit 1
+		wor=1
+		if boot_watchdog_arm 2>"$T/wor"; then exit 1; fi
+		grep -q 'WOR' "$T/wor" || exit 1
+		arm=no
+		if boot_watchdog_arm 2>"$T/arm"; then exit 1; fi
+		grep -q 'watchdog -t' "$T/arm"
+	) && ok "watchdog arm, failed pat and software fallback logged" || no "watchdog arm, failed pat and software fallback logged"
+	if grep -q '^PANIC_WAIT_SECONDS=' "$KIT/nvidia_native_tools_testboot"; then
+		no "recorder shares panic policy"
+	else
+		ok "recorder shares panic policy"
+	fi
+	# A confirmed early PID and the original start time must survive LOGIN.
+	sed -n '/^deadman_adopt()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/adopt.fn"
+	if (
+		. "$T/adopt.fn"
+		dm_confirm() { [ "$1" = 12345 ] && [ "$2" = 0 ]; }
+		row() { :; }
+		nvidia_native_tools_testboot_deadman=30
+		echo '12345 100 30' > "$T/pending"
+		deadman_adopt "$T/pending" &&
+		    [ "$DM_CHILD:$DM_ARMED_AT:$DM_OK" = 12345:100:1 ] || exit 1
+		echo '12346 100 30' > "$T/pending"
+		deadman_adopt "$T/pending"
+		[ "$DM_OK" = 0 ]
+	); then ok "early PID adoption and stale PID rejection"; else no "early PID adoption and stale PID rejection"; fi
+	# Exercise the actual clone and check the reason, since the commit comparison
+	# also fails on an uncommitted test tree.
+	early=$R/etc/rc.d/nvidia_native_deadman
+	loader=$R/boot/loader.conf
+	early_refusal() {
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/early.out" 2>&1
+		[ "$?" = 1 ] && grep '^FAIL' "$T/early.out" | grep -Fq "$1" &&
+		    ok "early refusal $1" || no "early refusal $1"
+	}
+	grep -q '^ok .*rcorder.*before kld' "$T/cb.out" && ok "early rcorder before kld" || no "early rcorder before kld"
+	grep -q '^ok .*KDB_UNATTENDED=yes SW_WATCHDOG=yes' "$T/cb.out" && ok "early kernel options" || no "early kernel options"
+	[ ! -e "$early" ] || mv "$early" "$T/early.save"
+	early_refusal 'early dead-man executable'
+	if [ -e "$T/early.save" ]; then
+		cp "$T/early.save" "$early"
+		chmod 0644 "$early"
+		early_refusal 'early dead-man executable'
+		sed 's/^# BEFORE:.*/# REQUIRE: LOGIN/' "$T/early.save" > "$early"
+		chmod 0555 "$early"
+		early_refusal 'rcorder'
+		mv -f "$T/early.save" "$early"
+	fi
+	cp "$loader" "$T/safe.loader"
+	for key in debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic kern.panic_reboot_wait_time hint.sbsa_wdt.0.disabled dev.sbsa_wdt.panic_first dumpdev; do
+		grep -v "^$key=" "$T/safe.loader" > "$loader"
+		early_refusal "loader.conf requires $key"
+	done
+	cp "$T/safe.loader" "$loader"
+	if [ -f "$R/etc/sysctl.conf" ]; then mv "$R/etc/sysctl.conf" "$T/sysctl.save"; fi
+	early_refusal 'sysctl.conf requires kern.powercycle_on_panic'
+	[ ! -f "$T/sysctl.save" ] || mv "$T/sysctl.save" "$R/etc/sysctl.conf"
+	echo 'debug.debugger_on_panic="1"' >> "$loader"
+	early_refusal 'loader.conf requires debug.debugger_on_panic'
+	cp "$T/safe.loader" "$loader"
+	cp "$R/etc/rc.conf" "$T/safe.rc"
+	echo 'nvidia_native_tools_testboot_deadman="08"' >> "$R/etc/rc.conf"
+	early_refusal 'dead-man minutes'
+	cp "$T/safe.rc" "$R/etc/rc.conf"
+	echo 'nvidia_native_tools_testboot_deadman="31"' >> "$R/etc/rc.conf"
+	early_refusal 'dead-man minutes'
+	cp "$T/safe.rc" "$R/etc/rc.conf"
+	echo 'watchdogd_enable="YES"' >> "$R/etc/rc.conf"
+	early_refusal 'watchdogd_enable'
+	cp "$T/safe.rc" "$R/etc/rc.conf"
+	echo 'dev.sbsa_wdt.panic_first=0' > "$R/etc/sysctl.conf.local"
+	early_refusal 'sysctl.conf requires dev.sbsa_wdt.panic_first'
+	rm "$R/etc/sysctl.conf.local"
+	echo 'hint.sbsa_wdt.0.disabled="1"' >> "$loader"
+	early_refusal 'loader.conf requires hint.sbsa_wdt.0.disabled=0'
+	cp "$T/safe.loader" "$loader"
+	for option in SW_WATCHDOG sbsa_wdt; do
+		sed -i .save "/$option/d" "$R/boot/kernel/kernel.conf"
+		early_refusal "kernel requires $option"
+		mv "$R/boot/kernel/kernel.conf.save" "$R/boot/kernel/kernel.conf"
+	done
+	sed -i .save '/KDB/d' "$R/boot/kernel/kernel.conf"
+	early_refusal 'kernel requires KDB_UNATTENDED'
+	mv "$R/boot/kernel/kernel.conf.save" "$R/boot/kernel/kernel.conf"
+	sed -i .save 's|gpt/|../|' "$R/etc/fstab"
+	early_refusal 'no early dump device'
+	mv "$R/etc/fstab.save" "$R/etc/fstab"
+	chmod 0644 "$R/usr/sbin/watchdog"
+	early_refusal 'watchdog utility'
+	chmod 0555 "$R/usr/sbin/watchdog"
+	wdrc=$R/etc/rc.d/nvidia_native_watchdog
+	if [ -x "$wdrc" ]; then
+		mv "$wdrc" "$T/wdrc"
+		early_refusal 'watchdog service'
+		sed 's/^# BEFORE:.*/# REQUIRE: LOGIN/' "$T/wdrc" > "$wdrc"
+		chmod 0555 "$wdrc"
+		early_refusal 'rcorder'
+		mv -f "$T/wdrc" "$wdrc"
+	else
+		no "watchdog service and order"
+	fi
+	policy=$R/usr/local/share/nvidia-native-tools-test/boot-safety.sh
+	if [ -f "$policy" ]; then
+		sed -i .save 's/^WATCHDOG_SECONDS=.*/WATCHDOG_SECONDS=1/' "$policy"
+		early_refusal 'watchdog policy'
+		mv "$policy.save" "$policy"
+	else
+		no "watchdog policy"
+	fi
+	sed -i .save '/KDB_UNATTENDED/d' "$R/boot/kernel/kernel.conf"
+	early_refusal 'KDB requires KDB_UNATTENDED'
+	mv "$R/boot/kernel/kernel.conf.save" "$R/boot/kernel/kernel.conf"
 	# the clone holds eight staged files: the hash list counts eight and the probes are two of them
 	grep -q '^ok   the list holds eight entries' "$T/cb.out" && ok "check-be.sh: the hash list of the clone holds eight entries" || no "check-be.sh: the list of the clone does not hold eight entries: $(grep 'entries' "$T/cb.out")"
 	grep -q '^ok   mem_probe is ' "$T/cb.out" && ok "check-be.sh: mem_probe is checked in the clone" || no "check-be.sh: mem_probe is not checked in the clone: $(grep 'mem_probe' "$T/cb.out")"
@@ -1682,7 +2052,7 @@ EOF
 	    || no "check-be.sh: the service that cannot be read is not refused: $(grep '^FAIL' "$T/cb-unknown.out" | head -3)"
 	rm -f "$R/usr/local/etc/rc.d/drm_unknown"
 	# a service whose enable state cannot be read (its script has no rcvar) and whose modules are not forbidden is not
-	# a FAIL: the base of a machine with /etc/rc.d/bluetooth must pass (Track #2437)
+	# a FAIL: the base of a machine with /etc/rc.d/bluetooth must pass
 	cat > "$R/usr/local/etc/rc.d/bluetooth" <<'EOF'
 #!/bin/sh
 # PROVIDE: bluetooth
@@ -1746,10 +2116,10 @@ EOF
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-marker-mutant.out" 2>&1
 	grep -q "^FAIL the marker holds 'wrong-be'" "$T/cb-marker-mutant.out" && ok "G6 control: a wrong marker is seen" || no "G6 control: check-be.sh did not reject the wrong marker"
 	printf 'nvidia-native-tools-test-20990102-1\n' > "$_marker"; chmod 0444 "$_marker"
-	# F1 control: an rc.conf.local that sets the shutdown override is refused by check-be.sh
+	# control: an rc.conf.local that sets the shutdown override is refused by check-be.sh
 	printf 'nvidia_native_tools_testboot_shutdown="/usr/bin/true"\n' > "$R/etc/rc.conf.local"
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-ovr-mutant.out" 2>&1
-	grep -q "^FAIL dead-man: an rc.conf file of the clone sets nvidia_native_tools_testboot_shutdown" "$T/cb-ovr-mutant.out" && ok "F1 control: a shutdown override in rc.conf.local is seen by check-be.sh" || no "F1 control: check-be.sh did not reject the shutdown override"
+	grep -q "^FAIL dead-man: an rc.conf file of the clone sets nvidia_native_tools_testboot_shutdown" "$T/cb-ovr-mutant.out" && ok "control: a shutdown override in rc.conf.local is seen by check-be.sh" || no "control: check-be.sh did not reject the shutdown override"
 	rm -f "$R/etc/rc.conf.local"
 	# G2 (fix 3): the shared detector file is used by BOTH check-be.sh and the host test; a blinded copy makes each miss a planted bare call
 	_rcins=$R/usr/local/etc/rc.d/nvidia_native_tools_testboot
@@ -1833,7 +2203,7 @@ EOF
 	expect 1 $? "make-be.sh refuses a base with a service whose required_modules cannot be read"
 	grep -q 'drm_unknown has a required_modules entry that could not be read' "$T/mb-unknown.out" && ok "make-be.sh: the refusal names the service that cannot be read" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-unknown.out")"
 	# a base with /etc/rc.d/bluetooth is not refused: its enable state cannot be read (the script has no rcvar) but
-	# the modules it loads are none of the drivers the kit refuses (Track #2437)
+	# the modules it loads are none of the drivers the kit refuses
 	mkclone "$T/clone-bt/root"
 	cat > "$T/clone-bt/root/usr/local/etc/rc.d/bluetooth" <<'EOF'
 #!/bin/sh
@@ -1984,8 +2354,8 @@ EOF
 	guard_copyout_dataset /x zroot/bootenv/cloudbsd-rx7600 zroot/bootenv/cloudbsd-rx7600 > /dev/null; expect 1 $? "guard_copyout_dataset: under a boot environment root named bootenv fails"
 	guard_copyout_dataset /x zroot/ROOT zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 1 $? "guard_copyout_dataset: the boot environment root itself fails"
 	guard_copyout_dataset /x tank/ROOT/x zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: another pool's ROOT is not a boot environment"
-	guard_copyout_dataset /x zroot/home/test zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: the home dataset passes"
-	guard_copyout_dataset /x zroot/home/test - > /dev/null; expect 2 $? "guard_copyout_dataset: no bootfs is an error"
+	guard_copyout_dataset /x zroot/'home'/test zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: the home dataset passes"
+	guard_copyout_dataset /x zroot/'home'/test - > /dev/null; expect 2 $? "guard_copyout_dataset: no bootfs is an error"
 	guard_copyout_dataset /x tank/results - zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: a data pool without bootfs passes"
 	guard_copyout_dataset /x tank/ROOT/a zroot/ROOT/b tank/ROOT/c > /dev/null; expect 1 $? "guard_copyout_dataset: under the boot environment root of a second pool fails"
 	mkdir -p "$R/etc/rc.conf.d"; : > "$R/etc/rc.conf.d/linux"
@@ -1996,12 +2366,216 @@ EOF
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb2.out" 2>&1
 	grep -q '^FAIL rc.conf: linux_enable' "$T/cb2.out" && ok "check-be.sh catches linux_enable=YES planted in the clone" || no "check-be.sh misses a planted linux_enable=YES"
 
+	# (e2) the MT7925 rows (; Bluetooth): make-be.sh -B BTDIR and -w WIFIDIR stage and verify, check-be.sh verifies
+	# the clone.  Fixtures only.  The Bluetooth module is a copy of the staged nvidia.ko (a native, LLD-linked module), the
+	# firmware image is stand-in bytes.  The Wi-Fi modules are the mt76 set the Ampere Altra host built (mt76-ko; its GB10TEST build is
+	# byte-identical to the GENERIC one, so no build stamp can tell them apart), checked against a fixture kernel.test of
+	# real files: the kernel, linuxkpi.ko and linuxkpi_wlan.ko of the staged GB10TEST set.  The refusals are a corrupted
+	# copy, a kernel directory without linuxkpi_wlan.ko and a module whose MODULE_DEPEND range on linuxkpi_wlan (2..2) the
+	# exported version 1 does not satisfy (depend_range.py edits the range in a scratch copy's metadata).
+	. "$KIT/guard.sh"
+	# guard_kld_needs reads a dependency range written "(min,max)" and one written "(min..max)": both give the two numbers
+	printf '/x/dep.ko\n  depends on linuxkpi_wlan.1 (2..2)\n  depends on mt76_core.1 (1,3)\n  depends on kernel.1600033 (1600033..1699999)\n' > "$T/needs.in"
+	_gn=$(guard_kld_needs "$T/needs.in" | tr '\n' ';')
+	[ "$_gn" = "dep.ko kernel 1600033 1699999;dep.ko linuxkpi_wlan 2 2;dep.ko mt76_core 1 3;" ] && ok "guard_kld_needs: a range written (2..2) and one written (1,3) give minimum and maximum" || no "guard_kld_needs: the ranges read as: $_gn"
+	# guard_drv_load_sites says clean for the real rc script and for nothing else that does not define both rows
+	[ "$(guard_drv_load_sites "$KIT/nvidia_native_tools_testboot")" = clean ] && ok "guard_drv_load_sites: the real rc script is clean" || no "guard_drv_load_sites: the real rc script gives: $(guard_drv_load_sites "$KIT/nvidia_native_tools_testboot")"
+	printf 'foo()\n{\n\t:\n}\n' > "$T/sites.rc"
+	[ "$(guard_drv_load_sites "$T/sites.rc")" != clean ] && ok "guard_drv_load_sites: a script without the two rows is not clean" || no "guard_drv_load_sites: a script without the two rows is called clean"
+	MT76=${NVNT_MT76:-$HOME/gb10-work/mediatek/mt76-ko}
+	KSRC=${NVNT_KERNEL_TEST:-$HOME/gb10-handoff/GB10TEST/kernel}
+	_bt=$T/btdir; rm -rf "$_bt"; mkdir -p "$_bt"
+	cp "$STAGE/nvidia.ko" "$_bt/ng_ubt.ko"; printf 'stand-in MT7925 Bluetooth firmware\n' > "$_bt/$GUARD_BT_FW_NAME"
+	bt_list() { ( cd "$1" && for _f in ng_ubt.ko "$GUARD_BT_FW_NAME"; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$_f")"; done ) > "$1/SHA256.txt"; }
+	bt_list "$_bt"
+	cat > "$T/depend_range.py" <<'PY'
+# depend_range.py <in.ko> <out.ko> <dependency> <min> <max>: a copy of a module with the version range of one MODULE_DEPEND
+# changed (the struct mod_depend its modmetadata entry points at; aarch64 RELATIVE relocations resolved)
+import struct, sys
+src, dst, dep, lo, hi = sys.argv[1], sys.argv[2], sys.argv[3].encode(), int(sys.argv[4]), int(sys.argv[5])
+b = bytearray(open(src, "rb").read())
+assert b[:4] == b"\x7fELF" and b[4] == 2 and b[5] == 1, "ELF64 LE only"
+shoff, = struct.unpack_from("<Q", b, 0x28); shentsize, shnum, shstrndx = struct.unpack_from("<HHH", b, 0x3a)
+secs = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shentsize) for i in range(shnum)]
+strtab = secs[shstrndx][4]
+name = lambda s: b[strtab + s[0]:b.index(b"\0", strtab + s[0])].decode()
+def off(addr):
+    for s in secs:
+        if s[1] != 8 and s[3] <= addr < s[3] + s[5]:
+            return s[4] + addr - s[3]
+    raise ValueError(hex(addr))
+rel = {}
+for s in secs:
+    if s[1] == 4:
+        for k in range(s[5] // 24):
+            r_off, r_info, r_add = struct.unpack_from("<QQq", b, s[4] + k * 24)
+            if r_info & 0xffffffff == 1027:
+                rel[r_off] = r_add
+ptr = lambda a: rel.get(a, struct.unpack_from("<Q", b, off(a))[0])
+meta = [s for s in secs if name(s) == "set_modmetadata_set"][0]
+hit = 0
+for a in range(meta[3], meta[3] + meta[5], 8):
+    md = ptr(a)
+    if struct.unpack_from("<ii", b, off(md))[1] != 1:
+        continue
+    s = off(ptr(md + 16))
+    if bytes(b[s:b.index(b"\0", s)]) == dep:
+        struct.pack_into("<iii", b, off(ptr(md + 8)), lo, lo, hi); hit += 1
+assert hit, "no MODULE_DEPEND on %s" % dep.decode()
+open(dst, "wb").write(b)
+PY
+	wifi_sums() { ( cd "$1" && for _f in $GUARD_WIFI_KOS; do printf '%s  %s\n' "$(sha256 -q "$_f")" "$_f"; done ) > "$1/$GUARD_WIFI_SUMS"; }
+	_wf=$T/wifidir
+	mk_wifi() { rm -rf "$_wf"; mkdir -p "$_wf"; cp "$MT76/mt76_core.ko" "$MT76/if_mt7925.ko" "$_wf/"; wifi_sums "$_wf"; }
+	_wk=$T/wkernel
+	mk_kernel() {	# mk_kernel <file>...: the fixture kernel.test with these files of the GB10TEST set, and its list
+		rm -rf "$_wk"; mkdir -p "$_wk"; for _f in "$@"; do cp "$KSRC/$_f" "$_wk/"; done
+		for _f in "$@"; do printf 'SHA256 (./kernel/%s) = %s\n' "$_f" "$(sha256 -q "$_wk/$_f")"; done > "$T/wkernel.sha"
+	}
+	fw_clone() {	# fw_clone <clone root>: the firmware of pkg wifi-firmware-mt76-kmod-mt7925 in the base
+		mkdir -p "$1$GUARD_WIFI_FW_DIR"; for _f in $GUARD_WIFI_FW_FILES; do printf 'stand-in %s\n' "$_f" > "$1$GUARD_WIFI_FW_DIR/$_f"; done
+	}
+	MBD() {	# MBD <clone root> <make-be options>
+		_mr=$1; shift
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$_mr" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" \
+		    sh "$KIT/make-be.sh" -D 20990301 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" "$@"
+	}
+	CBD() {	# CBD <clone root> <check-be options>
+		_cr=$1; shift
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_cr" -U -s "$SHAFILE" "$@"
+	}
+	if [ ! -f "$MT76/if_mt7925.ko" ] || [ ! -f "$MT76/mt76_core.ko" ] || [ ! -f "$KSRC/kernel" ] || [ ! -f "$KSRC/linuxkpi_wlan.ko" ]; then
+		no "the mt76 modules ($MT76) or the GB10TEST kernel set ($KSRC) are missing: the Wi-Fi staging cannot be tested; set NVNT_MT76 and NVNT_KERNEL_TEST"
+	else
+		# Bluetooth: the good stage is built and installed as bt/, and the module is blocked in devmatch
+		mkclone "$T/clone-bt/root"
+		MBD "$T/clone-bt/root" -B "$_bt" > "$T/mb-bt.out" 2>&1; expect_msg 0 $? "make-be.sh -B: a native Bluetooth stage is built" "$(tail -c 300 "$T/mb-bt.out")"
+		_cbt=$T/clone-bt/root/boot/modules.nvnative-test/bt
+		[ -f "$_cbt/ng_ubt.ko" ] && [ -f "$_cbt/$GUARD_BT_FW_NAME" ] && cmp -s "$_cbt/SHA256.txt" "$_bt/SHA256.txt" && ok "make-be.sh -B: the module, the firmware image and the list are in bt/" || no "make-be.sh -B: bt/ is not the stage: $(ls "$_cbt" 2>&1 | tr '\n' ' ')"
+		sysrc -f "$T/clone-bt/root/etc/rc.conf" -n devmatch_blocklist | tr ' ' '\n' | grep -qx ng_ubt && ok "make-be.sh -B: devmatch is told not to load the stock ng_ubt" || no "make-be.sh -B: ng_ubt is not in the clone's devmatch_blocklist"
+		_rcdb=$T/clone-bt/root/etc/rc.conf.d/nvidia_native_tools_testboot
+		grep -qx 'nvidia_native_tools_testboot_bt="YES"' "$_rcdb" && ! grep -q '^nvidia_native_tools_testboot_wifi=' "$_rcdb" && ok "make-be.sh -B: rc.conf.d plans bt-mt7925 and not wifi-mt7925" || no "make-be.sh -B: rc.conf.d switches: $(grep -E '_(bt|wifi)=' "$_rcdb" | tr '\n' ' ')"
+		! grep -Eq '^nvidia_native_tools_testboot_(bt|wifi)=' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" && ok "make-be.sh without -B and -w plans neither driver row (no switch in rc.conf.d)" || no "make-be.sh without -B and -w wrote a driver switch"
+		CBD "$T/clone-bt/root" > "$T/cb-bt.out" 2>&1
+		grep -q '^ok   bt/: ' "$T/cb-bt.out" && ! grep -q '^FAIL .*bt/' "$T/cb-bt.out" && ! grep -q '^FAIL other files are staged' "$T/cb-bt.out" && ok "check-be.sh: the Bluetooth stage of the clone passes" || no "check-be.sh: the Bluetooth stage: $(grep -E '^FAIL|bt/' "$T/cb-bt.out" | head -4 | tr '\n' ';')"
+		chmod u+w "$_cbt/ng_ubt.ko"; printf 'x' >> "$_cbt/ng_ubt.ko"
+		CBD "$T/clone-bt/root" > "$T/cb-bt2.out" 2>&1
+		grep -q '^FAIL bt/: .*differs' "$T/cb-bt2.out" && ok "check-be.sh: a changed Bluetooth module in the clone fails" || no "check-be.sh: a changed bt/ng_ubt.ko did not fail: $(grep 'bt/' "$T/cb-bt2.out" | head -2)"
+		grep -v '^nvidia_native_tools_testboot_bt=' "$_rcdb" > "$T/rcdb.n"; cat "$T/rcdb.n" > "$_rcdb"
+		CBD "$T/clone-bt/root" > "$T/cb-bt3.out" 2>&1
+		grep -q '^FAIL bt: .*nvidia_native_tools_testboot_bt' "$T/cb-bt3.out" && ok "check-be.sh: a staged bt/ that rc.conf.d does not plan fails" || no "check-be.sh: bt/ without its switch did not fail: $(grep -E 'bt[:/]' "$T/cb-bt3.out" | head -2)"
+		# refusals: a bad hash, a module that is not native (if_mt7925.ko depends on LinuxKPI), no firmware image
+		cp -R "$_bt" "$T/bt-badhash"; printf 'x' >> "$T/bt-badhash/ng_ubt.ko"
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-badhash" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'ng_ubt.ko differs from the list' "$T/mb-btr.out" && ! grep -q '^+ bectl create' "$T/mb-btr.out" && ok "make-be.sh -B: a module that is not its hash is refused before the clone" || no "make-be.sh -B bad hash: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		rm -rf "$T/bt-linux"; cp -R "$_bt" "$T/bt-linux"; cp "$MT76/if_mt7925.ko" "$T/bt-linux/ng_ubt.ko"; bt_list "$T/bt-linux"
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-linux" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'ng_ubt.ko depends on linuxkpi.*not a FreeBSD-native module' "$T/mb-btr.out" && ok "make-be.sh -B: a module that depends on LinuxKPI (a non-native ELF) is refused" || no "make-be.sh -B non-native: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		rm -rf "$T/bt-nofw"; mkdir "$T/bt-nofw"; cp "$_bt/ng_ubt.ko" "$T/bt-nofw/"; ( cd "$T/bt-nofw" && printf 'SHA256 (ng_ubt.ko) = %s\n' "$(sha256 -q ng_ubt.ko)" > SHA256.txt )
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-nofw" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q "does not list $GUARD_BT_FW_NAME" "$T/mb-btr.out" && ok "make-be.sh -B: a stage without the firmware image is refused" || no "make-be.sh -B no firmware: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		# a stage whose only module is some other native module is no stage: ng_ubt.ko is required
+		rm -rf "$T/bt-foo"; mkdir "$T/bt-foo"; cp "$STAGE/nvidia.ko" "$T/bt-foo/foo.ko"; cp "$_bt/$GUARD_BT_FW_NAME" "$T/bt-foo/"
+		( cd "$T/bt-foo" && for _f in foo.ko "$GUARD_BT_FW_NAME"; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$_f")"; done > SHA256.txt )
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-foo" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'ng_ubt.ko' "$T/mb-btr.out" && ! grep -q '^+ bectl create' "$T/mb-btr.out" && ok "make-be.sh -B: a stage without ng_ubt.ko (another native module only) is refused" || no "make-be.sh -B without ng_ubt.ko: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		# Wi-Fi refusals, each before the clone exists
+		mk_wifi; mk_kernel kernel linuxkpi.ko linuxkpi_wlan.ko
+		chmod u+w "$_wf/if_mt7925.ko"; printf 'x' >> "$_wf/if_mt7925.ko"
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'if_mt7925.ko differs from SHA256SUMS' "$T/mb-wr.out" && ! grep -q '^+ bectl create' "$T/mb-wr.out" && ok "make-be.sh -w: a corrupted module (not its SHA256SUMS line) is refused before the clone" || no "make-be.sh -w bad hash: exit $_s: $(tail -c 200 "$T/mb-wr.out")"
+		mk_wifi; mk_kernel kernel linuxkpi.ko
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'if_mt7925.ko depends on linuxkpi_wlan, which neither .* nor the stage exports' "$T/mb-wr.out" && ok "make-be.sh -w: a dependency missing from kernel.test (linuxkpi_wlan) is refused" || no "make-be.sh -w missing dependency: exit $_s: $(tail -c 300 "$T/mb-wr.out")"
+		mk_wifi; mk_kernel kernel linuxkpi.ko linuxkpi_wlan.ko
+		/usr/local/bin/python3 -I "$T/depend_range.py" "$MT76/if_mt7925.ko" "$_wf/if_mt7925.ko" linuxkpi_wlan 2 2 && wifi_sums "$_wf"
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'if_mt7925.ko depends on linuxkpi_wlan version 2 to 2, and 1 is what is exported' "$T/mb-wr.out" && ok "make-be.sh -w: a MODULE_DEPEND range kernel.test's linuxkpi_wlan does not satisfy is refused" || no "make-be.sh -w version range: exit $_s: $(tail -c 300 "$T/mb-wr.out")"
+		mk_wifi
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q -- '-w needs -k' "$T/mb-wr.out" && ok "make-be.sh -w: without a staged kernel.test (-k) the Wi-Fi stage is refused" || no "make-be.sh -w without -k: exit $_s: $(tail -c 200 "$T/mb-wr.out")"
+		mkclone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q "no $GUARD_WIFI_FW_DIR/WIFI_" "$T/mb-wr.out" && ok "make-be.sh -w: a base without the mt7925 Wi-Fi firmware is refused" || no "make-be.sh -w no firmware: exit $_s: $(tail -c 200 "$T/mb-wr.out")"
+		# the positive control: the same modules against the full fixture kernel.test, and Bluetooth with them
+		mkclone "$T/clone-w/root"; fw_clone "$T/clone-w/root"
+		MBD "$T/clone-w/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" -B "$_bt" > "$T/mb-w.out" 2>&1; expect_msg 0 $? "make-be.sh -w -B: modules whose dependencies kernel.test satisfies are built" "$(tail -c 300 "$T/mb-w.out")"
+		_cwf=$T/clone-w/root/boot/modules.nvnative-test/wifi
+		[ -f "$_cwf/if_mt7925.ko" ] && [ -f "$_cwf/mt76_core.ko" ] && cmp -s "$_cwf/$GUARD_WIFI_SUMS" "$_wf/$GUARD_WIFI_SUMS" && ok "make-be.sh -w: the modules and their list are in wifi/" || no "make-be.sh -w: wifi/ is $(ls "$_cwf" 2>&1 | tr '\n' ' ')"
+		sysrc -f "$T/clone-w/root/etc/rc.conf" -n devmatch_blocklist | tr ' ' '\n' | grep -qx if_mt7925 && ok "make-be.sh -w: devmatch is told not to load if_mt7925 by itself" || no "make-be.sh -w: if_mt7925 is not in the clone's devmatch_blocklist"
+		CBD "$T/clone-w/root" -H "$T/wkernel.sha" > "$T/cb-w.out" 2>&1
+		grep -q '^ok   wifi/: ' "$T/cb-w.out" && grep -q '^ok   bt/: ' "$T/cb-w.out" && ! grep -Eq '^FAIL .*(wifi|bt)/|^FAIL other files are staged|^FAIL order: ' "$T/cb-w.out" && ok "check-be.sh: the Wi-Fi and Bluetooth stages of the clone pass" || no "check-be.sh: the driver stages: $(grep -E '^FAIL' "$T/cb-w.out" | head -4 | tr '\n' ';')"
+		grep -qx 'nvidia_native_tools_testboot_wifi="YES"' "$T/clone-w/root/etc/rc.conf.d/nvidia_native_tools_testboot" && ok "make-be.sh -w: rc.conf.d plans wifi-mt7925" || no "make-be.sh -w: no wifi switch in rc.conf.d"
+		grep -q '^ok   order: env-after .* before bt-mt7925 .* before wifi-mt7925 .* before done' "$T/cb-w.out" && ok "check-be.sh: the driver rows come after env-after, Wi-Fi last" || no "check-be.sh: no order check of the driver rows: $(grep 'order' "$T/cb-w.out" | tr '\n' ';')"
+		# the order check includes env-after-delta: a clone whose rc script records it after wifi-mt7925 fails
+		rm -rf "$T/clone-wo"; mkdir -p "$T/clone-wo"; cp -R "$T/clone-w/root" "$T/clone-wo/root"
+		_orc=$T/clone-wo/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+		sed -e 's/[[:space:]]*# check-be: env-after-delta.*$//' -e 's/^\(.*# check-be: wifi-row\)$/\1\n\t: # check-be: env-after-delta/' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+		grep -c 'check-be: env-after-delta' "$_orc" | grep -qx 1 || no "control: the mutant rc script has no moved env-after-delta marker"
+		CBD "$T/clone-wo/root" -H "$T/wkernel.sha" > "$T/cb-wo.out" 2>&1
+		grep -q '^FAIL order: ' "$T/cb-wo.out" && ok "check-be.sh: env-after-delta recorded after wifi-mt7925 fails the order check" || no "check-be.sh: the order check ignores env-after-delta: $(grep 'order' "$T/cb-wo.out" | tr '\n' ';')"
+		# drv_load belongs to bt_row and wifi_row: a call anywhere else (a LinuxKPI load before the native rows) fails the clone
+		rm -rf "$T/clone-wd"; mkdir -p "$T/clone-wd"; cp -R "$T/clone-w/root" "$T/clone-wd/root"
+		_orc=$T/clone-wd/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+		sed -e '/# check-be: env-after (the next line)/i\
+	drv_load x linuxkpi_wlan' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+		grep -q '^	drv_load x linuxkpi_wlan$' "$_orc" || no "control: the mutant rc script has no planted drv_load"
+		CBD "$T/clone-wd/root" -H "$T/wkernel.sha" > "$T/cb-wd.out" 2>&1
+		grep -q '^FAIL .*drv_load' "$T/cb-wd.out" && ok "check-be.sh: a drv_load outside bt_row and wifi_row fails the clone" || no "check-be.sh: a planted drv_load before env-after passes: $(grep -c '^ok' "$T/cb-wd.out") ok lines, FAIL lines: $(grep '^FAIL' "$T/cb-wd.out" | head -2 | tr '\n' ';')"
+		# the same call inside a function written on one line, right after wifi_row, is not taken for wifi_row's
+		rm -rf "$T/clone-wl"; mkdir -p "$T/clone-wl"; cp -R "$T/clone-w/root" "$T/clone-wl/root"
+		_orc=$T/clone-wl/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+		sed -e '/^# --- end of the MT7925 rows/i\
+late() { drv_load x linuxkpi_wlan; }' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+		grep -q '^late() { drv_load x linuxkpi_wlan; }$' "$_orc" || no "control: the mutant rc script has no planted one-line function"
+		CBD "$T/clone-wl/root" -H "$T/wkernel.sha" > "$T/cb-wl.out" 2>&1
+		grep -q '^FAIL .*drv_load.*call outside bt_row and wifi_row' "$T/cb-wl.out" && ok "check-be.sh: a drv_load in a one-line function after wifi_row fails the clone" || no "check-be.sh: a drv_load in a one-line function passes: $(grep -E 'drv_load' "$T/cb-wl.out" | head -2 | tr '\n' ';')"
+		# and so are a bare call after wifi_row's closing brace, and a call after a one-line function of an allowed name
+		for _m in 'drv_load x linuxkpi_wlan' 'bt_row() { :; }; drv_load x linuxkpi_wlan'; do
+			rm -rf "$T/clone-wm"; mkdir -p "$T/clone-wm"; cp -R "$T/clone-w/root" "$T/clone-wm/root"
+			_orc=$T/clone-wm/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+			awk -v m="$_m" '/^# --- end of the MT7925 rows/ { print m } { print }' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+			CBD "$T/clone-wm/root" -H "$T/wkernel.sha" > "$T/cb-wm.out" 2>&1
+			grep -q '^FAIL .*drv_load.*call outside bt_row and wifi_row' "$T/cb-wm.out" && ok "check-be.sh: a drv_load at top level after wifi_row fails the clone ($_m)" || no "check-be.sh: a planted top-level drv_load passes ($_m): $(grep -E 'drv_load' "$T/cb-wm.out" | head -2 | tr '\n' ';')"
+		done
+		# the check does not depend on the layout: a call after the closing brace of wifi_row on its line, a closing brace that is
+		# indented and a definition that is indented are each refused (a layout the check cannot classify fails, it is never passed)
+		for _t in 'brace-call' 'indent-brace' 'indent-brace-stray' 'indent-def' 'brace-comment'; do
+			rm -rf "$T/clone-wm"; mkdir -p "$T/clone-wm"; cp -R "$T/clone-w/root" "$T/clone-wm/root"
+			_orc=$T/clone-wm/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+			case $_t in
+			brace-call) _want='definition starts before the closing brace of wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "}; drv_load x linuxkpi_wlan"; w = 0; next } { print }' ;;
+			indent-brace) _want='definition starts before the closing brace of wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "\t}"; print "drv_load x linuxkpi_wlan"; w = 0; next } { print }' ;;
+			indent-brace-stray) _want='an indented closing brace inside wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "\t}"; print "drv_load x linuxkpi_wlan"; print "}"; w = 0; next } { print }' ;;
+			indent-def) _want='wifi_row() is defined 0 times' _aw='/^wifi_row\(\)$/ { print "  wifi_row()"; next } { print }' ;;
+			brace-comment) _want='definition starts before the closing brace of wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "} # drv_load x linuxkpi_wlan"; print "drv_load y linuxkpi_wlan"; w = 0; next } { print }' ;;
+			esac
+			awk "$_aw" "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+			CBD "$T/clone-wm/root" -H "$T/wkernel.sha" > "$T/cb-wm.out" 2>&1
+			grep -q "^FAIL drv_load layout or call outside bt_row and wifi_row (line, what): .*$_want" "$T/cb-wm.out" && ok "check-be.sh: a drv_load layout of kind $_t fails the clone" || no "check-be.sh: a drv_load layout of kind $_t passes: $(grep -E 'drv_load' "$T/cb-wm.out" | head -2 | tr '\n' ';')"
+		done
+		grep -q '^ok   .*drv_load' "$T/cb-w.out" && ok "check-be.sh: the real rc script calls drv_load only in bt_row and wifi_row" || no "check-be.sh: no drv_load ok line for the real rc script: $(grep drv_load "$T/cb-w.out" | head -2)"
+		_kwl=$T/clone-w/root/boot/kernel.test/linuxkpi_wlan.ko; cp "$_kwl" "$T/lkpi-wlan.keep"; chmod u+w "$T/clone-w/root/boot/kernel.test"; rm -f "$_kwl"
+		CBD "$T/clone-w/root" -H "$T/wkernel.sha" > "$T/cb-w2.out" 2>&1
+		grep -q '^FAIL wifi/: .*depends on linuxkpi_wlan, which neither' "$T/cb-w2.out" && ok "check-be.sh: a clone whose kernel.test lacks linuxkpi_wlan fails the Wi-Fi stage" || no "check-be.sh: a kernel.test without linuxkpi_wlan did not fail the Wi-Fi stage: $(grep 'wifi/' "$T/cb-w2.out" | head -2)"
+		cp "$T/lkpi-wlan.keep" "$_kwl"
+		rm "$T/clone-w/root$GUARD_WIFI_FW_DIR/WIFI_RAM_CODE_MT7925_1_1.bin"
+		CBD "$T/clone-w/root" -H "$T/wkernel.sha" > "$T/cb-w3.out" 2>&1
+		grep -q '^FAIL wifi: .*WIFI_RAM_CODE_MT7925_1_1.bin' "$T/cb-w3.out" && ok "check-be.sh: a clone without the Wi-Fi firmware fails" || no "check-be.sh: a missing Wi-Fi firmware did not fail: $(grep -i 'firmware' "$T/cb-w3.out" | head -2)"
+		# without -B and -w nothing of either is required, and check-be says so
+		grep -q '^ok   bt/ is not staged' "$T/cb-gb.out" && grep -q '^ok   wifi/ is not staged' "$T/cb-gb.out" && ok "check-be.sh: a clone without -B and -w passes without the driver stages" || no "check-be.sh: a clone without driver stages: $(grep -E 'bt/|wifi/' "$T/cb-gb.out" | head -2 | tr '\n' ';')"
+	fi
+
 	# (f) the rc one-shot, foreground, stubbed system commands
 	S=$T/stubs; mkdir -p "$S" "$T/dev" "$T/kitroot/static-rows" "$T/mods" "$T/copyout"
 	ln -s /dev/null "$T/dev/nvidia1"; ln -s /dev/null "$T/dev/nvidiactl"; ln -s /dev/null "$T/dev/nvidia-modeset"
 	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do cp "$STAGE/$_f" "$T/mods/"; done
 	cp "$SHAFILE" "$T/kitroot/SHA256.txt"
-	for _f in guard.sh summarize.py gpu-detect.sh; do cp "$KIT/$_f" "$T/kitroot/"; done
+	for _f in boot-safety.sh guard.sh summarize.py gpu-detect.sh; do cp "$KIT/$_f" "$T/kitroot/"; done
 	mkdir -p "$T/kitroot/repo"; ( cd "$repo" && tar -cf - tests/libnvrm SOURCES lib/libnvrm/schema ) | tar -xf - -C "$T/kitroot/repo"
 	cp "$R"/usr/local/share/nvidia-native-tools-test/static-rows/* "$T/kitroot/static-rows/"
 	echo > "$T/loaded"
@@ -2025,7 +2599,7 @@ EOF
 #!/bin/sh
 case "$*" in
 "compat.linux") echo "sysctl: unknown oid 'compat.linux'" >&2; exit 1 ;;
-"-n kern.panic_reboot_wait_time debug.debugger_on_panic") printf '5\n0\n' ;;
+"-n kern.panic_reboot_wait_time debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic") printf '5\n0\n1\n1\n' ;;
 "-n dev.nvidia.1.%parent") echo vgapci1 ;;
 "-n dev.vgapci.1.%location") echo "slot=1 function=0 dbsf=pci13:1:0:0" ;;
 "-n kern.bootfile") echo /boot/kernel/kernel ;;
@@ -2138,6 +2712,217 @@ newline"
 			no "rc one-shot: there is no kernel log of the run"
 		fi
 	fi
+	# (f2,) without -B and -w the one-shot plans neither driver row: no row, no planned-optional entry, and the
+	# summary plans the default rows
+	if [ -n "$RUN" ]; then
+		grep -Eq '"row":"(bt|wifi)-mt7925"' "$RUN/results.jsonl" && no "rc one-shot: without -B and -w a driver row was written: $(grep -E '"row":"(bt|wifi)-mt7925"' "$RUN/results.jsonl" | head -1)" || ok "rc one-shot: without -B and -w no driver row is written"
+		[ ! -s "$RUN/planned-optional.txt" ] && ok "rc one-shot: without -B and -w no optional row is planned" || no "rc one-shot: planned-optional.txt holds: $(tr '\n' ' ' < "$RUN/planned-optional.txt")"
+		[ "$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"]))' "$RUN/summary.json" 2> /dev/null)" = "$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"]))' "$FX/pass/summary.json")" ] \
+		    && ok "rc one-shot: without -B and -w the summary plans the default rows" || no "rc one-shot: without -B and -w the plan differs from the default fixture"
+	fi
+	# (f3,) the two driver rows with bt/ and wifi/ staged and both switches on, run with stubs that keep every load in a
+	# file: no module is loaded on this host.  Each stub that does something a panic could follow records the last line of
+	# results.jsonl at the moment it is called, so the test sees that a running row was written before every risky step.
+	# bt-mt7925 proves what is meant to do: with its ng_ubt loaded, 13d3:3630 stays unattached (it is on the ignore
+	# list until a MediaTek firmware loader exists), no HCI_Reset 0x0c line appears, and the ugen device stays listed.
+	if [ -f "$T/wifidir/if_mt7925.ko" ] && [ -f "$T/wkernel/linuxkpi_wlan.ko" ]; then
+		# the running kernel's directory (kern.bootfile) is the fixture kernel.test: the GB10TEST kernel, linuxkpi.ko, linuxkpi_wlan.ko
+		_dk=$T/drvkernel; rm -rf "$_dk"; cp -R "$T/wkernel" "$_dk"
+		_dm=$T/mods-drv; rm -rf "$_dm"; cp -R "$T/mods" "$_dm"; cp -R "$T/btdir" "$_dm/bt"; cp -R "$T/wifidir" "$_dm/wifi"
+		rm -rf "$T/fwroot"; fw_clone "$T/fwroot"
+		_ds=$T/drv-stubs; rm -rf "$_ds"; mkdir -p "$_ds"
+		# the last record of the run, and whether env-after was written, when a stub is called
+		_lastrec='_r=$(ls -d "$DRV_WORK"/2* 2> /dev/null | tail -1); _l=$(tail -1 "$_r/results.jsonl" 2> /dev/null); _e=$(grep -c "\"row\":\"env-after\"" "$_r/results.jsonl" 2> /dev/null)'
+		cat > "$_ds/kldload" <<EOF
+#!/bin/sh
+$_lastrec
+echo "kldload \$* | envafter=\$_e | \$_l" >> "$T/drv-calls"
+case "\${DRV_HANG:-}:\$1" in btload:*ng_ubt*) exec sleep 60 ;; esac
+# linuxkpi_wlan declares a dependency on linuxkpi: the kernel loads it first, on its own
+case "\$1" in *linuxkpi_wlan*) grep -qx linuxkpi "$T/loaded" || echo linuxkpi >> "$T/loaded" ;; esac
+_b=\${1##*/}; echo "\${_b%.ko}" >> "$T/loaded"
+EOF
+		cat > "$_ds/kldunload" <<EOF
+#!/bin/sh
+$_lastrec
+echo "kldunload \$* | envafter=\$_e | \$_l" >> "$T/drv-calls"
+case "\${DRV_HANG:-}:\$*" in unload:*ng_ubt*) exec sleep 60 ;; esac
+[ "\$1" = -n ] && shift
+_b=\${1%.ko}; grep -vx "\$_b" "$T/loaded" > "$T/loaded.n"; mv "$T/loaded.n" "$T/loaded"
+EOF
+		cat > "$_ds/kldstat" <<EOF
+#!/bin/sh
+if [ "\$1 \$2" = "-q -n" ]; then _b=\${3%.ko}; grep -qx "\$_b" "$T/loaded"; exit; fi
+[ "\${DRV_KLDSTAT:-}" = fail ] && [ "\$1" = -v ] && exit 1
+exec "$S/kldstat" "\$@"
+EOF
+		cat > "$_ds/sysctl" <<EOF
+#!/bin/sh
+case "\$*" in
+"-n kern.bootfile") echo "$_dk/kernel" ;;
+"-n net.wlan.devices") grep -qx if_mt7925 "$T/loaded" && echo mt7925x0 ;;
+*) exec "$S/sysctl" "\$@" ;;
+esac
+EOF
+		# DRV_BT: attach (ng_ubt attaches the card anyway), reset (the HCI_Reset 0x0c line of every boot since 2026-12-17)
+		cat > "$_ds/dmesg" <<EOF
+#!/bin/sh
+"$S/dmesg"
+if grep -qx ng_ubt "$T/loaded"; then
+	case "\${DRV_BT:-}" in
+	attach) echo "ubt0: <MediaTek Inc. WirelessDevice, class 239/2, rev 2.10/1.00, addr 1> on usbus5" ;;
+	reset) echo "ng_hci_process_command_complete: ubt0hci - HCI command failed, OGF=0x3, OCF=0x3, status=0xc" ;;
+	reset0) echo "ng_hci_process_command_complete: ubt0hci - HCI command failed, OGF=0x3, OCF=0x3, status=0x0c" ;;
+	esac
+fi
+grep -qx if_mt7925 "$T/loaded" && echo "mt7925x0: <MediaTek MT7925 stand-in> mem 0x73a00000-0x73bfffff at device 0.0 on pci9"
+# what the card does while wlan0 scans (DRV_WIFI=fwscan) and after usbconfig has looked at it (DRV_BT=late)
+[ ! -e "$T/fw-scan-error" ] || echo "mt7925x0: firmware load failed: timeout"
+[ ! -e "$T/late-attach" ] || echo "ubt0: <MediaTek Inc. WirelessDevice, class 239/2, rev 2.10/1.00, addr 1> on usbus5"
+exit 0
+EOF
+		# DRV_BT=gone: the ugen device of 13d3:3630 is no longer listed once ng_ubt is loaded
+		cat > "$_ds/usbconfig" <<EOF
+#!/bin/sh
+_gone=0; [ "\${DRV_BT:-}" = gone ] && grep -qx ng_ubt "$T/loaded" && _gone=1
+case "\$*" in
+list) case "\${DRV_HANG:-}" in usbfailpre) echo "usbconfig: cannot open /dev/usb" >&2; exit 1 ;; usbfailpost) if grep -qx ng_ubt "$T/loaded"; then echo "usbconfig: cannot open /dev/usb" >&2; exit 1; fi ;; esac
+	case "\${DRV_HANG:-}" in usbpre) exec sleep 60 ;; usbpost) grep -qx ng_ubt "$T/loaded" && exec sleep 60 ;; esac
+	[ "\${DRV_BT:-}" = late ] && grep -qx ng_ubt "$T/loaded" && : > "$T/late-attach"
+	echo "ugen0.1: <Generic XHCI root HUB> at usbus0, cfg=0 md=HOST spd=SUPER (5.0Gbps) pwr=SAVE (0mA)"
+	[ "\$_gone" = 1 ] || echo "ugen5.2: <MediaTek Inc. Wireless_Device> at usbus5, cfg=0 md=HOST spd=HIGH (480Mbps) pwr=ON (100mA)" ;;
+"-d ugen0.1 dump_device_desc") printf '  idVendor = 0x0000 \n  idProduct = 0x0000 \n' ;;
+"-d ugen5.2 dump_device_desc") [ "\$_gone" = 1 ] && exit 1; [ "\${DRV_HANG:-}" = usbdesc ] && exec sleep 60; if [ "\${DRV_HANG:-}" = usbfaildesc ]; then echo "usbconfig: cannot read the device" >&2; exit 1; fi; printf '  idVendor = 0x13d3 \n  idProduct = 0x3630 \n' ;;
+*) exit 1 ;;
+esac
+EOF
+		for _x in ngctl hccontrol; do printf '#!/bin/sh\necho "%s $*" >> "%s/drv-calls"\n' "$_x" "$T" > "$_ds/$_x"; done
+		cat > "$_ds/ifconfig" <<EOF
+#!/bin/sh
+[ "\$*" = "$GUARD_WIFI_IF" ] && { [ -e "$T/wlan-created" ]; exit; }
+$_lastrec
+echo "ifconfig \$* | envafter=\$_e | \$_l" >> "$T/drv-calls"
+case "\$*" in
+"$GUARD_WIFI_IF create wlandev mt7925x0") : > "$T/wlan-created"; if [ "\${DRV_WIFI:-}" = createhang ]; then exec sleep 60; fi ;;
+"$GUARD_WIFI_IF create wlandev "*) exit 1 ;;
+"$GUARD_WIFI_IF up scan") [ "\${DRV_HANG:-}" = scan ] && exec sleep 60; [ "\${DRV_WIFI:-}" = fwscan ] && : > "$T/fw-scan-error"; [ "\${DRV_WIFI:-}" = emptyscan ] && { printf 'scan:\n    SSID/MESH ID    BSSID              CHAN RATE    S:N     INT CAPS\n'; exit 0; }; printf 'SSID/MESH ID    BSSID              CHAN RATE    S:N     INT CAPS\nkit-ap          00:11:22:33:44:66    6   54M  -40:-95  100 EP\n' ;;
+"$GUARD_WIFI_IF destroy") rm -f "$T/wlan-created" ;;
+*) exit 1 ;;
+esac
+EOF
+		chmod 0755 "$_ds"/*
+		drvrun() {	# drvrun <name>: the one-shot with both driver stages and both switches, the stubs above first in PATH
+			echo > "$T/loaded"; : > "$T/drv-calls"; rm -f "$T/wlan-created" "$T/fw-scan-error" "$T/late-attach"; DRV_WORK=$T/work-drv-$1; export DRV_WORK
+			[ -z "${DRV_PRELOAD:-}" ] || echo "$DRV_PRELOAD" >> "$T/loaded"	# modules that are loaded before the run
+			RC_EXTRA="nvidia_native_tools_testboot_mods=${DRV_MODS:-$_dm} nvidia_native_tools_testboot_fw_root=$T/fwroot nvidia_native_tools_testboot_probe_timeout=3 nvidia_native_tools_testboot_settle=1 nvidia_native_tools_testboot_bt=YES nvidia_native_tools_testboot_wifi=YES ${DRV_EXTRA:-}" \
+			    rcrun "$T/work-drv-$1" "$T/copyout-drv-$1" "$T/return" "$_ds"
+		}
+		DR=$(drvrun ok); reap_stub_children
+		if [ -z "$DR" ] || [ ! -f "$DR/summary.json" ]; then no "the one-shot with the driver stages made no summary: $(tail -5 "$T/work-drv-ok.out" 2> /dev/null)"; else
+			[ "$(tr '\n' ' ' < "$DR/planned-optional.txt" 2> /dev/null)" = "bt-mt7925 wifi-mt7925 " ] && ok "rc one-shot: with both switches planned-optional.txt plans bt-mt7925 and wifi-mt7925" || no "rc one-shot: planned-optional.txt is '$(cat "$DR/planned-optional.txt" 2> /dev/null)'"
+			/usr/local/bin/python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1]))["planned"]; sys.exit(0 if p[-3:] == ["bt-mt7925", "wifi-mt7925", "done"] else 1)' "$DR/summary.json" && ok "rc one-shot: the summary of the run with both switches plans both rows" || no "rc one-shot: the summary does not plan both driver rows"
+			[ "$(st bt-mt7925 "$DR")" = pass ] && ok "rc one-shot: bt-mt7925 passes: no ubt attach, no HCI_Reset 0x0c, the ugen device stays listed" || no "rc one-shot: bt-mt7925 is '$(st bt-mt7925 "$DR")': $(rowf "$DR/summary.json" bt-mt7925 detail)"
+			_btd=$(rowf "$DR/summary.json" bt-mt7925 detail)
+			printf '%s' "$_btd" | grep -q "ugen5.2" && printf '%s' "$_btd" | grep -q "$(sha256 -q "$T/btdir/$GUARD_BT_FW_NAME")" && printf '%s' "$_btd" | grep -q 'not installed' \
+			    && ok "rc one-shot: bt-mt7925 names the ugen device and records the firmware image as present, hashed and not installed" || no "rc one-shot: the bt-mt7925 detail: $_btd"
+			[ ! -e "$T/fwroot$GUARD_BT_FW_DIR/$GUARD_BT_FW_NAME" ] && ok "rc one-shot: the Bluetooth firmware is not installed (no loader yet)" || no "rc one-shot: the Bluetooth firmware was installed"
+			grep -Eq '^(ngctl|hccontrol)' "$T/drv-calls" && no "rc one-shot: bt-mt7925 ran ngctl or hccontrol: $(grep -E '^(ngctl|hccontrol)' "$T/drv-calls" | head -2)" || ok "rc one-shot: bt-mt7925 runs no HCI command (that belongs to the future loader row)"
+			[ "$(st wifi-mt7925 "$DR")" = pass ] && ok "rc one-shot: wifi-mt7925 passes with the stage and the stubs" || no "rc one-shot: wifi-mt7925 is '$(st wifi-mt7925 "$DR")': $(rowf "$DR/summary.json" wifi-mt7925 detail)"
+			[ "$(st env-after "$DR")" = pass ] && [ "$(st env-after-delta "$DR")" = pass ] && ok "rc one-shot: env-after and env-after-delta pass: the LinuxKPI load is not counted against the native rows" || no "rc one-shot: env-after is $(st env-after "$DR"), env-after-delta $(st env-after-delta "$DR")"
+			_ord=$(sed -n 's/^{"row":"\([^"]*\)".*/\1/p' "$DR/results.jsonl" | awk '!seen[$0]++')
+			_ia=$(printf '%s\n' "$_ord" | grep -nx env-after-delta | cut -d: -f1); _ib=$(printf '%s\n' "$_ord" | grep -nx bt-mt7925 | cut -d: -f1); _iw=$(printf '%s\n' "$_ord" | grep -nx wifi-mt7925 | cut -d: -f1)
+			[ -n "$_ia" ] && [ -n "$_ib" ] && [ -n "$_iw" ] && [ "$_ia" -lt "$_ib" ] && [ "$_ib" -lt "$_iw" ] && ok "rc one-shot: bt-mt7925 comes after env-after-delta and wifi-mt7925 after bt-mt7925" || no "rc one-shot: the order is env-after-delta ${_ia:-?}, bt-mt7925 ${_ib:-?}, wifi-mt7925 ${_iw:-?}"
+			_bd=$(sed -n 's/^{"row":"\([^"]*\)".*/\1/p' "$DR/results.jsonl" | grep -B1 -x done | head -1)
+			[ "$_bd" = wifi-mt7925 ] && ok "rc one-shot: wifi-mt7925 is the last record before done" || no "rc one-shot: the record before done is '$_bd'"
+			_nr=$(grep -cE '^(kldload|kldunload) .*(ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan)|^ifconfig' "$T/drv-calls")
+			_bad=$(grep -E '^(kldload|kldunload) .*(ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan)|^ifconfig' "$T/drv-calls" | grep -vE '\| \{"row":"(bt|wifi)-mt7925","status":"running"' | head -2)
+			[ "$_nr" -ge 10 ] && [ -z "$_bad" ] && ok "rc one-shot: a running row of the driver row was written before each of its $_nr risky steps" || no "rc one-shot: $_nr risky steps, not each after a running row: $_bad"
+			grep -q '^kldload linuxkpi_wlan | envafter=1 ' "$T/drv-calls" && ! grep -E '^kldload .*linuxkpi' "$T/drv-calls" | grep -q 'envafter=0' && ok "rc one-shot: linuxkpi_wlan is loaded by name from kernel.test, only after env-after was recorded" || no "rc one-shot: the LinuxKPI load: $(grep linuxkpi "$T/drv-calls" | head -2)"
+			grep -q '^ifconfig wlan0 create wlandev mt7925x0 ' "$T/drv-calls" && ok "rc one-shot: wlan0 is created on the device named by the attach line (mt7925x0)" || no "rc one-shot: the wlan create: $(grep 'create' "$T/drv-calls")"
+			_ul=$(grep -E '^kldunload' "$T/drv-calls" | sed 's/ |.*//' | tr '\n' ' ')
+			[ "$_ul" = "kldunload -n ng_ubt.ko kldunload -n if_mt7925.ko kldunload -n mt76_core.ko kldunload -n linuxkpi_wlan.ko kldunload -n linuxkpi.ko " ] && ok "rc one-shot: the modules, and the linuxkpi that linuxkpi_wlan pulled in, are unloaded in reverse order" || no "rc one-shot: the unloads were: $_ul"
+			grep -Eqx 'ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan|linuxkpi' "$T/loaded" && no "rc one-shot: a driver module is still loaded: $(tr '\n' ' ' < "$T/loaded")" || ok "rc one-shot: no driver module is left loaded after the rows"
+			rowf "$DR/summary.json" wifi-mt7925 detail | grep -q 'LinuxKPI' && /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["linuxkpi_rows"] == ["wifi-mt7925"] and "wifi-mt7925" not in d["native_rows"] else 1)' "$DR/summary.json" && ok "rc one-shot: wifi-mt7925 says it runs on LinuxKPI and the summary keeps it out of the native rows" || no "rc one-shot: wifi-mt7925 detail: $(rowf "$DR/summary.json" wifi-mt7925 detail)"
+		fi
+		# what bt-mt7925 must catch: ng_ubt attaching the card, the HCI_Reset 0x0c line, the ugen device going away
+		for _c in attach:'ubt attach' reset:'HCI_Reset' reset0:'HCI_Reset' gone:'13d3:3630 is no longer'; do
+			_cb=${_c%%:*}; _cw=${_c#*:}
+			DB=$(DRV_BT=$_cb; export DRV_BT; drvrun "bt-$_cb"); reap_stub_children
+			_bdd=$(rowf "$DB/summary.json" bt-mt7925 detail 2> /dev/null)
+			[ "$(st bt-mt7925 "$DB")" = fail ] && printf '%s' "$_bdd" | grep -q "$_cw" && ok "rc one-shot: bt-mt7925 fails when $_cb ($_cw), and unloads" || no "rc one-shot: with $_cb bt-mt7925 is '$(st bt-mt7925 "$DB")': $_bdd"
+			grep -qx ng_ubt "$T/loaded" && no "rc one-shot: ng_ubt is left loaded after the $_cb case" || :
+		done
+		# timeouts: a load and a scan that never return are stopped at the deadline, the row fails and says so, what was
+		# loaded is unloaded and the run reaches done
+		for _h in btload scan; do
+			case $_h in btload) _hr=bt-mt7925 ;; scan) _hr=wifi-mt7925 ;; esac
+			DH=$(DRV_HANG=$_h; export DRV_HANG; drvrun "hang-$_h"); reap_stub_children
+			_hd=$(rowf "$DH/summary.json" "$_hr" detail 2> /dev/null)
+			[ "$(st "$_hr" "$DH")" = fail ] && printf '%s' "$_hd" | grep -q 'stopped after 3 s.*timed out' && ok "rc one-shot: a $_h that never returns is stopped at the deadline and $_hr fails, timed out" || no "rc one-shot: a hung $_h gave $_hr '$(st "$_hr" "$DH")': $_hd"
+			[ "$(st done "$DH")" = info ] && ! grep -Eqx 'ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan|linuxkpi' "$T/loaded" && ok "rc one-shot: after a hung $_h nothing is left loaded and the run reaches done" || no "rc one-shot: after a hung $_h: done $(st done "$DH"), loaded $(tr '\n' ' ' < "$T/loaded")"
+		done
+		[ "$(st wifi-mt7925 "$DH")" = fail ] && [ ! -e "$T/wlan-created" ] && ok "rc one-shot: wlan0 is destroyed after a hung scan" || no "rc one-shot: wlan0 is left after a hung scan"
+		# an unload that never returns is reported as a timeout, not as "exit 0"
+		DU=$(DRV_HANG=unload; export DRV_HANG; drvrun hang-unload); reap_stub_children
+		_ud=$(rowf "$DU/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU")" = fail ] && printf '%s' "$_ud" | grep -q 'unload of ng_ubt.ko was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_ud" | grep -q 'exit 0' && ok "rc one-shot: an unload that never returns fails bt-mt7925 as timed out, not as exit 0" || no "rc one-shot: a hung unload gave '$(st bt-mt7925 "$DU")': $_ud"
+		# the dmesg that decides is the one after the last step: a firmware error during the scan, an attach after usbconfig
+		DF=$(DRV_WIFI=fwscan; export DRV_WIFI; drvrun fwscan); reap_stub_children
+		_fd=$(rowf "$DF/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DF")" = fail ] && printf '%s' "$_fd" | grep -qi 'firmware' && ok "rc one-shot: a firmware error that appears while wlan0 scans fails wifi-mt7925" || no "rc one-shot: a firmware error during the scan gave wifi-mt7925 '$(st wifi-mt7925 "$DF")': $_fd"
+		DL=$(DRV_BT=late; export DRV_BT; drvrun btlate); reap_stub_children
+		_ld=$(rowf "$DL/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DL")" = fail ] && printf '%s' "$_ld" | grep -q 'ubt attach' && ok "rc one-shot: a ubt attach that appears after usbconfig looked at the card fails bt-mt7925" || no "rc one-shot: a late ubt attach gave bt-mt7925 '$(st bt-mt7925 "$DL")': $_ld"
+		# a usbconfig that never returns is reported as hung, not as a card that is missing (after the load, and before it)
+		DU1=$(DRV_HANG=usbpost; export DRV_HANG; drvrun usbpost); reap_stub_children
+		_u1=$(rowf "$DU1/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU1")" = fail ] && printf '%s' "$_u1" | grep -q 'usbconfig list was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_u1" | grep -q 'no longer listed' && ok "rc one-shot: a usbconfig that hangs after the load fails bt-mt7925 as timed out, not as a missing device" || no "rc one-shot: a hung usbconfig after the load gave bt-mt7925 '$(st bt-mt7925 "$DU1")': $_u1"
+		# a usbconfig that fails (exit 1, not a timeout) is reported as failed with its exit status and its message, never as hardware that is missing
+		for _uf in usbfailpre usbfailpost; do
+			DUF=$(DRV_HANG=$_uf; export DRV_HANG; drvrun "$_uf"); reap_stub_children
+			_uft=$(rowf "$DUF/summary.json" bt-mt7925 detail 2> /dev/null)
+			[ "$(st bt-mt7925 "$DUF")" = fail ] && printf '%s' "$_uft" | grep -q 'usbconfig failed: 1 usbconfig: cannot open /dev/usb' && ! printf '%s' "$_uft" | grep -q 'no longer listed\|no ugen device' && ok "rc one-shot: a usbconfig list that exits 1 ($_uf) fails bt-mt7925 as usbconfig failed with its status and message" || no "rc one-shot: a failing usbconfig ($_uf) gave bt-mt7925 '$(st bt-mt7925 "$DUF")': $_uft"
+		done
+		DUD=$(DRV_HANG=usbfaildesc; export DRV_HANG; drvrun usbfaildesc); reap_stub_children
+		_ud2=$(rowf "$DUD/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DUD")" = fail ] && printf '%s' "$_ud2" | grep -q 'usbconfig failed: 1 usbconfig: cannot read the device (usbconfig -d ugen5.2 dump_device_desc)' && ! printf '%s' "$_ud2" | grep -q 'no longer listed\|no ugen device' && ok "rc one-shot: a usbconfig dump that exits 1 (list answered) fails bt-mt7925 as usbconfig failed, not as a missing device" || no "rc one-shot: a failing usbconfig dump gave bt-mt7925 '$(st bt-mt7925 "$DUD")': $_ud2"
+		DU3=$(DRV_HANG=usbdesc; export DRV_HANG; drvrun usbdesc); reap_stub_children
+		_u3=$(rowf "$DU3/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU3")" = fail ] && printf '%s' "$_u3" | grep -q 'usbconfig -d ugen5.2 dump_device_desc was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_u3" | grep -q 'no longer listed' && ok "rc one-shot: a usbconfig dump that hangs (list answered) fails bt-mt7925 as timed out, not as a missing device" || no "rc one-shot: a hung usbconfig dump gave bt-mt7925 '$(st bt-mt7925 "$DU3")': $_u3"
+		DU2=$(DRV_HANG=usbpre; export DRV_HANG; drvrun usbpre); reap_stub_children
+		_u2=$(rowf "$DU2/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU2")" = fail ] && printf '%s' "$_u2" | grep -q 'usbconfig list was stopped after 3 s (exit 124): timed out' && ! grep -Eq '^kldload .*ng_ubt' "$T/drv-calls" && ok "rc one-shot: a usbconfig that hangs before the load fails bt-mt7925 as timed out and nothing is loaded" || no "rc one-shot: a hung usbconfig before the load gave bt-mt7925 '$(st bt-mt7925 "$DU2")': $_u2"
+		# a scan that prints nothing is a scan of no network, never of -1
+		# and a scan that heard nothing proves nothing: it fails unless the row is told that no network is acceptable
+		DF0=$(DRV_WIFI=emptyscan; export DRV_WIFI; drvrun emptyfail); reap_stub_children
+		_e0=$(rowf "$DF0/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DF0")" = fail ] && printf '%s' "$_e0" | grep -q 'heard no network' && printf '%s' "$_e0" | grep -q 'wifi_empty_ok=YES' && ok "rc one-shot: an empty scan fails wifi-mt7925 and names the setting that accepts it" || no "rc one-shot: an empty scan by default gave wifi-mt7925 '$(st wifi-mt7925 "$DF0")': $_e0"
+		DE=$(DRV_WIFI=emptyscan DRV_EXTRA=nvidia_native_tools_testboot_wifi_empty_ok=YES; export DRV_WIFI DRV_EXTRA; drvrun emptyscan); reap_stub_children
+		_ed=$(rowf "$DE/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DE")" = pass ] && printf '%s' "$_ed" | grep -q 'scanned 0 network(s)' && ! printf '%s' "$_ed" | grep -q -- '-1' && ! printf '%s' "$_ed" | grep -q 'firmware loaded' && printf '%s' "$_ed" | grep -q 'no firmware error' && printf '%s' "$_ed" | grep -q 'scan, wlan0 scanned 0 network' && ok "rc one-shot: an empty scan (a scan: line and the column header only) is reported as 0 networks, and the firmware is claimed only as without error" || no "rc one-shot: an empty scan gave wifi-mt7925 '$(st wifi-mt7925 "$DE")': $_ed"
+		# the preflight of both rows checks every module before the first load: a later module of the stage that is already
+		# loaded leaves nothing loaded by the row and nothing unloaded
+		_dm2=$T/mods-drv2; rm -rf "$_dm2"; cp -R "$_dm" "$_dm2"; rm -rf "$_dm2/bt"; mkdir "$_dm2/bt"
+		cp "$T/btdir/ng_ubt.ko" "$_dm2/bt/ng_ubt.ko"; cp "$T/btdir/ng_ubt.ko" "$_dm2/bt/ubt_aux.ko"; cp "$T/btdir/$GUARD_BT_FW_NAME" "$_dm2/bt/"
+		( cd "$_dm2/bt" && for _f in ng_ubt.ko ubt_aux.ko "$GUARD_BT_FW_NAME"; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$_f")"; done > SHA256.txt )
+		DP=$(DRV_MODS=$_dm2; DRV_PRELOAD=ubt_aux; export DRV_MODS DRV_PRELOAD; drvrun preload); reap_stub_children
+		_pd=$(rowf "$DP/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DP")" = fail ] && printf '%s' "$_pd" | grep -q 'ubt_aux.ko is already loaded' && ! grep -Eq '^(kldload|kldunload) .*ng_ubt' "$T/drv-calls" && grep -qx ubt_aux "$T/loaded" && ! grep -qx ng_ubt "$T/loaded" && ok "rc one-shot: a later module of the Bluetooth stage that is already loaded: no module of the stage is loaded or unloaded" || no "rc one-shot: the preloaded second module: bt-mt7925 '$(st bt-mt7925 "$DP")': $_pd; calls $(grep -E 'ng_ubt' "$T/drv-calls" | head -2 | tr '\n' ';')"
+		# a module listing that cannot be read before the row means nothing can be told apart afterwards: nothing is loaded
+		DK=$(DRV_KLDSTAT=fail; export DRV_KLDSTAT; drvrun kldfail); reap_stub_children
+		_kd=$(rowf "$DK/summary.json" bt-mt7925 detail 2> /dev/null); _kw=$(rowf "$DK/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DK")" = fail ] && [ "$(st wifi-mt7925 "$DK")" = fail ] && printf '%s%s' "$_kd" "$_kw" | grep -q 'module listing' && ! grep -Eq '^kld(un)?load .*(ng_ubt|mt76_core|if_mt7925|linuxkpi)' "$T/drv-calls" \
+		    && ok "rc one-shot: when the module listing cannot be read both rows fail before any load or unload of theirs" || no "rc one-shot: an unreadable module listing gave bt '$(st bt-mt7925 "$DK")' wifi '$(st wifi-mt7925 "$DK")': $_kd / $_kw; calls $(grep -E 'ng_ubt|mt76|linuxkpi' "$T/drv-calls" | head -3 | tr '\n' ';')"
+		# wlan0 that exists after a create that never returned is destroyed
+		DC=$(DRV_WIFI=createhang; export DRV_WIFI; drvrun createhang); reap_stub_children
+		_cd=$(rowf "$DC/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DC")" = fail ] && printf '%s' "$_cd" | grep -q 'timed out' && [ ! -e "$T/wlan-created" ] && ok "rc one-shot: a wlan0 create that never returns fails wifi-mt7925 as timed out and wlan0 is destroyed" || no "rc one-shot: a hung create gave wifi-mt7925 '$(st wifi-mt7925 "$DC")', wlan0 $([ -e "$T/wlan-created" ] && echo left || echo gone): $_cd"
+		DP2=$(DRV_PRELOAD=if_mt7925; export DRV_PRELOAD; drvrun preload2); reap_stub_children
+		_pd2=$(rowf "$DP2/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DP2")" = fail ] && printf '%s' "$_pd2" | grep -q 'already loaded' && ! grep -Eq '^kld(un)?load .*(linuxkpi_wlan|mt76_core)' "$T/drv-calls" && ok "rc one-shot: a Wi-Fi module that is already loaded: no other module of the row is loaded or unloaded" || no "rc one-shot: the preloaded Wi-Fi module: wifi-mt7925 '$(st wifi-mt7925 "$DP2")': $_pd2"
+	else
+		no "the driver-row run needs the Wi-Fi fixture ($T/wifidir) and the fixture kernel.test ($T/wkernel)"
+	fi
 	# A run that failed must not leave the RM message rule in the kernel
 	# environment: there was none before it, and there must be none after it.
 	mkdir -p "$T/stubs-fail"
@@ -2195,6 +2980,55 @@ EOF
 	else
 		no "the value another administrator put there is '${_ko:-gone}'"
 	fi
+	# the GB10: the rc one-shot loads gb10smmu.ko before nvidia.ko when pciconf -l lists 10de:2e12 at run time, and
+	# loads nothing when the stage has no gb10smmu.ko, when the boot uses the in-kernel IOMMU, or when the PCI ids cannot
+	# be read; on another machine it does not load gb10smmu.ko at all.
+	cp "$T/mods/nvidia.ko" "$T/mods/gb10smmu.ko"
+	cp "$T/kitroot/SHA256.txt" "$T/kitroot/SHA256.nosmmu"
+	printf 'SHA256 (gb10smmu.ko) = %s\n' "$(sha256 -q "$T/mods/gb10smmu.ko")" >> "$T/kitroot/SHA256.txt"
+	mkdir -p "$T/stubs-gb10" "$T/stubs-gb10-iommu" "$T/stubs-gb10-nopci"
+	cat > "$T/stubs-gb10/pciconf" <<'EOF'
+#!/bin/sh
+case "$*" in
+-l) printf 'vgapci0@pci15:1:0:0:\tclass=0x030000 rev=0xa1 hdr=0x00 vendor=0x10de device=0x2e12 subvendor=0x10de subdevice=0x21ec\n' ;;
+*) exit 0 ;;
+esac
+EOF
+	printf '#!/bin/sh\nexit 1\n' > "$T/stubs-gb10-nopci/pciconf"
+	cp "$T/stubs-gb10/pciconf" "$T/stubs-gb10-iommu/pciconf"
+	cat > "$T/stubs-gb10-iommu/sysctl" <<EOF
+#!/bin/sh
+case "\$*" in
+"-n hw.iommu.dma") echo 1 ;;
+*) exec "$S/sysctl" "\$@" ;;
+esac
+EOF
+	chmod 0755 "$T/stubs-gb10/pciconf" "$T/stubs-gb10-nopci/pciconf" "$T/stubs-gb10-iommu/pciconf" "$T/stubs-gb10-iommu/sysctl"
+	gb10run() {	# gb10run <name> <stub dir or empty>: one run, the rows in $T/gb10-<name>.rows, the loaded modules in $T/gb10-<name>.loaded
+		echo > "$T/loaded"; rm -f "$T/kenv-gb10.value"
+		rcrun "$T/work-gb10-$1" "$T/copyout-gb10-$1" "$T/return" "$2" "$T/kenv-gb10.value" > /dev/null 2>&1
+		cat "$(ls -d "$T/work-gb10-$1"/* 2> /dev/null | head -1)/results.jsonl" > "$T/gb10-$1.rows" 2> /dev/null
+		grep -v '^$' "$T/loaded" > "$T/gb10-$1.loaded"
+	}
+	gb10row() { grep -q "\"row\":\"$2\",\"status\":\"$3\"" "$T/gb10-$1.rows" 2> /dev/null; }
+	gb10run on "$T/stubs-gb10"
+	gb10row on gb10smmu-detect info && ok "gb10 rc: a GB10 in the PCI ids is detected (row gb10smmu-detect)" || no "gb10 rc: no gb10smmu-detect row for a GB10"
+	gb10row on hash-gb10smmu.ko pass && ok "gb10 rc: the staged gb10smmu.ko is checked against its hash" || no "gb10 rc: no passing hash row for gb10smmu.ko"
+	gb10row on ko-native-gb10smmu pass && ok "gb10 rc: gb10smmu.ko is checked for the Linux layer" || no "gb10 rc: no passing ko-native-gb10smmu row"
+	gb10row on load-gb10smmu pass && ok "gb10 rc: gb10smmu.ko is loaded" || no "gb10 rc: gb10smmu.ko is not loaded: $(cat "$T/gb10-on.loaded" | tr '\n' ' ')"
+	[ "$(sed -n 1p "$T/gb10-on.loaded")" = gb10smmu ] && grep -qx nvidia "$T/gb10-on.loaded" && ok "gb10 rc: gb10smmu is the first module loaded, before nvidia ($(tr '\n' ' ' < "$T/gb10-on.loaded"))" || no "gb10 rc: the load order on a GB10 is: $(tr '\n' ' ' < "$T/gb10-on.loaded")"
+	gb10run iommu "$T/stubs-gb10-iommu"
+	gb10row iommu iommu-conflict fail && ok "gb10 rc: hw.iommu.dma=1 on a GB10 is a failed row (iommu-conflict)" || no "gb10 rc: no iommu-conflict failure with hw.iommu.dma=1"
+	[ ! -s "$T/gb10-iommu.loaded" ] && ok "gb10 rc: nothing is loaded when the in-kernel IOMMU is in use" || no "gb10 rc: modules loaded with the in-kernel IOMMU: $(tr '\n' ' ' < "$T/gb10-iommu.loaded")"
+	gb10run nopci "$T/stubs-gb10-nopci"
+	gb10row nopci gb10smmu-detect fail && ok "gb10 rc: PCI ids that cannot be read are a failed row (gb10smmu-detect), not 'not a GB10'" || no "gb10 rc: unreadable PCI ids are not a failed row"
+	[ ! -s "$T/gb10-nopci.loaded" ] && ok "gb10 rc: nothing is loaded when the PCI ids cannot be read" || no "gb10 rc: modules loaded without PCI ids: $(tr '\n' ' ' < "$T/gb10-nopci.loaded")"
+	gb10run other ""
+	gb10row other gb10smmu-detect info && ! grep -qx gb10smmu "$T/gb10-other.loaded" && grep -qx nvidia "$T/gb10-other.loaded" && ok "gb10 rc: on another machine (device 0x2d04) gb10smmu.ko is staged and not loaded; nvidia is" || no "gb10 rc: another machine loaded: $(tr '\n' ' ' < "$T/gb10-other.loaded")"
+	rm -f "$T/mods/gb10smmu.ko"; cp "$T/kitroot/SHA256.nosmmu" "$T/kitroot/SHA256.txt"
+	gb10run missing "$T/stubs-gb10"
+	gb10row missing gb10smmu-missing fail && ok "gb10 rc: a GB10 whose stage has no gb10smmu.ko is a failed row (gb10smmu-missing)" || no "gb10 rc: no gb10smmu-missing failure"
+	[ ! -s "$T/gb10-missing.loaded" ] && ok "gb10 rc: nothing is loaded on a GB10 without gb10smmu.ko" || no "gb10 rc: modules loaded without gb10smmu.ko: $(tr '\n' ' ' < "$T/gb10-missing.loaded")"
 	# the hand-over of the copy to the owner, on its own: the function of the rc script, taken out of it
 	sed -n '/^own_run()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/own_run.sh"
 	if [ -s "$T/own_run.sh" ]; then
@@ -2289,7 +3123,7 @@ EOF
 	case $_cancel_pid in
 	'' | *[!0-9]*) no "exact-pid cancellation: no numeric child pid was recorded" ;;
 	*)
-		[ "$(cat "$T/hold-seen" 2> /dev/null)" = "$_cancel_pid $(id -u)shutdown" ] && ok "F6 the recorded child $_cancel_pid was a live shutdown of ours just before the cancel" || no "F6 the recorded child was not a live shutdown before the cancel: '$(cat "$T/hold-seen" 2> /dev/null)'"
+		[ "$(cat "$T/hold-seen" 2> /dev/null)" = "$_cancel_pid $(id -u)shutdown" ] && ok "the recorded child $_cancel_pid was a live shutdown of ours just before the cancel" || no "the recorded child was not a live shutdown before the cancel: '$(cat "$T/hold-seen" 2> /dev/null)'"
 		[ -z "$(ps -o uid= -o comm= -p "$_cancel_pid" 2> /dev/null | tr -d ' ')" ] && ok "exact-pid cancellation killed the recorded child $_cancel_pid" || no "exact-pid cancellation left child $_cancel_pid alive"
 		[ "$(ps -o uid= -o comm= -p "$DM_DECOY" 2> /dev/null | tr -d ' ')" = "$(id -u)shutdown" ] && ok "exact-pid cancellation leaves the same-named decoy $DM_DECOY alive" || no "exact-pid cancellation killed or lost the decoy $DM_DECOY"
 		grep -qF "killed only the confirmed dead-man shutdown pid $_cancel_pid" "$RUNC/results.jsonl" && ok "exact-pid cancellation records the confirmed pid" || no "exact-pid cancellation has no exact-pid row"
@@ -2359,29 +3193,29 @@ EOF
 		unset RC_SCRIPT RC_UNSET_SHUTDOWN
 		if [ -n "$RUN_G3" ] && [ -f "$RUN_G3/results.jsonl" ]; then
 			grep -q '"row":"deadman","status":"fail","detail":"REFUSED: not calling shutdown: uid [0-9][0-9]* is not 0: this boot is NOT protected against a hang"' "$RUN_G3/results.jsonl" \
-			    && ok "G3 non-root onestart refuses the real default, names uid, keeps the suffix (F8)" || no "G3 did not produce the uid refusal row: $(grep '"row":"deadman"' "$RUN_G3/results.jsonl")"
+			    && ok "G3 non-root onestart refuses the real default, names uid, keeps the suffix" || no "G3 did not produce the uid refusal row: $(grep '"row":"deadman"' "$RUN_G3/results.jsonl")"
 			[ "$(grep -c '"row":"deadman",' "$RUN_G3/results.jsonl")" = 1 ] && ok "G3 refusal writes one deadman row" || no "G3 refusal did not write exactly one deadman row"
 			grep -q '"row":"deadman-cancel","status":"fail","detail":"no confirmed dead-man shutdown pid was recorded; killed nothing"' "$RUN_G3/results.jsonl" \
 			    && ok "cancellation with no recorded pid says so and kills nothing" || no "cancellation with no recorded pid did not produce the refusal row"
 		else
 			no "G3 sentinel copy made no run directory"
 		fi
-		# F1: at an rc boot (autoboot=yes) a stub override is ignored: the real conditions apply (here the uid fails), the stub is not called
+		# at an rc boot (autoboot=yes) a stub override is ignored: the real conditions apply (here the uid fails), the stub is not called
 		: > "$T/shutdown-args"
 		RC_SCRIPT=$RC_G3; RC_EXTRA="autoboot=yes rc_fast=yes"
 		RUN_F1=$(rcrun "$T/work-f1" "$T/copyout-f1" "$T/return")
 		unset RC_SCRIPT RC_EXTRA
 		reap_stub_children
 		grep -q '"row":"deadman","status":"fail","detail":"REFUSED: not calling shutdown: uid [0-9][0-9]* is not 0' "$RUN_F1/results.jsonl" 2> /dev/null && [ ! -s "$T/shutdown-args" ] && [ ! -s "$SENT2/hits" ] \
-		    && ok "F1 at an rc boot the stub override is ignored: refused by the real conditions, stub never called" || no "F1 the stub override was honoured at an rc boot: $(grep '"row":"deadman"' "$RUN_F1/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
-		# F4: a lock file stops the arm before shutdown is called
+		    && ok "at an rc boot the stub override is ignored: refused by the real conditions, stub never called" || no "the stub override was honoured at an rc boot: $(grep '"row":"deadman"' "$RUN_F1/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
+		# a lock file stops the arm before shutdown is called
 		: > "$T/shutdown-args"; : > "$T/lockf"
 		RC_LOCK=$T/lockf
 		RUN_F4=$(rcrun "$T/work-f4" "$T/copyout-f4" "$T/return")
 		unset RC_LOCK
 		reap_stub_children
 		grep -q '"row":"deadman","status":"fail","detail":"the dead-man timer is not pending (lock file .* exists): shutdown was not called: this boot is NOT protected against a hang"' "$RUN_F4/results.jsonl" 2> /dev/null && [ ! -s "$T/shutdown-args" ] \
-		    && ok "F4 a lock file is checked before shutdown is called (stub not called)" || no "F4 lock file: stub called or wrong row: $(grep '"row":"deadman"' "$RUN_F4/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
+		    && ok "a lock file is checked before shutdown is called (stub not called)" || no "lock file: stub called or wrong row: $(grep '"row":"deadman"' "$RUN_F4/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
 		# G3 (fix 3): an override that is not an absolute, executable, non-setuid file is not a stub: the real conditions apply (non-root: refused)
 		cp "$nvidia_native_tools_testboot_shutdown" "$T/shutdown-stub-suid"; chmod 4755 "$T/shutdown-stub-suid"	# a file mode on our own copy of the stub
 		for _ov in "true:true" "relative:stubs/shutdown-rel" "setuid:$T/shutdown-stub-suid"; do
@@ -2401,14 +3235,14 @@ EOF
 	# G5/M1: replacing the variable call with a bare command must hit the PATH sentinel.
 	RC_M1=$T/rc-m1-bare
 	sed 's/^\([[:space:]]*\)"\$nvidia_native_tools_testboot_shutdown" -r /\1shutdown -r /' "$KIT/nvidia_native_tools_testboot" > "$RC_M1"
-	# F11: the bare-call mutant runs only when the PATH sentinel is first and the real shutdown cannot be found before it
+	# The bare-call mutant runs only when the PATH sentinel is first and the real shutdown cannot be found before it
 	_m1_path=$S:$PATH
 	if [ "${PATH%%:*}" != "$SENT" ] || [ ! -x "$SENT/shutdown" ] || [ -e "$S/shutdown" ] || [ "$(PATH=$_m1_path command -v shutdown)" != "$SENT/shutdown" ]; then
-		no "F11 the PATH sentinel is not first with an executable shutdown: mutant M1 is not run"
+		no "The PATH sentinel is not first with an executable shutdown: mutant M1 is not run"
 	elif cmp -s "$KIT/nvidia_native_tools_testboot" "$RC_M1" || ! sh -n "$RC_M1"; then
 		no "control: mutant M1 was not made as a distinct valid shell copy"
 	else
-		ok "F11 the PATH sentinel is first and holds an executable shutdown before mutant M1 runs"
+		ok "The PATH sentinel is first and holds an executable shutdown before mutant M1 runs"
 		: > "$SENT/hits"
 		RC_SCRIPT=$RC_M1
 		RUN_M1=$(rcrun "$T/work-m1" "$T/copyout-m1" "$T/return")
@@ -2499,7 +3333,7 @@ EOF
 		ok "control: comments, the allowlisted lines and row/echo/printf messages that hold the word shutdown are not flagged"
 	fi
 
-# --- the uvm rows (Track #2362, #2363): a native nvidia-uvm.ko staged by make-be.sh -u and -t is loaded after nvidia.ko,
+# --- the uvm rows: a native nvidia-uvm.ko staged by make-be.sh -u and -t is loaded after nvidia.ko,
 # its three rows run, and it is unloaded again --------------------------------------------------------------------
 mkuvm() {	# mkuvm <dir> <nvidia-uvm.ko to stage>: the three uvm-bsd programs as FreeBSD ELF stand-ins, and the hash list
 	rm -rf "$1"; mkdir -p "$1/src"
@@ -2868,12 +3702,12 @@ for _f in make-be.sh check-be.sh bare-shutdown-check.sh guard.sh nvidia_native_t
 done
 sh -n "$repo/tests/libnvrm/build-probes.sh" && ok "build-probes.sh is valid sh" || no "build-probes.sh has a syntax error"
 /usr/local/bin/python3 -I -c "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], \"exec\")" "$KIT/summarize.py" 2> /dev/null && ok "summarize.py compiles" || no "summarize.py does not compile"
-grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -vxE '[[:space:]]*timeout -k 5 "\$PT" kldunload -n "\$2" > "\$OUT/\$1\.unload-\$2\.txt" 2>&1	# check-be: driver-unload[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module by a literal name, unloads other than through the nvidia-uvm line and drv_unload, or activates a BE" || ok "the rc script loads no linux module by a literal name, unloads only through the nvidia-uvm line and drv_unload, activates no BE"
 # the filter that allows the one unload of nvidia-uvm exempts that exact line only: an rc script that adds another unload, a
 # Linux load or a BE activation on the same line, or elsewhere, is still caught (the filter of check-be.sh, run on copies)
-rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
-rc_allow_filter "$KIT/nvidia_native_tools_testboot" && no "the allow filter flags the real rc script" || ok "the allow filter passes the real rc script (one unload of nvidia-uvm, nothing else)"
-for _v in 'kldunload nvidia-uvm; kldunload nvidia' 'kldload linux64 && kldunload nvidia-uvm' 'kldunload nvidia-uvm && bectl activate x' 'kldunload nvidia'; do
+rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -vxE '[[:space:]]*timeout -k 5 "\$PT" kldunload -n "\$2" > "\$OUT/\$1\.unload-\$2\.txt" 2>&1	# check-be: driver-unload[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
+rc_allow_filter "$KIT/nvidia_native_tools_testboot" && no "the allow filter flags the real rc script" || ok "the allow filter passes the real rc script (the unload of nvidia-uvm and the one of drv_unload, nothing else)"
+for _v in 'kldunload nvidia-uvm; kldunload nvidia' 'kldload linux64 && kldunload nvidia-uvm' 'kldunload nvidia-uvm && bectl activate x' 'kldunload nvidia' '	if timeout -k 5 "$PT" kldunload -n "$2" > "$OUT/$1.unload-$2.txt" 2>&1; then kldunload nvidia; fi'; do
 	{ cat "$KIT/nvidia_native_tools_testboot"; printf '%s\n' "$_v"; } > "$T/rc-allow-copy"
 	rc_allow_filter "$T/rc-allow-copy" && ok "the allow filter catches an rc script with the line: $_v" || no "the allow filter lets through: $_v"
 done
@@ -2887,10 +3721,10 @@ else
 	no "G4 static checks failed: $(tr '\n' ';' < "$T/g4-static.out")"
 fi
 
-# F3: the pure decision function, run as a table; every single-condition failure refuses, only the all-true row passes
+# the pure decision function, run as a table; every single-condition failure refuses, only the all-true row passes
 _dm_want="1 1 1 1 1 1 1 1 0"
 _dm_got=$(dm_table "$KIT/nvidia_native_tools_testboot")
-[ "$_dm_got" = "$_dm_want" ] && ok "F3 dm_decide table: every single-condition failure refuses, only the all-true row returns 0 ($_dm_got)" || no "F3 dm_decide table is '$_dm_got', not '$_dm_want'"
+[ "$_dm_got" = "$_dm_want" ] && ok "dm_decide table: every single-condition failure refuses, only the all-true row returns 0 ($_dm_got)" || no "dm_decide table is '$_dm_got', not '$_dm_want'"
 _mk_mutant() {	# _mk_mutant <name> <sed expression>: a copy of the rc with one decision condition changed, cmp-checked distinct
 	sed "$2" "$KIT/nvidia_native_tools_testboot" > "$T/rc-mut-$1"
 	if cmp -s "$KIT/nvidia_native_tools_testboot" "$T/rc-mut-$1"; then no "control: dm_decide mutant $1 does not differ from the original"; return 1; fi
@@ -2922,20 +3756,22 @@ else
 	no "G2 unexpected shutdown sentinel hits: $(cat "$SENT/hits")"
 fi
 
-# the boot comparison against the real boot capture of 2026-11-22 (Track #2362): its own result is counted here
+# the boot comparison against the real boot capture of 2026-11-22: its own result is counted here
 _bf=$(sh "$repo/tests/libnvrm/boot_fixture_test.sh" "$T" 2>&1); _bfrc=$?
+printf '%s\n' "$_bf" | grep '^skipped '
 [ "$_bfrc" = 0 ] && ok "boot_fixture_test.sh: boot_compare.py fails the old capture, passes the derived one, fails every mutation ($(printf '%s\n' "$_bf" | grep -c '^ok') ok)" || no "boot_fixture_test.sh: $_bfrc failure(s): $(printf '%s\n' "$_bf" | grep '^FAIL' | head -3)"
 
 # the documented standalone run (no argument) works on a fresh checkout, which has no tmp/, and says so when it cannot
 _fc=$T/fresh-checkout
 mkdir -p "$_fc/tests/libnvrm" "$_fc/tests/data" "$_fc/lib/libnvrm"
-cp "$repo/tests/libnvrm/boot_fixture_test.sh" "$repo/tests/libnvrm/boot_compare.py" "$repo/tests/libnvrm/board-amp001.env" "$_fc/tests/libnvrm/"
+cp "$repo/tests/libnvrm/boot_fixture_test.sh" "$repo/tests/libnvrm/boot_compare.py" "$repo/tests/libnvrm/boot_bar_test.py" "$repo/tests/libnvrm/board-altra-rtx5060ti.env" "$_fc/tests/libnvrm/"
 cp -R "$repo/tests/data/nvrm-info-boot-20261122T095018Z" "$_fc/tests/data/"
 # the chip family table: the boot fixture test translates the recorded family
 # value to the chip family this table gives for the classes of the capture
 cp -R "$repo/lib/libnvrm/chips" "$_fc/lib/libnvrm/"
 cp "$repo/SOURCES" "$_fc/"
 _fo=$(cd "$_fc" && sh tests/libnvrm/boot_fixture_test.sh 2>&1); _forc=$?
+printf '%s\n' "$_fo" | grep '^skipped '
 [ "$_forc" = 0 ] && [ -d "$_fc/tmp" ] && printf '%s\n' "$_fo" | grep -q '^== boot_fixture_test: 0 failures' && ok "boot_fixture_test.sh with no argument on a checkout without tmp/ runs and exits 0" || no "boot_fixture_test.sh with no argument on a fresh checkout: rc=$_forc: $(printf '%s\n' "$_fo" | tail -2)"
 _fo=$(sh "$repo/tests/libnvrm/boot_fixture_test.sh" /dev/null/nope 2>&1); _forc=$?
 [ "$_forc" = 99 ] && printf '%s\n' "$_fo" | grep -q 'cannot create a scratch directory under /dev/null/nope' && ok "boot_fixture_test.sh: a scratch directory that cannot be made exits 99 with a message (not a failure count)" || no "boot_fixture_test.sh with an unusable scratch dir: rc=$_forc: $_fo"

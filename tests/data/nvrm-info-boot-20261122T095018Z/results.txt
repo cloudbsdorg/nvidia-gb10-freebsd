@@ -1,4 +1,4 @@
-INFO start 2026-11-22T09:50:32Z host amp001 kernel /boot/kernel.rx7600/kernel
+INFO start 2026-11-22T09:50:32Z host altra-rtx5060ti kernel /boot/kernel.rx7600/kernel
 PASS nvidia.ko is loaded
 PASS no Linux ABI kmod loaded before nvrm-info runs
 PASS compat.linux.osrelease does not answer before nvrm-info runs: no Linux ABI

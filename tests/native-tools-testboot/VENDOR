@@ -2,14 +2,16 @@ Vendored copies; make-be.sh and check-be.sh refuse a copy that differs from its 
 
 file = gpu-detect.sh
 repository = cloudbsdorg/uvm-bsd
-commit = 18f680386f50ff468f93e949cd0bb1bab5d91c4b (main; the file was last changed in e3b07d9f04f9287c00747586872bfd9dd0acfabd)
+upstream_commit = 18f680386f50ff468f93e949cd0bb1bab5d91c4b (main; the file was last changed in e3b07d9f04f9287c00747586872bfd9dd0acfabd)
 path = tests/ioctl/testboot/gpu-detect.sh
-sha256 = e5c50f50a1dcb6adb92584407ad092bef4914fd4bc180976a40e0a56c4f65633
+upstream_sha256 = e5c50f50a1dcb6adb92584407ad092bef4914fd4bc180976a40e0a56c4f65633
+sha256 = 6f5962c6f3cc74fec1154454986e99eae6a286637315ec4b2789b31ba128f647
 
 file = testboot-return
 repository = skills (cloudbsd skills), via cloudbsdorg/uvm-bsd 18f680386f50ff468f93e949cd0bb1bab5d91c4b
-branch = agent/2398-amp001-crash-hardening, commit 963715f6937e8bdeeb5e96e3ebf33901f4fd36f9
+upstream_commit = 963715f6937e8bdeeb5e96e3ebf33901f4fd36f9
 path = skills/bectl-safe-deploy/scripts/testboot-return
-sha256 = 3a88d17547c013ce93631d5aa4a414bcae6ccadb6e6653f641553f6df77f4d9d
+upstream_sha256 = 3a88d17547c013ce93631d5aa4a414bcae6ccadb6e6653f641553f6df77f4d9d
+sha256 = a315700ceb0f627c766938627f4775359ce66fa53d40962a9cb95706eb482327
 
-When the skill's testboot-return is merged, install the skill's script instead of this copy.
+sha256 pins this copy; upstream_sha256 is the file at upstream_commit. They differ in comments only.

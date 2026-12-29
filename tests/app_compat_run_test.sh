@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_run_test.sh - tests/app-compat/run.sh and its steps (Track #2375), with fake
+# app_compat_run_test.sh - tests/app-compat/run.sh and its steps, with fake
 # programs, a fake seat probe and a fake pkg: no module, no root, no display.
 #   (a) a clean run: every cell is the one the matrix expects, the three identities run in order
 #       (ungranted with no grant, session while the probe holds the grant, root with none), the

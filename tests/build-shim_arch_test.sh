@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-shim_arch_test.sh - scripts/build-shim.sh builds the OS layer for
-# the running architecture (Track #2475). Offline: a fake prepared tree
+# the running architecture. Offline: a fake prepared tree
 # and a fake module Makefile, no kldload. Scratch under work/tmp, never
 # /tmp.
 #   (a) Hooked amd64 nvidia: make gets MACHINE=amd64 MACHINE_ARCH=amd64,
@@ -155,6 +155,13 @@ else
 	ok "(d) live amd64 check skipped (host is $(uname -s) $arch)"
 fi
 
+mv "$TESTROOT/build/nv-kernel-gb10.o" "$TESTROOT/build/saved.o"
+rc=$(run_shim aarch64 nvidia missing hook)
+if [ "$rc" -ne 0 ] && grep -q build-stubs.sh "$TESTROOT/err-missing"; then
+	ok "missing arm64 core names build-stubs.sh"
+else
+	fail "missing arm64 core did not stop with the recovery step"
+fi
 if [ "$FAILED" -ne 0 ]; then
 	printf 'FAILED %s checks (%s passed)\n' "$FAILED" "$PASSED"
 	exit 1

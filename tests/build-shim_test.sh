@@ -19,7 +19,7 @@
 #                            exported, the build must FAIL (exit 3): make
 #                            runs under env -u MAKEFLAGS ..., so -i cannot
 #                            reach it and turn the failure into a false
-#                            "build: OK" (pass-3 u04 #1)
+#                            "build: OK"
 #   (c) make rc 0, no .ko:   "build: OK" requires a non-empty nvidia.ko;
 #                            a make that succeeds without producing one
 #                            exits 3 with "build: FAILED (no nvidia.ko)"
@@ -81,7 +81,7 @@ set -eu
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
-# Pin the aarch64 path so these cases stay valid on amd64 hosts (Track #2475).
+# Pin the aarch64 path so these cases stay valid on amd64 hosts.
 GB10_TEST_HOOKS=1
 GB10_TEST_ARCH=aarch64
 export GB10_TEST_HOOKS GB10_TEST_ARCH
@@ -128,6 +128,8 @@ fi
 # Fake prepared tree: build-shim.sh requires TREE/nvidia and a .prepared
 # whose line 2 says "state done".
 TREE=$TESTROOT/build/tree
+mkdir -p "$TESTROOT/build"
+printf "fixture core\n" > "$TESTROOT/build/nv-kernel-gb10.o"
 mkdir -p "$TREE/nvidia" "$TESTROOT/logs" || exit 1
 printf 'gb10 prepare-tree.sh %s\nstate done\n' "$TREE" > "$TREE/.prepared"
 LOG=$TESTROOT/logs/shim-test.log

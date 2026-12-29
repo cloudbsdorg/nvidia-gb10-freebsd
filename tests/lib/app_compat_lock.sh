@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_lock.sh - fakes of the lock screen for the application compatibility suites (Track #2375): a fake swaylock
+# app_compat_lock.sh - fakes of the lock screen for the application compatibility suites: a fake swaylock
 # that locks, reads the password a fake wtype types and exits 0 only on the right one, a fake grim that returns the
 # frame of the state the lock is in, and the fake console of app_compat_console.sh.  State lives in FK_LOCK_DIR.
 # Knobs (environment): FK_PASSWORD the right password; FK_LOCK_CRASH the locker dies by a segmentation fault after the

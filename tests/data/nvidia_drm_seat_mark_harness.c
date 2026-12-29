@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * nvidia_drm_seat_mark_harness.c - user-space harness for the scanout mark
- * of nvidia-drm.ko (Track #2375).  The real nv_drm_cbsd_mark_scanout() is
+ * of nvidia-drm.ko.  The real nv_drm_cbsd_mark_scanout() is
  * cut out of the patched nvidia-drm-modeset.c (mark.inc) and run against
  * fakes of the DRM plane states and framebuffers.
  */

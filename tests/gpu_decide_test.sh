@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# gpu_decide_test.sh - the gpu-decide suite (Track #2455, phase 2 slice 1),
+# gpu_decide_test.sh - the gpu-decide suite (phase 2 slice 1),
 # on a FRESH COPY of the STAGED content (checkout-index; after a commit that
 # is the commit), built out of tree with base LLD.  Stage new files before
 # running it.  No hardware and no loaded driver are needed: the test

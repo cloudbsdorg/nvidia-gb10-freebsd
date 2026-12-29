@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_preflight_test.sh - the preflight of the application compatibility run (Track #2375):
+# app_compat_preflight_test.sh - the preflight of the application compatibility run:
 # what a run needs of the host, checked before the first cell, and the commands an operator runs to
 # prepare a test host.  Fake programs and fake files only: no module, no root, no display, no real
 # DRM node.

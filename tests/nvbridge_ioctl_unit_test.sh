@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # nvbridge_ioctl_unit_test.sh - host unit test of the provider modules' shared
-# header (driver/core/linux-bridge/nvbridge_ioctl.h, Track #2363), plus mutants of
+# header (driver/core/linux-bridge/nvbridge_ioctl.h), plus mutants of
 # that header the test must refuse. A mutant that does not build is a FAIL, not
 # a catch. No kernel, no root.
 set -u

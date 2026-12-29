@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# devd_rule_test.sh - the action of driver/platform/nvidia/gb10/devd/nvidia_gb10.conf (Track #2457): it
+# devd_rule_test.sh - the action of driver/platform/nvidia/gb10/devd/nvidia_gb10.conf: it
 # loads nvidia-drm only when the card that raised the event got an attached
 # nvidia child.  The action is taken from the real conf, devd(8)'s variable
 # expansion is reproduced (devd.conf(5): $name becomes $'value'), the absolute

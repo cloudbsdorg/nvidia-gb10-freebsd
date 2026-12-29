@@ -1,0 +1,14 @@
+cudaGraphDestroy
+cudaGraphExecDestroy
+cudaGraphExecUpdate
+cudaGraphGetNodes
+cudaGraphInstantiate
+cudaGraphKernelNodeGetAttribute
+cudaGraphKernelNodeGetParams
+cudaGraphKernelNodeSetParams
+cudaGraphLaunch
+cudaGraphNodeGetType
+cudaMallocManaged
+cudaStreamBeginCapture
+cudaStreamEndCapture
+cudaStreamIsCapturing

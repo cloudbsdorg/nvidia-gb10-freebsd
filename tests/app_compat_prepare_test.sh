@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_prepare_test.sh - the operator step of the application compatibility kit (Track #2375): run.sh -p prints
+# app_compat_prepare_test.sh - the operator step of the application compatibility kit: run.sh -p prints
 # what an operator runs to make a test host ready, and changes nothing.  This suite covers the parts that depend on what the
 # host is running or has: an X server that a display manager started although its service is off in rc.conf, and the lock row's
 # program and credentials.  The commands of the other requirements are in app_compat_preflight_test.sh, which also compares

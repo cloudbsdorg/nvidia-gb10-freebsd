@@ -22,7 +22,7 @@ fail=0
 ok() { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 
-# Architecture (Track #2475).  On amd64 the DRM modules of the target system
+# Architecture.  On amd64 the DRM modules of the target system
 # come from FreeBSD's drm-kmod packages and this repository does not install
 # them; on aarch64 the repository ships its own drm.ko and dmabuf.ko.  Every
 # expectation below is architecture aware: the amd64 cases never expect this
@@ -70,13 +70,17 @@ plant_work() {
 		printf 'planted %s\n' "$_ko" > "$_t/$_ko"
 	done
 	_l=$_w/build/libnvrm-obj
-	mkdir -p -- "$_l/lib" "$_l/info" "$_l/gpusmi" "$_w/sources/$top/doc" \
+	mkdir -p -- "$_l/lib" "$_l/info" "$_l/gpusmi" "$_l/nvkms" "$_l/nvkmsinfo" \
+	    "$_w/sources/$top/doc" \
 	    "$_w/sources/open-gpu-kernel-modules-$ogkm_tag/.git" \
 	    "$_w/src/sys/sys" "$_w/src/include" "$_drm"
 	printf 'so\n' > "$_l/lib/libnvrm.so.1"
 	printf 'a\n' > "$_l/lib/libnvrm.a"
 	printf 'prog\n' > "$_l/info/nvrm-info"
 	printf 'prog\n' > "$_l/gpusmi/gpu-smi"
+	printf 'so\n' > "$_l/nvkms/libnvkms.so.1"
+	printf 'a\n' > "$_l/nvkms/libnvkms.a"
+	printf 'prog\n' > "$_l/nvkmsinfo/nvkms-info"
 	printf 'drm\n' > "$_w/build/drm.ko"
 	printf 'dmabuf\n' > "$_w/build/dmabuf.ko"
 	# Our own module: the install writes it on arm64, and it refuses to
@@ -282,7 +286,7 @@ assert "staged under" in d["note"] and "nothing was loaded" in d["note"], d["not
 EOF
 then ok "installed JSON is one object and agrees with English"; else bad "installed JSON (rc $rc): $(tail -n 4 "$S/installed.json" | tr '\n' ' ')"; fi
 
-# (Track #2475) On amd64 the DRM modules of the target system come from
+# On amd64 the DRM modules of the target system come from
 # FreeBSD's drm-kmod packages; this repository does not install them.  The
 # packaged drm.ko which is already in the destination is left exactly as it
 # is, and it is not claimed in our manifest or in the machine output.
@@ -327,7 +331,7 @@ EOF
 	fi
 fi
 
-# Output wording (Track #2440): the fix names the command the user ran and the
+# Output wording: the fix names the command the user ran and the
 # settings that change where the install goes, the progress lines carry a
 # phase word, and the next steps are commands to paste.
 # The blocked run above went to a DESTDIR, so the fix keeps it.
@@ -597,7 +601,7 @@ else
 	fi
 fi
 
-# ---- review round R3: log directory setup and blocker records --------------
+# ---- log directory setup and blocker records --------------
 
 # A log directory which cannot be created is a blocker in the normal summary.
 W14=$S/w14

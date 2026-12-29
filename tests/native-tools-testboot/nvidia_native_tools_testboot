@@ -7,16 +7,15 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# One-shot test-boot recorder: measure the NVIDIA card with native FreeBSD tools only (Track #2362).  The boot
+# One-shot test-boot recorder: measure the NVIDIA card with native FreeBSD tools only.  The boot
 # environment has linux_enable=NO, no Linux ABI module, no LinuxKPI module (make-be.sh strips amdgpu and drm from
 # kld_list and blocks them in devmatch) and no nvidia-drm.  make-be.sh installs this script; it runs once, in the
 # background, and:
-#   1. arms a dead-man timer (shutdown -r +N): nothing is loaded without one;
-#   2. sets and reads back kern.panic_reboot_wait_time=5 and debug.debugger_on_panic=0;
+#   1. confirms the early shutdown timer: nothing is loaded without one;
+#   2. sets and reads back all four loader panic settings;
 #   3. env-before: the no-Linux guard (guard.sh) on kldstat -v and compat.linux, before anything is loaded;
 #   4. checks the staged files against the hash list, then loads, as root and by full path, the GSP firmware module,
-#      nvidia.ko and nvidia-modeset.ko of /boot/modules.nvnative-test (a build of main without the Linux dependency,
-#      see #2363);
+#      nvidia.ko and nvidia-modeset.ko of /boot/modules.nvnative-test (built without Linux dependencies);
 #   5. env-loaded: the guard again, with nvidia.ko as the positive control;
 #   6. finds the GPU with gpu-detect.sh (vendored from uvm-bsd: PCI class, vendor, the driver parent, never
 #      /dev/nvidia0), opens the chosen node once as root and verifies it is the chosen card;
@@ -28,13 +27,17 @@
 #      uvm-owner-race (each under a deadline), the guards env-uvm-loaded, env-uvm-delta and env-uvm-unloaded-delta,
 #      uvm-leftovers, then kldunload nvidia-uvm (the only unload of the recorder);
 #   9. records the rows that cannot run natively yet, with their evidence (needs-linux, needs-linuxkpi,
-#      not-available): the uvm-bsd ioctl suite and the #2373 probe and race tests, only when no native nvidia-uvm.ko
+#      not-available): the uvm-bsd ioctl suite and the ownership probe and race tests, only when no native nvidia-uvm.ko
 #      is staged (step 8b runs them then; a Linux-dependent module is never installed: nvidia-uvm.ko depends on the
 #      Linuxulator), PRIME import (nvidia-drm.ko depends on LinuxKPI), the render uAPI (no kernel part yet); the
-#      S2 memory row, the S3 channel row and the S4 launch row are not one of them: mem_probe, chan_probe and
+#      memory row, the channel row and the launch row are not one of them: mem_probe, chan_probe and
 #      launch_probe are staged beside nvrm-info and run with it, so the rows nvrm-s2-memory, nvrm-s3-channel and
 #      nvrm-s4-launch are what the probes measured on the card;
 #  10. env-after: the guard a last time, and a delta against env-loaded;
+#  10b. the two optional MT7925 rows, after every native row and env-after, planned and run only when
+#      make-be.sh set their switch: bt-mt7925 (-B: the ng_ubt module, native; 13d3:3630 must stay unattached)
+#      and, last of all because it is the riskiest, wifi-mt7925 (-w: mt76 on LinuxKPI).  Each loads, checks and unloads
+#      its modules under the probe deadline, with a running row before every step that can panic;
 #  11. summarize.py writes summary.json and summary.txt; the run is copied to the copy-out directory;
 #  12. ALWAYS ends with testboot-return NORMAL_BE (a panic excepted: it reboots in 5 seconds, the one-shot is used up).
 #
@@ -48,7 +51,7 @@
 # _lkpi (the LinuxKPI modules the guards compare with, space separated; default: those beside the running kernel),
 # _devdir (/dev), _vram (the board's nominal VRAM in bytes), _vram_reserve
 # (the most the driver may reserve of it, in bytes) and _sm (the compute capability, major.minor), for
-# boot_nvrm_info.sh (values: tests/libnvrm/board-amp001.env), _chan_stress and _chan_stress_seconds (how many
+# boot_nvrm_info.sh (values: tests/libnvrm/board-altra-rtx5060ti.env), _chan_stress and _chan_stress_seconds (how many
 # semaphore releases the channel probe pushes and how long it may run), _node_groups (the groups, names or numbers, separated by spaces or commas, that the RM nodes may belong to for the uvm rows to hand it to their test users, video; gid 0 and the privileged groups are always refused), _uvm_race_seconds (how long each of the five
 # uvm race loops runs, 20; with a native nvidia-uvm.ko staged), _probe_timeout (the deadline, in seconds, of every program the kit
 # runs under timeout(1): the memory and channel probes, the cuda launch probe, the three uvm programs and the unload;
@@ -114,6 +117,20 @@ PT=; PT_OK=; PT_WHY=
 : "${nvidia_native_tools_testboot_app_compat_credentials:=}"
 : "${nvidia_native_tools_testboot_app_compat_drm_node:=}"
 : "${nvidia_native_tools_testboot_lockfile:=/var/run/noshutdown}"
+# the MT7925 rows are optional: make-be.sh -B writes _bt="YES" and -w writes _wifi="YES", and only then is
+# the row planned (planned-optional.txt) and run; _settle is how long the Bluetooth row waits after the load for an
+# attach that must not come (seconds, checked like the deadline); _fw_root is a root the firmware directory is taken
+# under (empty at boot; only tests/native_tools_kit_test.sh sets it, so a test never reads /boot/firmware of the host)
+: "${nvidia_native_tools_testboot_ptx_card:=NO}"
+# the most the card programs of the PTX compiler may run, seconds (named, checked with the other deadlines)
+: "${nvidia_native_tools_testboot_ptx_card_timeout:=600}"
+: "${nvidia_native_tools_testboot_bt:=NO}"
+: "${nvidia_native_tools_testboot_wifi:=NO}"
+: "${nvidia_native_tools_testboot_settle=5}"
+# wifi-mt7925 fails a scan that heard no network (nothing then shows the card receives); YES accepts it, for a site where no
+# network is in range
+: "${nvidia_native_tools_testboot_wifi_empty_ok:=NO}"
+: "${nvidia_native_tools_testboot_fw_root:=}"
 : "${nvidia_native_tools_testboot_version:=/usr/local/etc/nvidia_native_tools_testboot.version}"
 nvidia_native_tools_testboot_real_shutdown=/sbin/shutdown
 : "${nvidia_native_tools_testboot_shutdown:=$nvidia_native_tools_testboot_real_shutdown}"
@@ -283,6 +300,81 @@ deadman_arm()
 	sync
 }
 
+DM_DIR=/var/run/nvidia_native_deadman
+if [ ! -r "$KIT/boot-safety.sh" ]; then
+	echo "cannot read $KIT/boot-safety.sh" >&2
+	exit 1
+fi
+. "$KIT/boot-safety.sh"
+
+recovery_allowed()
+{
+	[ "${autoboot:-}" = yes ] && deadman_allowed ||
+	    { echo "recovery is boot only: ${DM_REFUSE:-not an automatic start}" >&2; return 1; }
+}
+
+watchdog_early()
+{
+	recovery_allowed && boot_watchdog_arm
+}
+
+deadman_early()
+{
+	recovery_allowed || return 1
+	# cleanvar deletes regular files but leaves empty directories behind.
+	# A pending record prevents rmdir and therefore a duplicate arm.
+	OUT=$DM_DIR
+	rmdir "$OUT" 2>/dev/null || :
+	mkdir -m 0700 "$OUT" || { echo "cannot create $OUT for early shutdown" >&2; return 1; }
+	deadman_arm
+	[ "$DM_OK" = 1 ] || { echo "early shutdown failed: $DM_WHY" >&2; return 1; }
+	# Keep shutdown pending even if hardware verification fails.
+	boot_watchdog_arm || return 1
+	printf '%s %s %s\n' "$DM_CHILD" "$DM_ARMED_AT" "$nvidia_native_tools_testboot_deadman" > "$OUT/pending" ||
+	    { echo "cannot record early shutdown in $OUT" >&2; return 1; }
+}
+
+deadman_adopt()
+{
+	DM_OK=0
+	DM_CHILD=
+	DM_WHY="early shutdown timer missing, stale or changed"
+	if read -r _child _armed _minutes < "$1" &&
+	    [ "$_minutes" = "$nvidia_native_tools_testboot_deadman" ] &&
+	    dm_confirm "$_child" 0; then
+		case $_armed in '' | 0* | *[!0-9]*) ;; *)
+			DM_CHILD=$_child
+			DM_ARMED_AT=$_armed
+			DM_OK=1
+			row deadman pass "early timer of $_minutes minutes still pending as pid $DM_CHILD"
+			return 0 ;;
+		esac
+	fi
+	row deadman fail "$DM_WHY"
+}
+
+deadman_pending()
+{
+	if [ "${autoboot:-}" != yes ]; then
+		# Host tests use the guarded, non-setuid stub on a hand run.
+		deadman_arm
+	elif ! deadman_allowed; then
+		DM_WHY="REFUSED: not calling shutdown: $DM_REFUSE"
+		row deadman fail "$DM_WHY"
+	else
+		deadman_adopt "$DM_DIR/pending"
+		if [ "$DM_OK" = 1 ]; then
+			if ! boot_watchdog_arm; then
+				DM_OK=0
+				DM_WHY="SBSA watchdog refresh or readback failed"
+				row watchdog fail "$DM_WHY"
+			fi
+			[ ! -f "$DM_DIR/deadman.txt" ] || cp "$DM_DIR/deadman.txt" "$OUT/"
+			[ ! -f "$WATCHDOG_PLAN_FILE" ] || cp "$WATCHDOG_PLAN_FILE" "$OUT/watchdog.plan"
+		fi
+	fi
+}
+
 deadman_cancel()
 {
 	if [ -z "${DM_CHILD:-}" ]; then
@@ -338,7 +430,7 @@ static_row()
 	esac
 }
 
-# s2_memory_row: the S2 memory row of the kit.  The memory probe (mem_probe, staged beside nvrm-info) runs inside
+# s2_memory_row: the memory row of the kit.  The memory probe (mem_probe, staged beside nvrm-info) runs inside
 # boot_nvrm_info.sh: its PASS and FAIL lines join results.txt and its whole output is mem_probe.txt.  The row is
 # pass when the probe passed every step on every GPU, and the detail is the number of GPUs it measured.
 s2_memory_row()
@@ -350,7 +442,8 @@ s2_memory_row()
 		return 1
 	fi
 	if grep -q '^PASS mem_probe: every memory step passed on every GPU' "$_mr"; then
-		_mg=$(grep -c '^PASS gpu' "$_mp" 2> /dev/null)
+		# Each device emits one PASS per step. Count its ordinal once.
+		_mg=$(awk '/^PASS gpu [0-9]+ / && !seen[$3]++ { n++ } END { print n+0 }' "$_mp" 2> /dev/null)
 		row nvrm-s2-memory pass "${_mg:-0} GPU(s): mem_probe passed every memory step on every GPU"
 		return 0
 	fi
@@ -368,7 +461,7 @@ s2_memory_row()
 	return 1
 }
 
-# nvk_vulkan_row: the NVK row of the kit (Track #2379).  boot_nvrm_info.sh runs "vulkaninfo --summary" and the compute
+# nvk_vulkan_row: the NVK row of the kit.  boot_nvrm_info.sh runs "vulkaninfo --summary" and the compute
 # dispatch (nvk-nvrm-compute) and the draw test (nvk-nvrm-draw) through the staged NVK build (make-be.sh -K) and writes
 # their PASS and FAIL lines, with the full reason of a failure (the step, the VkResult, the reason, the driver's log
 # lines), into results.txt.  The row is pass when all passed, fail with those lines as the detail, and not-available when no build was staged.
@@ -400,7 +493,7 @@ nvk_vulkan_row()
 	return 1
 }
 
-# s3_channel_row: the S3 channel row of the kit.  The channel probe (chan_probe, staged beside mem_probe) runs
+# s3_channel_row: the channel row of the kit.  The channel probe (chan_probe, staged beside mem_probe) runs
 # inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
 # chan_probe.txt.  The row is pass when the probe passed every channel step on every GPU, and the detail is the
 # latency the probe measured and the stress it ran.
@@ -476,6 +569,145 @@ cuda_launch_eval()
 	[ "$_cp" -gt 0 ] || _why="$_why no PASS line at all (cuda-native-launch.out);"
 	row cuda-native-launch fail "${_why# }"
 	return 1
+}
+
+# One line per coverage ID and probe. Run shared probes once and retain their output.
+device_cuda_rows()
+{
+	local manifest table id program extra status evidence failed count result
+	manifest=$MODS/device-cuda-rows.txt
+	table=$OUT/device-cuda-rows.tsv
+	if [ ! -f "$manifest" ]; then
+		row device-cuda-rows not-available "no staged device coverage manifest"
+		return 0
+	fi
+	pt_refused device-cuda-rows && return 1
+	if ! hash_ok device-cuda-rows.txt || ! awk '
+	    (NF != 2 && NF != 3) || (NF == 3 && $3 !~ /^([a-z0-9_]+)$/) || $1 !~ /^[a-z_0-9]+-[0-9]+$/ || $2 !~ /^device_[a-z0-9_]+$/ || seen[$1]++ { exit 1 }
+	    END { if (!NR) exit 1 }' "$manifest"; then
+		row device-cuda-rows fail "invalid device coverage manifest or checksum"
+		return 1
+	fi
+	for program in libcuda.so.1 libnvrm.so.1 libcudart.so.13 libcublas.so.13 libcublasLt.so.13 nvptx-compile; do
+		if ! hash_ok "$program"; then
+			row device-cuda-rows fail "missing or changed $program"
+			return 1
+		fi
+	done
+	: > "$table" || return 1
+	failed=0
+	count=0
+	while read -r id program extra || [ -n "$id" ]; do
+		evidence=$program${extra:+-$extra}.out
+		status=$(awk -v name="$evidence" '$3 == name { print $2; exit }' "$table")
+		if [ -z "$status" ]; then
+			status=fail
+			if ! hash_ok "$program"; then
+				echo "missing or changed $program" > "$OUT/$evidence"
+			else
+				running device-cuda-rows "running $program for $id"
+				result=0
+				( cd "$OUT" && timeout -k 5 "$PT" env LD_LIBRARY_PATH="$MODS" \
+				    CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_DRIVER_LIBRARY="$MODS/libcuda.so.1" \
+				    CUDA_NATIVE_PTX_COMPILER="$MODS/nvptx-compile" CUBLAS_NATIVE_BACKEND=device \
+				    "$MODS/$program" ${extra:+"$extra"} </dev/null ) > "$OUT/$evidence" 2>&1 || result=$?
+				echo "exit $result" >> "$OUT/$evidence"
+				if [ "$result" = 0 ]; then status=pass; fi
+			fi
+		fi
+		printf '%s\t%s\t%s\n' "$id" "$status" "$evidence" >> "$table" || return 1
+		count=$((count + 1))
+		if [ "$status" = fail ]; then failed=$((failed + 1)); fi
+	done < "$manifest"
+	status=pass
+	if [ "$failed" -ne 0 ]; then status=fail; fi
+	row device-cuda-rows "$status" "$failed of $count failed, see device-cuda-rows.tsv"
+	[ "$failed" = 0 ]
+}
+
+# ptx_card_row: the card programs of the PTX compiler (tests/card of the compiler tree: run.sh makes the programs with the
+# staged nvptx-compile, runs them through the staged libcuda on the real GPU and compares them with the host model).  Run
+# when make-be.sh staged nvptx_card_runner, ptx-card.tar and compiler-manifest.json (the builder's evidence: the full tip of
+# the compiler and the SHA-256 of nvptx-compile, nvptx_card_runner, libcuda.so.1 and libnvrm.so.1).  The compiler's results
+# are a directory of their own, $OUT/ptx-card, with run.json and build.json beside the report.json and programs.txt that
+# run.sh writes: `landctl card-run record cloudbsdorg/openmesa <tip> $OUT/ptx-card` reads it.  Its judgment is its own: the
+# driver's results.jsonl gets only the unplanned info row ptx-card-result, never a fail, so a failed card program does
+# not fail the driver's record and a failed driver row does not fail the compiler's.  The files are measured before
+# anything runs; a file that is not in the manifest ends the step with no build.json and the programs are not started.
+# run.sh exit: 0 every program matched, 1 a program failed or ran in part, 3 none failed and some did not run.
+ptx_card_row()
+{
+	local f dir evid rc why
+	if [ "${PT_OK:-}" != 1 ]; then
+		row ptx-card-result info "not started: ${PT_WHY:-the deadline was not checked}"
+		return 1
+	fi
+	for f in libcuda.so.1 libnvrm.so.1 nvptx-compile nvptx_card_runner ptx-card.tar compiler-manifest.json; do
+		if ! hash_ok "$f"; then
+			row ptx-card-result info "not started: missing or changed $f in the stage; the compiler directory cannot become a card record"
+			return 1
+		fi
+	done
+	evid=$OUT/ptx-card-evidence
+	why=$(/usr/local/bin/python3 -I - "$evid" "$MODS/compiler-manifest.json" "$MODS" 2>&1 <<'PYSTART'
+import datetime, hashlib, json, platform, sys
+from pathlib import Path
+evid, manifest, mods = map(Path, sys.argv[1:4])
+build = json.loads(manifest.read_text())
+def measured(paths):
+    result = {}
+    for path in paths:
+        if path.name in result:
+            sys.exit("ambiguous program name")
+        with path.open("rb") as stream:
+            result[path.name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return result
+actual = dict(compiler=measured([mods / "nvptx-compile"]), runner=measured([mods / "nvptx_card_runner"]),
+              libraries=measured([mods / "libcuda.so.1", mods / "libnvrm.so.1"]))
+if build != dict(actual, tip=build["tip"]):
+    sys.exit("the staged compiler, runner or libraries differ from the compiler manifest")
+evid.mkdir()
+(evid / "build.json").write_text(json.dumps(build, sort_keys=True))
+run = dict(tip=build["tip"], host=platform.node(), kernel=platform.release(), skip_reasons={},
+           begin=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+           command="run.sh --libcuda libcuda.so.1 --compiler nvptx-compile --runner nvptx_card_runner")
+(evid / "run.json").write_text(json.dumps(run))
+PYSTART
+	) || { row ptx-card-result info "not started: $(printf '%s\n' "$why" | tail -n 1): the compiler directory has no build.json and cannot become a card record"; return 1; }
+	dir=$OUT/ptx-card-programs
+	if ! mkdir "$dir" || ! tar -xf "$MODS/ptx-card.tar" -C "$dir"; then
+		row ptx-card-result info "not started: ptx-card.tar does not unpack"
+		return 1
+	fi
+	running ptx-card-result "running the card programs of the PTX compiler: a panic from here leaves this row last"
+	rc=0
+	( cd "$OUT" && timeout -k 5 "$nvidia_native_tools_testboot_ptx_card_timeout" env LD_LIBRARY_PATH="$MODS" \
+	    CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_DRIVER_LIBRARY="$MODS/libcuda.so.1" \
+	    sh "$dir/run.sh" --libcuda "$MODS/libcuda.so.1" --compiler "$MODS/nvptx-compile" \
+	    --runner "$MODS/nvptx_card_runner" --out "$OUT/ptx-card" </dev/null ) > "$OUT/ptx-card.out" 2>&1 || rc=$?
+	echo "exit $rc" >> "$OUT/ptx-card.out"
+	why=$(/usr/local/bin/python3 -I - "$evid" "$OUT/ptx-card" "$OUT/gpu-verify.json" 2>&1 <<'PYFINISH'
+import datetime, json, sys
+from pathlib import Path
+evid, target, gpu_file = map(Path, sys.argv[1:4])
+run = json.loads((evid / "run.json").read_text())
+gpu = json.loads(gpu_file.read_text())["found"]
+run["pci_id"] = ":".join(gpu[k].lower().removeprefix("0x") for k in ("vendor", "device"))
+run["card"] = gpu["bus_id"]
+run["end"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+(target / "run.json").write_text(json.dumps(run))
+(target / "build.json").write_text((evid / "build.json").read_text())
+PYFINISH
+	) || row ptx-card-result info "no complete run.json for the compiler directory: $(printf '%s\n' "$why" | tail -n 1)"
+	rm -rf "$evid"
+	case $rc in
+	0) row ptx-card-result info "pass: every card program matched the host model (ptx-card.out, ptx-card/report.txt)" ;;
+	1) row ptx-card-result info "fail: a card program failed or ran in part (ptx-card/report.txt)" ;;
+	3) row ptx-card-result info "incomplete: no card program failed and some did not run (ptx-card/report.txt)" ;;
+	124 | 137) row ptx-card-result info "fail: stopped at the deadline of $nvidia_native_tools_testboot_ptx_card_timeout seconds" ;;
+	*) row ptx-card-result info "fail: run.sh exit $rc (ptx-card.out)" ;;
+	esac
+	[ "$rc" = 0 ]
 }
 
 # cuda_launch_row: the row cuda-native-launch.  A CUDA program, compiled by our compiler (nvptx-compile), loaded and
@@ -650,7 +882,7 @@ app_compat_row()
 	return 0
 }
 
-# s4_launch_row: the S4 launch row of the kit.  The launch probe (launch_probe, staged beside chan_probe) runs
+# s4_launch_row: the launch row of the kit.  The launch probe (launch_probe, staged beside chan_probe) runs
 # inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
 # launch_probe.txt.  The row is pass when the probe passed every launch step on every GPU; the detail is the
 # line that says the GPU wrote the word (the first launch) and the latency of the repeated launches, or, when
@@ -688,19 +920,35 @@ run_body()
 {
 	probe_timeout_init
 	[ -z "$PT_WHY" ] || echo "== $PT_WHY: every program that would run under this deadline is not started"
-	deadman_arm	# check-be: deadman-arm
+	deadman_pending	# check-be: deadman-arm
 	row kit-version info "kit commit $(cat "$nvidia_native_tools_testboot_version" 2> /dev/null || echo unknown), BE $(bectl list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}'), kernel $(sysctl -n kern.bootfile 2> /dev/null)"
 	# a dot of a missing file would end this shell and skip testboot-return: check first
 	if [ -r "$KIT/guard.sh" ]; then . "$KIT/guard.sh"; else row guard-lib error "$KIT/guard.sh cannot be read: nothing is loaded"; row done info "the run is over"; return; fi
 	# the guard names the loader it can see: the rc.conf and the rc.d scripts of this boot environment say which
 	# service loads a module by itself (a required_modules entry, or the hwprobe through devd)
 	GUARD_ROOT=/; export GUARD_ROOT
-	sysctl kern.panic_reboot_wait_time=5 debug.debugger_on_panic=0 > "$OUT/sysctl-set.txt" 2>&1
-	_ps=$(sysctl -n kern.panic_reboot_wait_time debug.debugger_on_panic 2>&1 | tr '\n' ' ')
+	_panic_keys=
+	_panic_want=
+	for _pair in $PANIC_SETTINGS; do
+		_panic_keys="$_panic_keys ${_pair%=*}"
+		_panic_want="$_panic_want${_pair#*=} "
+	done
+	_ps=
+	if sysctl $PANIC_SETTINGS > "$OUT/sysctl-set.txt" 2>&1 &&
+	    _readback=$(sysctl -n $_panic_keys 2>> "$OUT/sysctl-set.txt"); then
+		_ps=$(printf '%s\n' "$_readback" | tr '\n' ' ')
+	fi
 	ok=1
 	# check-be: deadman-gate (the next line)
 	if [ "$DM_OK" != 1 ]; then ok=0; row load-skipped-no-deadman fail "nothing is loaded because $DM_WHY"; fi
-	if [ "$_ps" = "5 0 " ]; then row panic-settings pass "kern.panic_reboot_wait_time 5, debug.debugger_on_panic 0"; else row panic-settings fail "read back '$_ps', not '5 0'"; ok=0; fi
+	PANIC_OK=0
+	if [ "$_ps" = "$_panic_want" ]; then
+		PANIC_OK=1
+		row panic-settings pass "wait $PANIC_WAIT_SECONDS seconds, debugger off, trace and powercycle on"
+	else
+		row panic-settings fail "read back wait/debugger/trace/powercycle '$_ps'"
+		ok=0
+	fi
 	_le=$(sysrc -n linux_enable 2> /dev/null)
 	case $_le in [Nn][Oo]) row linux-enable pass "linux_enable is $_le" ;; *) row linux-enable fail "linux_enable is '${_le:-unset}', not NO"; ok=0 ;; esac
 	env_snapshot env-before || ok=0
@@ -720,6 +968,37 @@ run_body()
 		guard_row "ko-native-$_k" "$_l" "$_s"
 		[ "$_s" = 0 ] || ok=0
 	done
+	# A GB10 is told by its PCI ids, now; the SMMU in front of its GPU is programmed by gb10smmu.ko before nvidia.ko
+	# loads.  A GB10 with no gb10smmu.ko in the stage, or booted with the in-kernel IOMMU (which programs the same
+	# SMMU), loads nothing.
+	_gb10=0
+	_gbw=$(guard_is_gb10); _gbs=$?
+	if [ "$_gbs" = 2 ]; then
+		row gb10smmu-detect fail "$_gbw; nothing is loaded"
+		ok=0
+	elif [ "$_gbs" = 0 ]; then
+		_gb10=1
+		row gb10smmu-detect info "a GB10 (PCI vendor $GUARD_GB10_VENDOR, device $GUARD_GB10_DEVICE) is in this machine: gb10smmu.ko is loaded before nvidia.ko"
+		if [ ! -f "$MODS/gb10smmu.ko" ]; then
+			row gb10smmu-missing fail "this machine is a GB10 and $MODS/gb10smmu.ko is not staged: make-be.sh -m needs gb10smmu.ko in the stage (scripts/build-gb10smmu.sh); nothing is loaded"
+			ok=0
+		else
+			if hash_ok gb10smmu.ko; then row hash-gb10smmu.ko pass "$(sha256 -q "$MODS/gb10smmu.ko")"; else row hash-gb10smmu.ko fail "$MODS/gb10smmu.ko is not the hash of $KIT/SHA256.txt"; ok=0; fi
+			_l=$(guard_ko_native "$MODS/gb10smmu.ko" "$OUT/kodep" $_lk); _s=$?
+			guard_row ko-native-gb10smmu "$_l" "$_s"
+			[ "$_s" = 0 ] || ok=0
+		fi
+		_why=$(guard_iommu_conflict "$(sysctl -n kern.bootfile 2> /dev/null)"); _is=$?
+		if [ "$_is" = 0 ]; then
+			row iommu-conflict fail "gb10smmu.ko and the in-kernel IOMMU program the same SMMU: $_why; nothing is loaded"
+			ok=0
+		elif [ "$_is" != 1 ]; then
+			row iommu-conflict fail "it cannot be told whether the in-kernel IOMMU is in use ($_why); nothing is loaded"
+			ok=0
+		fi
+	else
+		row gb10smmu-detect info "no GB10 in this machine: gb10smmu.ko is not loaded"
+	fi
 
 	if [ "$ok" = 1 ]; then
 		# The RM's own reason for a refusal: its debug messages for the
@@ -738,8 +1017,19 @@ run_body()
 		else
 			row rm-msg fail "the RM message rule was not taken: $(cat "$OUT/rm-msg.txt" 2>/dev/null): the reason a refusal gives may be missing from the log"
 		fi
-		running load "kldload the GSP firmware, nvidia.ko, nvidia-modeset.ko: a panic from here leaves this row last"
+		if [ "$_gb10" = 1 ]; then
+			running load-gb10smmu "kldload gb10smmu.ko before nvidia.ko: a panic from here leaves this row last"
+			if kldload "$MODS/gb10smmu.ko" > "$OUT/kldload-gb10smmu.txt" 2>&1; then
+				row load-gb10smmu pass "loaded $MODS/gb10smmu.ko before nvidia.ko"
+			else
+				row load-gb10smmu fail "kldload gb10smmu failed: $(cat "$OUT/kldload-gb10smmu.txt")"
+				ok=0
+			fi
+		fi
+		# nothing of the driver is loaded when gb10smmu.ko did not load
+		if [ "$ok" = 1 ]; then running load "kldload the GSP firmware, nvidia.ko, nvidia-modeset.ko: a panic from here leaves this row last"; fi
 		for _k in nvidia_gsp_ga10x_fw nvidia nvidia-modeset; do	# check-be: load-order
+			[ "$ok" = 1 ] || break
 			if kldload "$MODS/$_k.ko" > "$OUT/kldload-$_k.txt" 2>&1; then
 				row "load-$_k" pass "loaded $MODS/$_k.ko"
 			else
@@ -885,8 +1175,10 @@ run_body()
 		fi
 		cuda_launch_row || :
 		cuda_stream_vmm_row || :
+		device_cuda_rows || :
+		[ "$nvidia_native_tools_testboot_ptx_card" != YES ] || ptx_card_row || :
 	else
-		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan cuda-mem cuda-native-launch cuda-stream-event-vmm rm-msg-off; do
+		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan cuda-mem cuda-native-launch cuda-stream-event-vmm device-cuda-rows rm-msg-off; do
 			grep -q "^{\"row\":\"$_r\"," "$OUT/results.jsonl" || row "$_r" not-run "not reached: a step before it failed (see the rows above)"
 		done
 	fi
@@ -900,6 +1192,7 @@ run_body()
 	for _r in prime-import render-uapi; do static_row "$_r"; done
 	app_compat_row || :
 
+	# check-be: env-after (the next line)
 	if [ -f "$OUT/env-loaded.kldstat" ]; then
 		env_snapshot env-after nvidia.ko || :
 		_dl=$(guard_env_delta "$OUT/env-loaded.kldstat" "$OUT/env-after.kldstat"); _ds=$?
@@ -908,11 +1201,298 @@ run_body()
 		env_snapshot env-after || :
 		row env-after-delta not-available "no env-loaded listing to compare with: nothing was loaded"
 	fi
-	dmesg > "$OUT/dmesg-after.txt" 2>&1
-	row done info "the run is over; summarize.py gives the reading"
+	dmesg > "$OUT/dmesg-after.txt" 2>&1	# check-be: env-after-delta (the line after its row)
+	# the MT7925 rows: after every native row and its env-after check are recorded, Wi-Fi (LinuxKPI) last
+	[ "$nvidia_native_tools_testboot_bt" != YES ] || bt_row || :	# check-be: bt-row
+	[ "$nvidia_native_tools_testboot_wifi" != YES ] || wifi_row || :	# check-be: wifi-row
+	row done info "the run is over; summarize.py gives the reading"	# check-be: done
 }
 
-# --- the uvm rows (Track #2362, #2363) ---------------------------------------------------------------------------
+# --- the MediaTek MT7925 rows ------------------------------------------------------
+# Both run after env-after and env-after-delta are recorded, so nothing they load is counted against the native rows;
+# wifi-mt7925 is last because mt76 on LinuxKPI is the riskiest load of the run.  The names they share with make-be.sh
+# and check-be.sh are in guard.sh (GUARD_BT_*, GUARD_WIFI_*).  Every load, unload, HCI command and wlan step runs under
+# the checked probe deadline ($PT) with a running row written and synced before it.  Neither row unloads a module it
+# did not load.
+
+# drv_gate <row>: 0 when this run may load a driver: the dead-man timer is pending, the panic settings read back and
+# the deadline was checked.  Otherwise the row says why and nothing is loaded.
+drv_gate()
+{
+	if [ "${DM_OK:-0}" != 1 ]; then row "$1" not-run "nothing is loaded because $DM_WHY"; return 1; fi
+	if [ "${PANIC_OK:-0}" != 1 ]; then row "$1" not-run "nothing is loaded: the panic settings did not read back (row panic-settings)"; return 1; fi
+	pt_refused "$1" && return 1
+	return 0
+}
+
+# drv_load <row> <module path or name>: kldload under the deadline; on failure DRV_WHY says what happened
+drv_load()
+{
+	_dn=${2##*/}; _dn=${_dn%.ko}
+	running "$1" "kldload $2 (deadline $PT s): a panic from here leaves this row last"
+	timeout -k 5 "$PT" kldload "$2" > "$OUT/$1.kldload-$_dn.txt" 2>&1
+	_drc=$?
+	case $_drc in
+	0) return 0 ;;
+	124 | 137) DRV_WHY="kldload $_dn was stopped after $PT s (exit $_drc): timed out" ;;
+	*) DRV_WHY="kldload $_dn failed (exit $_drc): $(head -c 160 "$OUT/$1.kldload-$_dn.txt" | tr '\n' ' ')" ;;
+	esac
+	return 1
+}
+
+# drv_unload <row> <file name>: kldunload -n (by name) under the deadline; a failure is added to DRV_UNWHY
+drv_unload()
+{
+	running "$1" "unload $2 (deadline $PT s): a panic from here leaves this row last"
+	timeout -k 5 "$PT" kldunload -n "$2" > "$OUT/$1.unload-$2.txt" 2>&1	# check-be: driver-unload
+	_drc=$?
+	[ "$_drc" -ne 0 ] || return 0
+	case $_drc in
+	124 | 137) DRV_UNWHY="$DRV_UNWHY the unload of $2 was stopped after $PT s (exit $_drc): timed out;" ;;
+	*) DRV_UNWHY="$DRV_UNWHY the unload of $2 failed (exit $_drc): $(head -c 120 "$OUT/$1.unload-$2.txt" | tr '\n' ' ');" ;;
+	esac
+	return 1
+}
+
+# drv_snapshot <row> <file>: kldstat -v into the file, before a row loads anything; fails with the reason in DRV_WHY when
+# kldstat failed or listed no file, because the unloads at the end tell what the row loaded from this listing alone
+drv_snapshot()
+{
+	if kldstat -v > "$2" 2>&1 && [ -n "$(guard_kld_files "$2" | sed -n 1p)" ]; then return 0; fi
+	DRV_WHY="the module listing before the row could not be read (kldstat -v, $2): nothing is loaded"
+	return 1
+}
+
+# drv_unload_new <row> <kldstat -v before>: unloads every file that is loaded now and was not before the row, the last
+# loaded first: the modules the row loaded, what their loads pulled in on their own (linuxkpi under linuxkpi_wlan) and a
+# module of a load that hung after it registered; a file that was loaded before the row is never unloaded
+drv_unload_new()
+{
+	kldstat -v > "$OUT/$1.kldstat-unload" 2>&1
+	guard_kld_files "$2" | sort -u > "$OUT/$1.files-before"
+	for _un in $(guard_kld_files "$OUT/$1.kldstat-unload" | tail -r); do
+		grep -qxF -- "$_un" "$OUT/$1.files-before" || drv_unload "$1" "$_un" || :
+	done
+}
+
+# drv_step <row> <what> <file> <command...>: a probe step under the deadline, after a running row; DRV_WHY on failure
+drv_step()
+{
+	_dr=$1; _dw=$2; _df=$3; shift 3
+	running "$_dr" "$_dw (deadline $PT s): a panic from here leaves this row last"
+	timeout -k 5 "$PT" "$@" > "$OUT/$_df" 2>&1
+	_drc=$?
+	case $_drc in
+	0) return 0 ;;
+	124 | 137) DRV_WHY="$_dw was stopped after $PT s (exit $_drc): timed out" ;;
+	*) DRV_WHY="$_dw failed (exit $_drc): $(head -c 160 "$OUT/$_df" | tr '\n' ' ')" ;;
+	esac
+	return 1
+}
+
+# drv_listing_back <row> <kldstat -v before>: empty when the module listing is the one before the row again, else why not
+drv_listing_back()
+{
+	kldstat -v > "$OUT/$1.kldstat-after" 2>&1
+	guard_kld_names "$2" | sort -u > "$OUT/$1.names-before"
+	guard_kld_names "$OUT/$1.kldstat-after" | sort -u > "$OUT/$1.names-after"
+	_dx=$(comm -13 "$OUT/$1.names-before" "$OUT/$1.names-after" | tr '\n' ' ')
+	_dy=$(comm -23 "$OUT/$1.names-before" "$OUT/$1.names-after" | tr '\n' ' ')
+	[ -z "$_dx$_dy" ] || printf 'after the unload: still there %s; gone %s;' "${_dx:-nothing}" "${_dy:-nothing}"
+}
+
+# bt_row: bt-mt7925 (planned only with make-be.sh -B). puts 13d3:3630 on ng_ubt's ignore list: with the
+# module, ubt is meant NOT to attach to this card until a MediaTek firmware loader exists (a future row,
+# which will install the firmware and run hccontrol).  So the row proves only that, with the module(s) loaded:
+# no ubt attach line appears in the dmesg delta; none of the HCI_Reset status 0x0c ("Command Disallowed") lines every
+# boot showed since 2026-12-17 appears; the ugen device of 13d3:3630 stays listed by usbconfig.  The firmware image of
+# the stage is recorded as present and hashed, and is not installed.  The modules (checked again: hash, native) are
+# loaded in the order of their list, the row waits _settle seconds for an attach, and unloads in reverse order; the
+# listing must be the one before the row again.  A module of the same name that is already loaded (the stock ng_ubt)
+# is not replaced: the row fails and unloads nothing.
+bt_row()
+{
+	_bd=$MODS/bt
+	drv_gate bt-mt7925 || return 1
+	if [ ! -d "$_bd" ]; then row bt-mt7925 fail "nvidia_native_tools_testboot_bt is YES and $_bd is missing: nothing is loaded (make-be.sh -B BTDIR stages it)"; return 1; fi
+	_sw=$(uvm_num_why "$nvidia_native_tools_testboot_settle" nvidia_native_tools_testboot_settle 1 600)
+	[ -z "$_sw" ] || { row bt-mt7925 fail "$_sw: nothing is loaded"; return 1; }
+	_bl=$(guard_bt_stage "$_bd" "$OUT/kodep") || { row bt-mt7925 fail "the Bluetooth stage: ${_bl#* }: nothing is loaded"; return 1; }
+	_bko=$(printf '%s\n' "$_bl" | grep '\.ko$')
+	for _k in $_bko; do
+		_l=$(guard_ko_native "$_bd/$_k" "$OUT/kodep" $_lk) || { row bt-mt7925 fail "${_l#* }: nothing is loaded"; return 1; }
+		if kldstat -q -n "$_k" > /dev/null 2>&1; then
+			row bt-mt7925 fail "$_k is already loaded (the stock module, loaded before devmatch_blocklist could stop it?): it is not replaced and nothing is unloaded"
+			return 1
+		fi
+	done
+	_fwh=$(sha256 -q "$_bd/$GUARD_BT_FW_NAME" 2> /dev/null)
+	_bid=${GUARD_BT_USB_VENDOR#0x}:${GUARD_BT_USB_PRODUCT#0x}
+	# the positive control: the card is there before the load, or nothing would be proven
+	_ugb=$(bt_ugen bt-mt7925.usb-before.txt)
+	_hw=$(bt_hung bt-mt7925.usb-before.txt)
+	[ -z "$_hw" ] || { row bt-mt7925 fail "$_hw (bt-mt7925.usb-before.txt): nothing is loaded, nothing would be proven"; return 1; }
+	[ -n "$_ugb" ] || { row bt-mt7925 fail "no ugen device of $_bid before the load (bt-mt7925.usb-before.txt): nothing is loaded, nothing would be proven"; return 1; }
+	dmesg > "$OUT/bt-mt7925.dmesg-before.txt" 2>&1
+	DRV_WHY=; drv_snapshot bt-mt7925 "$OUT/bt-mt7925.kldstat-before" || { row bt-mt7925 fail "$DRV_WHY"; return 1; }
+	DRV_WHY=; DRV_UNWHY=
+	for _k in $_bko; do
+		drv_load bt-mt7925 "$_bd/$_k" || break
+	done
+	_uga=
+	if [ -z "$DRV_WHY" ]; then
+		sleep "$nvidia_native_tools_testboot_settle"
+		# the dmesg delta is taken after the last step (usbconfig), so a line that step provokes is in it
+		_uga=$(bt_ugen bt-mt7925.usb-after.txt)
+		dmesg > "$OUT/bt-mt7925.dmesg-after.txt" 2>&1
+		diff "$OUT/bt-mt7925.dmesg-before.txt" "$OUT/bt-mt7925.dmesg-after.txt" | sed -n 's/^> //p' > "$OUT/bt-mt7925.dmesg-new.txt"
+		_att=$(grep -E "$GUARD_BT_ATTACH_RE" "$OUT/bt-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		_rst=$(grep -E "$GUARD_BT_RESET_RE" "$OUT/bt-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		[ -z "$_att" ] || DRV_WHY="$DRV_WHY a ubt attach appeared while ng_ubt was loaded (the card $_bid should be ignored; check the line names the card or another adapter):${_att%;};"
+		[ -z "$_rst" ] || DRV_WHY="$DRV_WHY an HCI_Reset status 0x0c (Command Disallowed) line appeared: ${_rst%;};"
+		_hw=$(bt_hung bt-mt7925.usb-after.txt)
+		if [ -n "$_hw" ]; then DRV_WHY="$DRV_WHY $_hw (bt-mt7925.usb-after.txt);"
+		elif [ -z "$_uga" ]; then DRV_WHY="$DRV_WHY the ugen device of $_bid is no longer listed by usbconfig (it was $_ugb);"; fi
+	fi
+	drv_unload_new bt-mt7925 "$OUT/bt-mt7925.kldstat-before"
+	_back=$(drv_listing_back bt-mt7925 "$OUT/bt-mt7925.kldstat-before")
+	_fw="firmware $GUARD_BT_FW_NAME present, sha256 ${_fwh:-unreadable}, not installed (no MediaTek loader yet)"
+	if [ -z "$DRV_WHY$DRV_UNWHY$_back" ]; then
+		row bt-mt7925 pass "native ng_ubt after env-after: loaded ${_bko}; no ubt attach and no HCI_Reset 0x0c line in the dmesg delta; $_uga ($_bid) still listed; unloaded, the listing is the one before the row again; $_fw"
+		return 0
+	fi
+	_dw=${DRV_WHY# }
+	row bt-mt7925 fail "${_dw:+$_dw }${DRV_UNWHY# }$_back $_fw (bt-mt7925.dmesg-new.txt)"
+	return 1
+}
+
+# bt_ugen <file>: the ugen name of the MT7925 Bluetooth half (GUARD_BT_USB_VENDOR:GUARD_BT_USB_PRODUCT) that usbconfig
+# lists, or nothing; what usbconfig said goes to <file> in the run directory.  A usbconfig that is stopped at the
+# deadline, or that fails, leaves <file>.hung with what happened (bt_hung reads it): a usbconfig that hung or failed is
+# not a missing card
+bt_ugen()
+{
+	: > "$OUT/$1"; rm -f "$OUT/$1.hung"
+	timeout -k 5 "$PT" usbconfig list > "$OUT/$1.list" 2> "$OUT/$1.err"; _ur=$?
+	cat "$OUT/$1.list" "$OUT/$1.err" >> "$OUT/$1"
+	case $_ur in
+	0) ;;
+	124 | 137) printf 'usbconfig list was stopped after %s s (exit %s): timed out' "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;;
+	*) bt_usb_failed "$_ur" "$OUT/$1.err" > "$OUT/$1.hung"; return 0 ;;
+	esac
+	_ufail=
+	for _u in $(sed -n 's/^\(ugen[0-9]*\.[0-9]*\):.*/\1/p' "$OUT/$1.list"); do
+		_dd=$(timeout -k 5 "$PT" usbconfig -d "$_u" dump_device_desc 2> "$OUT/$1.err"); _ur=$?
+		cat "$OUT/$1.err" >> "$OUT/$1"
+		case $_ur in
+		0) ;;
+		124 | 137) printf 'usbconfig -d %s dump_device_desc was stopped after %s s (exit %s): timed out' "$_u" "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;;
+		*) [ -n "$_ufail" ] || _ufail="$(bt_usb_failed "$_ur" "$OUT/$1.err") (usbconfig -d $_u dump_device_desc)" ;;
+		esac
+		printf '%s\n' "$_dd" >> "$OUT/$1"
+		if printf '%s\n' "$_dd" | grep -Eq "idVendor = $GUARD_BT_USB_VENDOR( |\$)" && printf '%s\n' "$_dd" | grep -Eq "idProduct = $GUARD_BT_USB_PRODUCT( |\$)"; then
+			echo "$_u"; return 0
+		fi
+	done
+	# the card was not found: when a dump failed, that failure is the reason, not a missing card
+	[ -z "$_ufail" ] || printf '%s' "$_ufail" > "$OUT/$1.hung"
+	return 0
+}
+
+# bt_usb_failed <exit status> <stderr file>: "usbconfig failed: <status> <message>", the message cut to GUARD_USB_ERR_BYTES
+bt_usb_failed()
+{
+	_um=$(head -c "$GUARD_USB_ERR_BYTES" "$2" 2> /dev/null | tr '\n' ' ' | sed 's/ *$//')
+	printf 'usbconfig failed: %s %s' "$1" "${_um:-(no message)}"
+}
+
+# bt_hung <file>: why the last bt_ugen of that file was stopped at the deadline or failed, or nothing
+bt_hung()
+{
+	cat "$OUT/$1.hung" 2> /dev/null
+}
+
+# wifi_row: wifi-mt7925, the last row of the run.  mt76 is a LinuxKPI driver, which this kit keeps away from the native
+# rows: it is loaded only here, after env-after and env-after-delta are recorded, and summarize.py keeps the row out
+# of the native verdict (LINUXKPI_ROWS).  The staged modules (make-be.sh -w: $MODS/wifi) are checked again, with their
+# dependencies against the running kernel's directory (each exported there, or by the stage, in a version the range of
+# the dependency accepts); linuxkpi_wlan is loaded by name from the running kernel's directory,
+# then mt76_core.ko and if_mt7925.ko; the device is the one that appears in net.wlan.devices and in an attach line of
+# the dmesg delta (never a guessed name); the firmware files must be in GUARD_WIFI_FW_DIR and the dmesg delta after the
+# scan must have no firmware error (that is all the row can tell: no success line is known); wlan0 is created on the
+# device, scans once and is destroyed; every file the loads added is unloaded, the last loaded first.
+wifi_row()
+{
+	_wd=$MODS/wifi
+	drv_gate wifi-mt7925 || return 1
+	if [ ! -d "$_wd" ]; then row wifi-mt7925 fail "nvidia_native_tools_testboot_wifi is YES and $_wd is missing: nothing is loaded (make-be.sh -w WIFIDIR stages it)"; return 1; fi
+	_kf=$(sysctl -n kern.bootfile 2> /dev/null)
+	_wl=$(guard_wifi_stage "$_wd" "$(dirname "${_kf:-/nonexistent/kernel}")" "$OUT/kodep") || { row wifi-mt7925 fail "the Wi-Fi stage: ${_wl#* }: nothing is loaded"; return 1; }
+	_fwd=$nvidia_native_tools_testboot_fw_root$GUARD_WIFI_FW_DIR; _fwm=
+	for _f in $GUARD_WIFI_FW_FILES; do [ -s "$_fwd/$_f" ] || _fwm="$_fwm $_f"; done
+	[ -z "$_fwm" ] || { row wifi-mt7925 fail "the firmware of pkg wifi-firmware-mt76-kmod-mt7925 is missing from $GUARD_WIFI_FW_DIR:$_fwm: nothing is loaded"; return 1; }
+	if ifconfig "$GUARD_WIFI_IF" > /dev/null 2>&1; then row wifi-mt7925 fail "$GUARD_WIFI_IF exists already: nothing is loaded"; return 1; fi
+	_wnl=
+	for _k in $GUARD_WIFI_LKPI $GUARD_WIFI_KOS; do
+		if kldstat -q -n "$_k" > /dev/null 2>&1; then _wnl="$_wnl $_k"; fi
+	done
+	[ -z "$_wnl" ] || { row wifi-mt7925 fail "already loaded before the row:$_wnl: the row loads them itself and unloads what it loaded, so nothing is loaded"; return 1; }
+	_devb=$(sysctl -n net.wlan.devices 2> /dev/null)
+	dmesg > "$OUT/wifi-mt7925.dmesg-before.txt" 2>&1
+	DRV_WHY=; drv_snapshot wifi-mt7925 "$OUT/wifi-mt7925.kldstat-before" || { row wifi-mt7925 fail "$DRV_WHY"; return 1; }
+	DRV_WHY=; DRV_UNWHY=; _dev=; _scan=; _made=0
+	for _k in $GUARD_WIFI_LKPI $GUARD_WIFI_KOS; do
+		case $_k in *.ko) _ka=$_wd/$_k ;; *) _ka=$_k ;; esac
+		drv_load wifi-mt7925 "$_ka" || break
+	done
+	dmesg > "$OUT/wifi-mt7925.dmesg-loaded.txt" 2>&1
+	diff "$OUT/wifi-mt7925.dmesg-before.txt" "$OUT/wifi-mt7925.dmesg-loaded.txt" | sed -n 's/^> //p' > "$OUT/wifi-mt7925.dmesg-new.txt"
+	if [ -z "$DRV_WHY" ]; then
+		for _d in $(sysctl -n net.wlan.devices 2> /dev/null); do
+			case " $_devb " in *" $_d "*) continue ;; esac
+			if grep -q "^$_d: " "$OUT/wifi-mt7925.dmesg-new.txt"; then _dev=$_d; break; fi
+		done
+		_fwe=$(grep -iE "$GUARD_FW_ERR_RE" "$OUT/wifi-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		if [ -z "$_dev" ]; then
+			DRV_WHY="no new device in net.wlan.devices with an attach line in the dmesg delta: if_mt7925 did not attach"
+		elif [ -n "$_fwe" ]; then
+			DRV_WHY="$_dev attached but the firmware did not load: $_fwe"
+		elif drv_step wifi-mt7925 "ifconfig $GUARD_WIFI_IF create wlandev $_dev" wifi-mt7925.create.txt ifconfig "$GUARD_WIFI_IF" create wlandev "$_dev"; then
+			_made=1
+			if drv_step wifi-mt7925 "ifconfig $GUARD_WIFI_IF up scan" wifi-mt7925.scan.txt ifconfig "$GUARD_WIFI_IF" up scan; then
+				# the networks are the lines under the column header (SSID/MESH ID ...); an empty scan is no network
+				_scan=$(awk '/SSID\/MESH ID/ { h = 1; next } h && NF { n++ } END { print n + 0 }' "$OUT/wifi-mt7925.scan.txt")
+				if [ "$_scan" = 0 ] && [ "$nvidia_native_tools_testboot_wifi_empty_ok" != YES ]; then
+					DRV_WHY="$GUARD_WIFI_IF scan heard no network, so nothing shows the card receives (nvidia_native_tools_testboot_wifi_empty_ok=YES accepts a scan of no network where none is in range)"
+				fi
+			fi
+		elif ifconfig "$GUARD_WIFI_IF" > /dev/null 2>&1; then
+			_made=1		# the create failed or was stopped at the deadline after it made the interface: it is destroyed below
+		fi
+		# the firmware is loaded by the scan at the latest: the verdict rests on the dmesg after the last step
+		dmesg > "$OUT/wifi-mt7925.dmesg-final.txt" 2>&1
+		diff "$OUT/wifi-mt7925.dmesg-before.txt" "$OUT/wifi-mt7925.dmesg-final.txt" | sed -n 's/^> //p' > "$OUT/wifi-mt7925.dmesg-new.txt"
+		_fwe=$(grep -iE "$GUARD_FW_ERR_RE" "$OUT/wifi-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		[ -z "$_fwe" ] || [ -n "$DRV_WHY" ] || DRV_WHY="$_dev attached but a firmware error appeared by the end of the scan: $_fwe"
+	fi
+	if [ "$_made" = 1 ]; then
+		_dsv=$DRV_WHY
+		if ! drv_step wifi-mt7925 "ifconfig $GUARD_WIFI_IF destroy" wifi-mt7925.destroy.txt ifconfig "$GUARD_WIFI_IF" destroy; then DRV_UNWHY="$DRV_UNWHY $DRV_WHY;"; fi
+		DRV_WHY=$_dsv
+	fi
+	drv_unload_new wifi-mt7925 "$OUT/wifi-mt7925.kldstat-before"
+	_back=$(drv_listing_back wifi-mt7925 "$OUT/wifi-mt7925.kldstat-before")
+	_ev=$(grep -iE 'mt79|mt76|firmware|wlan' "$OUT/wifi-mt7925.dmesg-new.txt" | head -3 | tr '\n' ';')
+	if [ -z "$DRV_WHY$DRV_UNWHY$_back" ]; then
+		row wifi-mt7925 pass "LinuxKPI row, run after env-after and every native row: $_dev attached, no firmware error in the dmesg delta by the end of the scan, $GUARD_WIFI_IF scanned ${_scan:-0} network(s), destroyed; unloaded, the listing is the one before the row again; dmesg: ${_ev:-none}"
+		return 0
+	fi
+	row wifi-mt7925 fail "LinuxKPI row, run after env-after: ${DRV_WHY:+$DRV_WHY; }${DRV_UNWHY# }$_back dmesg: ${_ev:-none} (wifi-mt7925.dmesg-new.txt)"
+	return 1
+}
+# --- end of the MT7925 rows -----------------------------------------------------------------------------------------
+
+# --- the uvm rows ---------------------------------------------------------------------------
 # make-be.sh stages a NATIVE nvidia-uvm.ko (no Linux or LinuxKPI dependency) and the three uvm-bsd test programs in
 # $MODS/uvm with a hash list.  Here the module is checked again (hash, no Linux layer), loaded after nvidia.ko, the
 # three programs run as the rows uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race (each with a deadline), and the
@@ -1219,6 +1799,11 @@ nvidia_native_tools_testboot_start()
 	fi
 	cd "$OUT" 2> /dev/null || cd /
 	: > "$OUT/results.jsonl"
+	# the optional rows this run plans (summarize.py reads the file), written before anything runs, so a run that stops
+	# early still names them; summarize.py OPTIONAL_MARKER names the file
+	: > "$OUT/planned-optional.txt"
+	[ "$nvidia_native_tools_testboot_bt" != YES ] || echo bt-mt7925 >> "$OUT/planned-optional.txt"
+	[ "$nvidia_native_tools_testboot_wifi" != YES ] || echo wifi-mt7925 >> "$OUT/planned-optional.txt"
 	# _foreground=YES is for tests/native_tools_kit_test.sh only (it waits for the run); a boot runs in the background
 	if [ "${nvidia_native_tools_testboot_foreground:-NO}" = YES ]; then
 		( run_all ) > "$OUT/rc.log" 2>&1
@@ -1279,9 +1864,85 @@ own_run()
 	return 0
 }
 
+# build_manifest_row: before anything runs, the files this run will use are compared with the builder's manifest
+# (build-manifest.json beside the modules: the full source tip and the SHA-256 of every module, every library and the
+# compiler; build-manifest.py writes it).  The row build-manifest is a pass for a commit tip, an info for a staged tree
+# (the run says that it can never become a card record) and a FAIL for no manifest, a changed file or a file the manifest
+# does not name: the verdict of the run is fail, it does not stay a line in a log.  The matching manifest is saved as
+# build.json and the metadata known now as run.json (tests/native-tools-testboot/build_manifest_test.sh).
+build_manifest_row()
+{
+	local out rc tip
+	out=$(/usr/local/bin/python3 -I - "$OUT" "$MODS/build-manifest.json" 2>&1 <<'PYBUILD'
+import datetime, hashlib, json, os, platform, sys
+from pathlib import Path
+out, manifest = map(Path, sys.argv[1:3])
+build = json.loads(manifest.read_text())
+def measured(paths):
+    result = {}
+    for path in paths:
+        if path.name in result:
+            sys.exit("ambiguous program name")
+        with path.open("rb") as stream:
+            result[path.name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return result
+mods = manifest.parent
+actual = dict(modules=measured(mods.rglob("*.ko")), libraries=measured(mods.glob("*.so*")))
+if (mods / "nvptx-compile").is_file():
+    actual["compiler"] = measured([mods / "nvptx-compile"])
+if build != dict(actual, tip=build["tip"]):
+    sys.exit("staged files differ from the build manifest")
+(out / "build.json").write_text(json.dumps(build, sort_keys=True))
+skips = manifest.with_name("skip-reasons.json")
+run = dict(tip=build["tip"], host=platform.node(), kernel=platform.release(),
+           begin=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+           skip_reasons=json.loads(skips.read_text()) if skips.exists() else {})
+if "runner" in actual:
+    run.update(command="run.sh --device " + sys.argv[-1], card=sys.argv[-1], pci_id=os.environ["CARD_PCI_ID"])
+else:
+    run["command"] = "nvidia_native_tools_testboot"
+(out / "run.json").write_text(json.dumps(run))
+print(build["tip"])
+PYBUILD
+	)
+	rc=$?
+	if [ "$rc" != 0 ]; then
+		row build-manifest fail "no verified build evidence: $(printf '%s\n' "$out" | tail -n 1): this run cannot become a card record"
+		return 1
+	fi
+	tip=$(printf '%s\n' "$out" | tail -n 1)
+	if printf '%s\n' "$tip" | grep -Eq '^[0-9a-f]{40}$'; then
+		row build-manifest pass "the staged modules, libraries and compiler equal build-manifest.json (build.json), tip $tip"
+	else
+		row build-manifest info "built from a staged tree ($tip), not from a commit: this run can never become a card record"
+	fi
+}
+
+# run_metadata_row: after the run, the card the run found (gpu-verify.json) and the end time go into run.json.  A run that
+# did not find its card has no complete run.json: the row run-metadata fails.
+run_metadata_row()
+{
+	local out
+	out=$(/usr/local/bin/python3 -I - "$OUT" 2>&1 <<'PYRUN'
+import datetime, json, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+run = json.loads((out / "run.json").read_text())
+gpu = json.loads((out / "gpu-verify.json").read_text())["found"]
+run["pci_id"] = ":".join(gpu[k].lower().removeprefix("0x") for k in ("vendor", "device"))
+run["card"] = gpu["bus_id"]
+run["end"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+(out / "run.json").write_text(json.dumps(run))
+PYRUN
+	) || { row run-metadata fail "no complete run.json: $(printf '%s\n' "$out" | tail -n 1)"; return 1; }
+}
+
 run_all()
 {
+	# A failed row never stops the run: the normal boot-return path must still be reached.
+	build_manifest_row || :
 	run_body
+	run_metadata_row || :
 	rm -f "$OUT/summary.json"
 	/usr/local/bin/python3 -I "$KIT/summarize.py" "$OUT" > "$OUT/summary.txt" 2>&1
 	_src=$?
@@ -1318,4 +1979,8 @@ run_all()
 	[ "$_trc" != 3 ] || deadman_cancel
 }
 
+case ${2:-} in
+early) start_cmd=deadman_early ;;
+watchdog) start_cmd=watchdog_early ;;
+esac
 run_rc_command "$1"

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# gpu_access_test.sh - Track #2374 and #2376: the behaviour of the REAL
+# gpu_access_test.sh - the behaviour of the REAL
 # GPU access check and of the REAL wired memory accounting.
 #
 # driver/core/gpu-access/nvga_policy.h (the rules), nvga_glue.h (the interface)
@@ -33,11 +33,11 @@ rc=0
 
 SRC=$REPO/driver/core/gpu-access
 HARNESS=$REPO/tests/data/gpu_access_harness.c
-# The glue is one translation unit made of parts (nvga_*.inc, included by
+# The glue is one translation unit made of parts (nvga_*.inc, nvga_check.h and nvga_wired.h, included by
 # nvga_glue.c); the harness and the mutants work on the text with the parts
 # put back in place.
 FLAT=$T/nvga_glue_flat.c
-awk -v dir="$SRC" '/^#include "nvga_[a-z]*\.inc"$/ { f = $2; gsub(/"/, "", f); while ((getline l < (dir "/" f)) > 0) print l; close(dir "/" f); next } { print }' "$SRC/nvga_glue.c" > "$FLAT"
+awk -v dir="$SRC" '/^#include "nvga_([a-z]*\.inc|check\.h|wired\.h)"$/ { f = $2; gsub(/"/, "", f); while ((getline l < (dir "/" f)) > 0) print l; close(dir "/" f); next } { print }' "$SRC/nvga_glue.c" > "$FLAT"
 SCENARIOS="access jail wired wired-jail rctl nodes kernel groups rmgate slots slots-atomic identity sysctl refusals bigbytes format adversarial policy failclosed gate fdpass jailreuse maxclients"
 
 # run_harness <glue source> <policy header>: compile and run every scenario;
@@ -479,7 +479,7 @@ grep -q '^skip' "$TESTSDIR/gpu_access_racct_test.sh" || grep -q 'echo "skip' "$T
 	echo "FAIL the racct test does not say 'skip' when it skips"; rc=1; }
 
 # the glue itself: no disabled-code form
-for f in "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$SRC/nvga_glue.c" "$SRC"/nvga_*.inc \
+for f in "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$SRC/nvga_glue.c" "$SRC"/nvga_*.inc "$SRC/nvga_check.h" "$SRC/nvga_wired.h" \
     "$SRC/nvga_nodes.h"; do
 	pin_strip "$f" > "$T/g.stripped"
 	g=$(cat "$T/g.stripped")

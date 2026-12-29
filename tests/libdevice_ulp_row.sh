@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# libdevice_ulp_row.sh - the libdevice-ulp row of the test boot (Track #2433,
-# S4b).  Builds tests/cuda-native/libdevice_ulp_device.cu with the SDK's nvcc,
+# libdevice_ulp_row.sh - the libdevice-ulp row of the test boot.  Builds tests/cuda-native/libdevice_ulp_device.cu with the SDK's nvcc,
 # runs it on the GPU and prints the row for the kit's recorder, then the rows
 # the program printed:
 #

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# fw_depend_test.sh - Track #2417: nvidia.ko depends on its GSP firmware
+# fw_depend_test.sh - nvidia.ko depends on its GSP firmware
 # modules, so a first open by a caller without PRIV_FIRMWARE_LOAD finds the
 # firmware already registered. No kldload(8), no root.
 #
@@ -122,7 +122,7 @@ build_sets() {
 # region <nvidia_pci.c> <out>: the text this change added, from the comment
 # line before its marker to the end of the file.
 region() {
-	awk -v marker='Track #2417: the GSP firmware' '
+	awk -v marker='the GSP firmware' '
 	{ if (!on && index($0, marker)) { on = 1; print prev } if (on) print; prev = $0 }' "$1" > "$2"
 	[ -s "$2" ]
 }
@@ -320,7 +320,7 @@ attach_has_get "$SUBR"; [ $? -eq 1 ] && ok "nvidia_attach() does not call firmwa
 awk '{ print } /^int nvidia_attach\(/ { print "    (void)firmware_get(\"x\");" }' "$SUBR" > "$TMPD/attach.plant.c"
 attach_has_get "$TMPD/attach.plant.c"; [ $? -eq 0 ] && ok "plant: firmware_get() added to nvidia_attach goes red" || bad "plant: firmware_get in attach not seen"
 
-# Cross-references to this repository's own pages (nvidia_linux(4) from #2363,
+# Cross-references to this repository's own pages (nvidia_linux(4),
 # nvidia_drm_render(4)) are not installed where mandoc looks; only that
 # message is allowed (the filter of tests/linux_bridge_test.sh, minus the
 # self-reference). mandoc must exit 0, or exit non-zero having printed only

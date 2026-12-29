@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-stubs_arch_test.sh - scripts/build-stubs.sh links stubs onto the
-# RM core for the running architecture (Track #2475). Offline: a fake
+# RM core for the running architecture. Offline: a fake
 # ogkm copy and hooked cc/ld.lld, no kldload. Scratch under work/tmp,
 # never /tmp.
 #   (a) Hooked amd64: default CORE_OBJ is $GB10_WORK/build/nv-kernel-amd64.o,

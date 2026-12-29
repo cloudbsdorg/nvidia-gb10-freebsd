@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# make_contract_test.sh - the root Makefile and scripts/make.sh (skill
-# project-makefile-contract), run as a normal user, with a planted build so
+# make_contract_test.sh - the root Makefile and scripts/make.sh, run as a normal user, with a planted build so
 # nothing is compiled:
 #   (a) bmake and GNU make: help prints "purpose: application" first, purpose
 #       prints the value, the documented targets are listed, the install
@@ -257,11 +256,14 @@ for ko in $mods; do
 	printf 'planted %s\n' "$ko" > "$T/$ko"
 done
 L=$W/build/libnvrm-obj
-mkdir -p "$L/lib" "$L/info" "$L/gpusmi"
+mkdir -p "$L/lib" "$L/info" "$L/gpusmi" "$L/nvkms" "$L/nvkmsinfo"
 printf 'so\n' > "$L/lib/libnvrm.so.1"
 printf 'a\n' > "$L/lib/libnvrm.a"
 printf 'prog\n' > "$L/info/nvrm-info"
 printf 'prog\n' > "$L/gpusmi/gpu-smi"
+printf 'so\n' > "$L/nvkms/libnvkms.so.1"
+printf 'a\n' > "$L/nvkms/libnvkms.a"
+printf 'prog\n' > "$L/nvkmsinfo/nvkms-info"
 printf 'drm\n' > "$W/build/drm.ko"
 printf 'dmabuf\n' > "$W/build/dmabuf.ko"
 # Our own module: the install writes it on arm64, and it refuses to

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-rmcore_arch_test.sh - scripts/build-rmcore.sh builds the RM core
-# for the running architecture (Track #2475). Offline: a fake ogkm git
+# for the running architecture. Offline: a fake ogkm git
 # checkout and a fake gmake, no network, no kldload. Scratch under
 # work/tmp, never /tmp.
 #   (a) Hooked amd64: default OUT is $GB10_WORK/build/nv-kernel-amd64.o,

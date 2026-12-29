@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_lock_test.sh - the lock row of the application compatibility kit (Track #2375): tests/app-compat/steps/vt-return.sh
+# app_compat_lock_test.sh - the lock row of the application compatibility kit: tests/app-compat/steps/vt-return.sh
 # run through with-sway.sh with a fake compositor, a fake lock screen that opens only for the right password typed by a fake
 # wtype, a fake grim that returns the frame of the state the screen is in, and a fake console.  No root, no display.
 #   (a) the five stages: four frames (F0 == F3, F1 == F2, F0 != F1), swaylock exit 0, the credential removed after the read

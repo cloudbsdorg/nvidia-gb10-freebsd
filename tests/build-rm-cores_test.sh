@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Offline tests for scripts/build-rm-cores.sh (the RM core objects the native
-# tools kit test links against, Track #2582).  The step scripts are stubs
+# tools kit test links against).  The step scripts are stubs
 # found through the BRC_SCRIPTS hook (honoured only with GB10_TEST_HOOKS=1):
 # each logs its call and writes the object the real one would.  Scratch files
 # live under work/tmp in this checkout; /tmp is never used.

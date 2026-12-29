@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_steps_test.sh - the steps of tests/app-compat (Track #2375), with stub servers and tools: no module, no
+# app_compat_steps_test.sh - the steps of tests/app-compat, with stub servers and tools: no module, no
 # root, no display.  Case (g): with-xorg.sh, with-sway.sh, vt-return.sh and find-drm-node.sh as the runner calls them.
 # Shared fixtures: tests/lib/app_compat_fakes.sh.  The runner itself is tests/app_compat_run_test.sh.
 # Run: sh tests/app_compat_steps_test.sh   (as a normal user; scratch under TMPDIR or tmp/)

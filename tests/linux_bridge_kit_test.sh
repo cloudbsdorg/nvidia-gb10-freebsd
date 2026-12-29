@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# linux_bridge_kit_test.sh - the one-shot test-boot kit of Track #2363
+# linux_bridge_kit_test.sh - the one-shot test-boot kit
 # (tests/linux-bridge-testboot): summarize.sh verdicts, the make-be.sh dry run
 # and its refusals, and the structure of the recorder (phase A before the
 # Linuxulator loads, the veto row, reverse unload). No bectl, no kldload.
@@ -370,7 +370,7 @@ elif [ "$_g3safe" = 1 ]; then
 	else
 		fail "G3: refusal with boot and BE conditions faked did not name uid, lacked the suffix, or the sentinel was hit"
 	fi
-	# F1: at a boot (autoboot, rc_fast, start) a stub override is ignored: the real conditions
+	# at a boot (autoboot, rc_fast, start) a stub override is ignored: the real conditions
 	# apply, so the non-root uid refuses and the stub is not called.
 	mkdir -p "$TMPD/g3-bootstub"
 	: > "$LB_STUB_LOG"
@@ -378,9 +378,9 @@ elif [ "$_g3safe" = 1 ]; then
 	run_kit "$TMPD/g3-bootstub" "$G3COPY" > "$TMPD/g3-bootstub.out" || true
 	_g3bsres=$(latest_results "$TMPD/g3-bootstub")
 	if [ ! -s "$SENT2/hits" ] && [ ! -s "$LB_STUB_LOG" ] && grep -q '"row":"deadman","result":"fail","detail":"REFUSED: not calling shutdown: uid ' "$_g3bsres"; then
-		pass "F1: at an rc boot the stub override is ignored, the real conditions refuse (uid) and the stub is not called"
+		pass "at an rc boot the stub override is ignored, the real conditions refuse (uid) and the stub is not called"
 	else
-		fail "F1: at an rc boot the stub override was honoured or the sentinel was hit"
+		fail "at an rc boot the stub override was honoured or the sentinel was hit"
 	fi
 	# G3 overrides: an override that is not a safe absolute stub is refused (REFUSED row, empty
 	# stub log, no sentinel hit).  The setuid file is only a mode on a copy of our own stub.
@@ -578,7 +578,7 @@ else
 	fail "control: mutant shared-detector survived"
 fi
 
-# F5: the detector sees a bare shutdown after every command prefix, and not comments, quoted
+# The detector sees a bare shutdown after every command prefix, and not comments, quoted
 # text, the variable call or the assignment.
 _bare_bad=
 for _pre in '' 'if' 'if !' 'then' 'else' 'do' 'while' 'until' '!' '{' '(' ';' '&&' '||' '|' 'exec' 'command' 'nohup' 'time' 'x=1'; do
@@ -589,18 +589,18 @@ for _line in 'sh -c "shutdown -r now"' "eval 'shutdown -r now'" 'bash -c "x; shu
 	printf '%s\n' "$_line" > "$TMPD/bare.t"
 	has_bare_shutdown "$TMPD/bare.t" || _bare_bad="$_bare_bad [$_line]"
 done
-[ -z "$_bare_bad" ] && pass "F5: the detector sees a bare shutdown after every command prefix and inside quoted sh -c and eval text" || fail "F5: the detector missed:$_bare_bad"
+[ -z "$_bare_bad" ] && pass "The detector sees a bare shutdown after every command prefix and inside quoted sh -c and eval text" || fail "The detector missed:$_bare_bad"
 _bare_bad=
 for _line in '# shutdown -r +1 x' '	# if shutdown -r +1' '"$linux_bridge_testboot_shutdown" -r "+1" "x"' 'row deadman fail "not calling shutdown: x"' "echo 'shutdown'" 'x=$linux_bridge_testboot_real_shutdown' 'linux_bridge_testboot_real_shutdown=/sbin/shutdown'; do
 	printf '%s\n' "$_line" > "$TMPD/bare.t"
 	if has_bare_shutdown "$TMPD/bare.t"; then _bare_bad="$_bare_bad [$_line]"; fi
 done
-[ -z "$_bare_bad" ] && pass "F5 control: comments, quoted text, the variable call and the assignment are not bare calls" || fail "F5: false positive:$_bare_bad"
+[ -z "$_bare_bad" ] && pass "Detector control: comments, quoted text, the variable call and the assignment are not bare calls" || fail "false positive:$_bare_bad"
 
-# F3: dm_decide is a pure function; run it as a table, then plant mutants.
+# dm_decide is a pure function; run it as a table, then plant mutants.
 DD_ORIG=$TMPD/dm-decide.fn
 sed -n '/^dm_decide()$/,/^}$/p' "$K" > "$DD_ORIG"
-if [ -s "$DD_ORIG" ] && sh -n "$DD_ORIG"; then pass "F3: dm_decide is extracted from the recorder"; else fail "F3: could not extract dm_decide"; fi
+if [ -s "$DD_ORIG" ] && sh -n "$DD_ORIG"; then pass "dm_decide is extracted from the recorder"; else fail "could not extract dm_decide"; fi
 dd_table() {	# dd_table FILE: prints the numbers of the table rows with a wrong result
 	_dt_file=$1
 	_dt_i=0
@@ -633,7 +633,7 @@ DDEOF
 	printf '%s' "$_dt_wrong"
 }
 _dd_wrong=$(dd_table "$DD_ORIG")
-[ -z "$_dd_wrong" ] && pass "F3: dm_decide table: the all-true row returns 0 and every single-condition failure returns 1 with its reason" || fail "F3: dm_decide table has wrong rows:$_dd_wrong"
+[ -z "$_dd_wrong" ] && pass "dm_decide table: the all-true row returns 0 and every single-condition failure returns 1 with its reason" || fail "dm_decide table has wrong rows:$_dd_wrong"
 dd_mutant() {	# dd_mutant NAME SED-EXPRESSION
 	if ! sed "$2" "$DD_ORIG" > "$TMPD/dd-$1.fn" || cmp -s "$DD_ORIG" "$TMPD/dd-$1.fn"; then
 		fail "control: mutant dm_decide-$1 did not differ from the original"
@@ -647,7 +647,7 @@ dd_mutant autoboot-flipped 's/\[ "\$2" != yes \]/[ "$2" = yes ]/'
 dd_mutant rc_fast-dropped 's/ || \[ "\$3" != yes \]//'
 dd_mutant be-compare-dropped 's/if \[ "\$6" != "\$5" \]; then/if false; then/'
 
-# F4: a lock file refuses arming before the stub (or any shutdown) is called.
+# a lock file refuses arming before the stub (or any shutdown) is called.
 : > "$LB_STUB_LOG"
 : > "$TMPD/no-shutdown-lock"
 mkdir -p "$TMPD/guard-lock"
@@ -657,9 +657,9 @@ RUN_DEADMAN=0
 rm -f "$TMPD/no-shutdown-lock"
 _lockres=$(latest_results "$TMPD/guard-lock")
 if [ ! -s "$LB_STUB_LOG" ] && grep -q 'no-shutdown-lock exists; not calling shutdown; this boot is NOT protected against a hang' "$_lockres"; then
-	pass "F4: the lock file refuses arming before any shutdown call and the row says the boot is not protected"
+	pass "the lock file refuses arming before any shutdown call and the row says the boot is not protected"
 else
-	fail "F4: the lock file did not stop the call or the row is wrong"
+	fail "the lock file did not stop the call or the row is wrong"
 fi
 
 # The normal stub follows the foreground protocol. A held return kills the

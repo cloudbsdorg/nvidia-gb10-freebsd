@@ -1,16 +1,17 @@
-# Test-boot rows: nvidia.ko depends on its GSP firmware modules (Track #2417)
+# Test-boot rows: nvidia.ko depends on its GSP firmware modules
 
-Specification only. The kit that arms and runs these rows is built by the orchestrator, which
-arms a boot only with the hardware owner's go-ahead. Nothing here is run by a test suite: no kldload, no boot.
+These rows describe checks for a one-shot hardware test boot. Arm it only with the go-ahead of
+the machine's owner and while no other work runs on it. No test suite runs them.
 
 ## Kit rules (the repository's test-boot conventions)
 
 - A one-shot boot environment named for what it tests, for example
   `nvidia-fw-depend-test-<UTC date>`, made with `bectl create` and activated with
   `bectl activate -t`. The normal boot environment is untouched.
-- A self-recording rc one-shot writes every row's result under
-  `~/work/gb10/logs/nvidia-fw-depend-testboot-<UTC stamp>/` (one line per row, `PASS`, `FAIL`
-  or `INFO`, plus the raw output), then reboots into the normal environment.
+- Select a log root for the run. The rc script records the raw output and one
+  `PASS`, `FAIL` or `INFO` line per row in
+  `nvidia-fw-depend-testboot-<UTC stamp>/` under that root. It then reboots
+  into the normal environment.
 - The modules come from `git archive` of the reviewed commit, built with base LLD
   (`readelf -p .comment x.ko | grep 'Linker: LLD'` is checked before install). They are
   installed into the test environment's `/boot/modules`: `nvidia.ko`, `nvidia-modeset.ko`,

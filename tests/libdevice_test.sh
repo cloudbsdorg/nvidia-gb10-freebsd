@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# libdevice_test.sh - the libdevice of the cuda-native SDK (Track #2433, S4b),
+# libdevice_test.sh - the libdevice of the cuda-native SDK,
 # on a FRESH COPY of the STAGED content (checkout-index; stage new files
 # before running it).
 #

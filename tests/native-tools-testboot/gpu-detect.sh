@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # gpu-detect.sh - find the NVIDIA GPU node of this host by what the machine reports, never by a fixed index
-# (skill hardware-preflight-and-verify, whose JSON shape this follows; Track #2373).  On amp001 pciconf -l lists
+# and report the device identity as JSON. An Ampere Altra server may list
 # vgapci0 (AMD, pci12:3:0:0), vgapci1 (NVIDIA 0x10de:0x2d04, pci13:1:0:0) and vgapci2 (the ASPEED BMC): pciconf names
 # an NVIDIA card vgapciN, the nvidia driver's own unit follows its vgapci parent, so the node is /dev/nvidia1 there; other
 # machines number differently again.

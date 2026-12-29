@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * drm_seat_probe.c - send one DRM request to /dev/dri/card0 (Track #2375)
+ * drm_seat_probe.c - send one DRM request to /dev/dri/card0
  * and print the answer as one JSON line.
  *
  *   drm_seat_probe [-h] [-n NODE] COMMAND...

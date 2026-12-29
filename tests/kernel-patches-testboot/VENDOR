@@ -1,7 +1,7 @@
-testboot-return is a vendored copy, not yet merged:
 repository = cloudbsd skills, path skills/bectl-safe-deploy/scripts/testboot-return
-branch = agent/2398-amp001-crash-hardening
-commit = 963715f6937e8bdeeb5e96e3ebf33901f4fd36f9
+upstream_commit = 963715f6937e8bdeeb5e96e3ebf33901f4fd36f9
 path = skills/bectl-safe-deploy/scripts/testboot-return
-sha256 = 3a88d17547c013ce93631d5aa4a414bcae6ccadb6e6653f641553f6df77f4d9d
-When the branch is merged, delete the copy and install the skill's script instead; make-be.sh refuses a copy that differs from the pin above.
+upstream_sha256 = 3a88d17547c013ce93631d5aa4a414bcae6ccadb6e6653f641553f6df77f4d9d
+sha256 = a315700ceb0f627c766938627f4775359ce66fa53d40962a9cb95706eb482327
+
+sha256 pins this copy; upstream_sha256 is the file at upstream_commit. They differ in comments only.

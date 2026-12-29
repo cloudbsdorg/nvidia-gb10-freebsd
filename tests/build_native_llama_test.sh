@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # build_native_llama_test.sh - scripts/build-native-llama.sh on synthetic
-# trees (Track #2433, step 1).  No llama.cpp, no SDK build, no real compiler
+# trees.  No llama.cpp, no SDK build, no real compiler
 # and no real cmake are needed: the SDK and the two object directories are
 # handed in ready-made (one case hands in empty ones and a stand-in make), and
 # cmake and the compilers are stubs that answer exactly what the script asks of

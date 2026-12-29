@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * fw_names.c - Track #2417: print the firmware(9) image name the driver asks
+ * fw_names.c - print the firmware(9) image name the driver asks
  * for, for every GSP chip family, using the driver's own macro
  * (FW_NAME_MACRO, taken from the prepared nvidia_subr.c) and NVIDIA's own
  * nv-firmware.h.  One name per line, sorted and unique by the caller.

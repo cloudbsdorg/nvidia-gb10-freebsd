@@ -1,5 +1,6 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* The fake nvkms-ioctl.h for seat_policy_test.sh: the seat control ioctl
- * the OS layer of nvidia-modeset.ko carries (Track #2375).
+ * the OS layer of nvidia-modeset.ko carries.
  */
 #ifndef _FAKE_NVKMS_IOCTL_H_
 #define _FAKE_NVKMS_IOCTL_H_

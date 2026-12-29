@@ -2,11 +2,11 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# gpu_access_racct_test.sh - Track #2374 and #2376: the kernel's accounting
+# gpu_access_racct_test.sh - the kernel's accounting
 # (RACCT) is really linked into nvidia.ko, or the module honestly says it is
 # unavailable.
 #
-# The finding (merge review of c3cf17a): <sys/racct.h> makes racct_add_cred(),
+# <sys/racct.h> makes racct_add_cred(),
 # racct_sub_cred() and racct_get_available() inline no-ops unless the module
 # is compiled with RACCT, and the module build never saw the kernel's option
 # set, so `nm -u nvidia.ko | grep racct` was empty and rctl(8) never saw the
@@ -47,7 +47,7 @@ bad() { echo "FAIL $1"; rc=1; }
 
 # ---- 1. the build without RACCT: the module says so, and the limits hold ----
 mkdir -p "$T/h"
-cp "$SRC/nvga_glue.c" "$SRC"/nvga_*.inc "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$T/h/"
+cp "$SRC/nvga_glue.c" "$SRC"/nvga_*.inc "$SRC/nvga_check.h" "$SRC/nvga_wired.h" "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$T/h/"
 if cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
     -Wno-unused-but-set-variable -Werror -DNVGA_FAKE_KERNEL -DNVGA_FAKE_NO_RACCT \
     -I "$T/h" -I "$SRC" -I "$REPO/tests/data" \
@@ -122,7 +122,7 @@ else
 fi
 
 # the load-time message and the docs name the remedy
-if grep -q 'rebuild with NVGA_RACCT=yes' "$SRC"/nvga_*.inc &&
+if grep -q 'rebuild with NVGA_RACCT=yes' "$SRC"/nvga_*.inc "$SRC/nvga_wired.h" "$SRC/nvga_check.h" &&
     grep -q 'kern.racct.enable' "$REPO/man/nvidia.4" "$REPO/README.md"; then
 	ok "the load message and the docs say how to get kernel accounting"
 else

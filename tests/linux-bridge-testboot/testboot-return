@@ -23,20 +23,9 @@
 #   3  on a test BE, the pool now boots NORMAL_BE, but the reboot is held
 #      (with -n: the reboot would be held)
 #
-# WHY (Track #2398): on 2026-11-20 a one-shot test BE finished its test at
-# 12:17Z and nothing returned the host to the normal BE. amp001 ran the debug
-# test kernel for 23 hours, a package install went into the test BE, and the
-# storage hang of 2026-11-21 happened on that kernel. A one-shot activation
-# (`bectl activate -t`) only decides the boot AFTER the test boot; it does not
-# end the test boot itself.
-#
-# WHEN: Mark's rule is that test boots are automatic and never wait for a
-# person. So the kit calls this as its final step, after its results are
-# written and copied out -- never on its own, never from cron, never in the
-# middle of a test.
-#
-# THE HOLD: no reboot while another agent (Fable) runs on the host. Whoever
-# starts such an agent writes its PID, alone on the first line, into the
+# A one-shot activation only selects the next boot environment.
+# Call this as the final step, after writing and copying results.
+# A live process can defer a reboot by recording its PID in the
 # hold file. While the hold is live the script does every bectl repair but
 # does not reboot, and exits 3; so a crash under the hold still lands on
 # NORMAL_BE. A held return is still owed: it is logged at user.err, and
@@ -44,7 +33,7 @@
 # logged and ignored, when its first line is not a PID (digits only, not 0),
 # when that PID is not running, or when the file is older than the current
 # boot (a PID names a process only within one boot; /var/db survives reboots
-# and is copied into a cloned BE): a crashed agent must not pin the host on
+# and is copied into a cloned BE): an exited process must not pin the host on
 # a test kernel. Within the current boot a live PID is never overruled by
 # age.
 #

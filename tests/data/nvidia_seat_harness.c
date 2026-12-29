@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * nvidia_seat_harness.c - user-space harness for the seat policy glue of
- * nvidia-modeset.ko (Track #2375).
+ * nvidia-modeset.ko.
  *
  * The real glue (driver/core/seat/nv_seat_glue.h, which includes the pure
  * policy driver/core/seat/nv_seat_policy.h) is compiled here against fakes of

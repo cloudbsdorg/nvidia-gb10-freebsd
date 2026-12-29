@@ -1,0 +1,322 @@
+{
+  "counts": {
+    "info": 1,
+    "not-available": 5,
+    "pass": 37
+  },
+  "failed_rows": [],
+  "linuxkpi_rows": [],
+  "native_rows": [
+    "deadman",
+    "panic-settings",
+    "linux-enable",
+    "env-before",
+    "hash-nvidia_gsp_ga10x_fw.ko",
+    "hash-nvidia.ko",
+    "hash-nvidia-modeset.ko",
+    "hash-nvrm-info",
+    "hash-libnvrm.so.1",
+    "hash-mem_probe",
+    "hash-chan_probe",
+    "hash-launch_probe",
+    "ko-native-nvidia",
+    "ko-native-nvidia-modeset",
+    "load-nvidia_gsp_ga10x_fw",
+    "load-nvidia",
+    "load-nvidia-modeset",
+    "load",
+    "env-loaded",
+    "gpu-node",
+    "gpu-detect-native",
+    "root-open",
+    "gpu-verify",
+    "nvidiactl-open",
+    "modeset-open",
+    "nvrm-info",
+    "nvrm-info-native",
+    "nvrm-info-no-new-module",
+    "nvrm-s2-memory",
+    "nvrm-s3-channel",
+    "nvrm-s4-launch",
+    "nvk-nvrm-vulkan",
+    "cuda-mem",
+    "cuda-native-launch",
+    "device-cuda-rows",
+    "env-after",
+    "env-after-delta"
+  ],
+  "native_verdict": "pass",
+  "planned": [
+    "deadman",
+    "panic-settings",
+    "linux-enable",
+    "env-before",
+    "hash-nvidia_gsp_ga10x_fw.ko",
+    "hash-nvidia.ko",
+    "hash-nvidia-modeset.ko",
+    "hash-nvrm-info",
+    "hash-libnvrm.so.1",
+    "hash-mem_probe",
+    "hash-chan_probe",
+    "hash-launch_probe",
+    "ko-native-nvidia",
+    "ko-native-nvidia-modeset",
+    "load-nvidia_gsp_ga10x_fw",
+    "load-nvidia",
+    "load-nvidia-modeset",
+    "load",
+    "env-loaded",
+    "gpu-node",
+    "gpu-detect-native",
+    "root-open",
+    "gpu-verify",
+    "nvidiactl-open",
+    "modeset-open",
+    "nvrm-info",
+    "nvrm-info-native",
+    "nvrm-info-no-new-module",
+    "uvm-ioctl-suite",
+    "uvm-owner-probe",
+    "uvm-owner-race",
+    "prime-import",
+    "render-uapi",
+    "nvrm-s2-memory",
+    "nvrm-s3-channel",
+    "nvrm-s4-launch",
+    "nvk-nvrm-vulkan",
+    "cuda-mem",
+    "cuda-native-launch",
+    "device-cuda-rows",
+    "env-after",
+    "env-after-delta",
+    "done"
+  ],
+  "rows": [
+    {
+      "detail": "fixture",
+      "name": "deadman",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "panic-settings",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "linux-enable",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "env-before",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-nvidia_gsp_ga10x_fw.ko",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-nvidia.ko",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-nvidia-modeset.ko",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-nvrm-info",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-libnvrm.so.1",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-mem_probe",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-chan_probe",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "hash-launch_probe",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "ko-native-nvidia",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "ko-native-nvidia-modeset",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "load-nvidia_gsp_ga10x_fw",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "load-nvidia",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "load-nvidia-modeset",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "load",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "env-loaded",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "gpu-node",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "gpu-detect-native",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "root-open",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "gpu-verify",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvidiactl-open",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "modeset-open",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvrm-info",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvrm-info-native",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvrm-info-no-new-module",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "uvm-ioctl-suite",
+      "status": "not-available"
+    },
+    {
+      "detail": "fixture",
+      "name": "uvm-owner-probe",
+      "status": "not-available"
+    },
+    {
+      "detail": "fixture",
+      "name": "uvm-owner-race",
+      "status": "not-available"
+    },
+    {
+      "detail": "fixture",
+      "name": "prime-import",
+      "status": "not-available"
+    },
+    {
+      "detail": "fixture",
+      "name": "render-uapi",
+      "status": "not-available"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvrm-s2-memory",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvrm-s3-channel",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvrm-s4-launch",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "nvk-nvrm-vulkan",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "cuda-mem",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "cuda-native-launch",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "device-cuda-rows",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "env-after",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "env-after-delta",
+      "status": "pass"
+    },
+    {
+      "detail": "fixture",
+      "name": "done",
+      "status": "info"
+    }
+  ],
+  "run": "incomplete",
+  "schema": "native-tools-summary/1",
+  "skipped_rows": [
+    "uvm-ioctl-suite",
+    "uvm-owner-probe",
+    "uvm-owner-race",
+    "prime-import",
+    "render-uapi"
+  ],
+  "verdict": "incomplete",
+  "version": 1
+}

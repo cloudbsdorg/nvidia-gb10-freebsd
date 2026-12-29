@@ -43,7 +43,7 @@ core_platform_includes() {
 old_paths() {
 	_r=$1
 	(cd "$_r" && find . \( -path ./.git -o -path ./work -o -path ./tmp -o -path ./mesa -o -path ./baseline \) -prune -o -type f -print |
-	    grep -v -e '^\./JOURNAL\.md$' -e '^\./tests/domain_layout_test\.sh$' -e '^\./tests/data/' |
+	    grep -v -e '^\./tests/domain_layout_test\.sh$' -e '^\./tests/data/' |
 	    xargs grep -nE 'src/gb10-|src/nvidia-drm-render|src/nvidia-drm-seat|(^|[^a-z/_])devd/nvidia_gb10|gb10_memattr|gb10_(bar|ram)_memattr|GB10_(ATTR|CACHING|RANGE|MAP)_|gb10_pageimport|gb10_pi_|GB10_PI_|platform/nvidia/gb10/memattr' 2>/dev/null)
 }
 

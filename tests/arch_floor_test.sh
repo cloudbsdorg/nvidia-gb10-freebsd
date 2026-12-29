@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
-# User-space tests of the real architecture floor source (Track #2457)
+# User-space tests of the real architecture floor source
 # against a fake kernel interface, in the default build, an amd64 build and
 # an arm64 build of the GA100 firmware condition, plus mutants of the real
 # source.
@@ -307,6 +307,15 @@ fi
 # difference between a card that attaches and a card that does not, so the
 # manual page and the README name it.
 check_man 'hw.nvidia.enforce_floor' 'the switch that enforces the floor'
+if grep -qF 'attach if it has the required firmware' "$REPO/README.md" &&
+    grep -qF 'A recognized GPU below the floor can attach by default' "$REPO/man/nvidia.4" &&
+    ! grep -iqE 'attaches to nothing older|attaches to GA10x.*only' \
+        "$REPO/README.md" "$REPO/man/nvidia.4" "$REPO/scripts/prepare-tree.sh" "$REPO/scripts/make.sh"; then
+	printf 'ok   the build guides and manual describe the default below-floor attach\n'
+else
+	echo 'FAIL the build guides or manual misstate the default below-floor attach' >&2
+	FAILED=$((FAILED + 1))
+fi
 if grep -q 'hw.nvidia.enforce_floor' "$REPO/README.md"; then
 	printf 'ok   the README names the switch that enforces the floor\n'
 else
@@ -423,7 +432,7 @@ run_mutant location-not-decimal nv_arch_floor.c \
 run_mutant log-not-against-parent nv_arch_floor.c \
 	's/device_printf(pdev != NULL ? pdev : dev, "nvidia: %s\\n", line);/device_printf(dev, "%s\\n", line);/'
 
-# The three defects the merge review named: the read is not bounded by the
+# The three failure cases are these: the read is not bounded by the
 # size of the BAR, the mapping is not tested for NULL, and the mapping does
 # not go through the memory-attribute policy of the project.
 run_mutant bar-size-check-removed nv_arch_floor.c \

@@ -20,9 +20,8 @@
 #                                        lists, so a warning line is never
 #                                        counted as a missing symbol
 #   (s) awk stage fails (canned stub):   rc 1, error on stderr, no count
-#                                        printed (pass-3 u02 #3: in a
-#                                        pipeline the awk failure was lost
-#                                        and the count read as 0)
+#                                        printed even when a later stage
+#                                        of the pipeline succeeds
 #   (t) sort stage fails (canned stub):  rc 1, error on stderr, no count
 #                                        printed
 # patch_headers_safe cases:
@@ -30,11 +29,8 @@
 #   (k) `Index:` header line:            refused, rc 1 (patch(1) takes file
 #                                        names from Index: lines too)
 #   (l) `*** ` header line:              refused, rc 1
-#   (u) `--- existing dir/../../evil<TAB>date`: refused, rc 1 (pass-3 u02
-#                                        #2: the path is cut at the TAB
-#                                        only - patch(1) keeps spaces up to
-#                                        the TAB - and any blank that
-#                                        remains is refused)
+#   (u) `--- existing dir/../../evil<TAB>date`: refused, rc 1. The TAB
+#       ends the path. A space before it remains part of the path.
 #   (v) `--- nvidia/a.c<TAB>timestamp`:  accepted, rc 0 (the TAB cut must
 #                                        not break the repo's own headers)
 # test_hook cases (direct units for the gate fetch-sources/prepare-tree/
@@ -131,8 +127,7 @@ printf 'not an ELF object\n' > "$cm_osdir/a.o"
 # symbol (foo), so the expected count is 1 (bar); fail mode u/d makes that
 # invocation exit 1; mode w makes the -u invocation print a warning line on
 # stderr while still succeeding (stderr must not pollute the symbol lists).
-# Modes A/S make the stub awk(1)/sort(1) (created further below, pass-3 u02
-# #3 cases) fail instead of passing through to the real tool.
+# Modes A/S make the stub awk(1)/sort(1) (created below) fail instead of passing through to the real tool.
 # Time:  O(1) in this shell plus count_missing's own cost.
 # Space: O(1).
 run_fake_nm() {
@@ -401,7 +396,7 @@ else
 	fail "(r) test_hook: newlines-only value: rc=$rc val=$val"
 fi
 
-# --- count_missing pipeline status (pass-3 u02 #3) -------------------------
+# --- count_missing pipeline status -------------------------
 # The awk and sort stages must run as separate checked steps: in a pipeline
 # only the LAST stage's status is visible, so a failed awk was lost entirely
 # and a failed sort left the list empty - either read as a count of 0, i.e.
@@ -451,7 +446,7 @@ else
 	fail "(t) count_missing: sort stage failure: rc=$rc val=$val err=$(head -n 1 "$cm_err" 2>/dev/null)"
 fi
 
-# --- patch_headers_safe TAB handling (pass-3 u02 #2) -----------------------
+# --- patch_headers_safe TAB handling -----------------------
 # patch(1) keeps spaces in a header path up to the TAB, so the gate must cut
 # a trailing timestamp at the TAB only and refuse any path that still holds
 # a blank: cutting at the first blank checked only "existing" of

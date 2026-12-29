@@ -1,4 +1,4 @@
-run.sh - the application compatibility run (Track #2375): real programs that use the display
+run.sh - the application compatibility run: real programs that use the display
 and the GPU, run as three identities against the seat policy of the %VENDOR% modules, one result
 line each.  Unit tests prove each seat check exists; this proves that programs people use
 still work for the granted user and are refused cleanly for everyone else.

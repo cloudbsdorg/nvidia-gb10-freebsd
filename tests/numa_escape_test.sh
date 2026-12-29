@@ -8,8 +8,8 @@
 #
 # Linux's libcuda (580.178.04) opens /dev/nvidia1 and asks the driver for
 # the GPU's NUMA node with the Linux ioctl
-#     _IOWR('F', NV_ESC_NUMA_INFO, nv_ioctl_numa_info_t) == 0xc23046d7
-# (trace: .round/cuinit7-around-d7.txt, line 40).  NV_ESC_NUMA_INFO is
+#     _IOWR('F', NV_ESC_NUMA_INFO, nv_ioctl_numa_info_t) == 0xc23046d7.
+# NV_ESC_NUMA_INFO is
 # NV_IOCTL_BASE + 15 == 0xd7 (nv-ioctl-numa.h).  The FreeBSD driver has no
 # case for it: nvidia_handle_ioctl() (nvidia_subr.c) falls into its
 # default: branch, rm_ioctl() hands the escape to the RM core's RmIoctl(),

@@ -2,12 +2,12 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_hostlog_test.sh - the host log window of a cell (Track #2375, tests/app-compat/lib/hostlog.sh): the lines the
+# app_compat_hostlog_test.sh - the host log window of a cell (tests/app-compat/lib/hostlog.sh): the lines the
 # system log and the kernel buffer gained while a cell ran are kept as host.log, and a cell that looked fine is a harness
 # error when the window holds a seat daemon error, a DRM error, a PAM failure or the kernel saying a program of the row
 # ended by a signal.  Fake logs, no root, no display.
 #   (a) a clean window: works, host.log exists and is empty; lines logged before the cell are not in it
-#   (b) each line kind (the lines are those the hosts logged on 2026-12-07 and 12-08): a harness error naming the line
+#   (b) each line kind (recorded on 2026-12-07 and 12-08; only hostname labels have been replaced): a harness error naming the line
 #   (c) a signal of a program that is not in the row is not a failure of the row
 #   (d) the kernel buffer is read too; -M names another log source; a cell that did not work is not changed
 # Shared fixtures: tests/lib/app_compat_fakes.sh.
@@ -50,14 +50,14 @@ while IFS='|' read -r kind line; do
 	expect_outcome "b-$kind" fk-logs session error
 	expect_in "b: $kind: the detail names the host log line" "$W/b-$kind/results.jsonl" 'harness-error: the cell looked fine but the host logged'
 done <<'EOT'
-seatd|Dec  8 13:48:03 freedev001 seatd[30951]: 427:01:02.410 [ERROR] [common/terminal.c:207] Could not set VT mode to disable process switching: Operation not permitted
-drm|Dec  8 13:48:02 freedev001 kernel: [drm ERROR :nv_drm_master_set] [nvidia-drm] [GPU ID 0x00000100] Failed to grab modeset ownership
-pam|Dec  7 13:31:43 freedev004 swaylock[58527]: in _pam_exec(): pam_sm_setcred: pam_get_authtok(): authentication token not available
+seatd|Dec  8 13:48:03 freebsd-desktop-a seatd[30951]: 427:01:02.410 [ERROR] [common/terminal.c:207] Could not set VT mode to disable process switching: Operation not permitted
+drm|Dec  8 13:48:02 freebsd-desktop-a kernel: [drm ERROR :nv_drm_master_set] [nvidia-drm] [GPU ID 0x00000100] Failed to grab modeset ownership
+pam|Dec  7 13:31:43 freebsd-desktop-b swaylock[58527]: in _pam_exec(): pam_sm_setcred: pam_get_authtok(): authentication token not available
 EOT
-FK_LINE='Dec  7 13:31:41 freedev004 kernel: pid 47827 (fk-logs), jid 0, uid 1003: exited on signal 11 (no core dump - other error)' hl_run b-signal fk-logs
+FK_LINE='Dec  7 13:31:41 freebsd-desktop-b kernel: pid 47827 (fk-logs), jid 0, uid 1003: exited on signal 11 (no core dump - other error)' hl_run b-signal fk-logs
 expect_outcome b-signal fk-logs root error
 expect_in "b: a kernel line about a program of the row names it" "$W/b-signal/results.jsonl" 'exited on signal 11'
-FK_LINE='Dec  7 13:31:41 freedev004 kernel: pid 47827 (other-program), jid 0, uid 1003: exited on signal 11' hl_run c1 fk-logs
+FK_LINE='Dec  7 13:31:41 freebsd-desktop-b kernel: pid 47827 (other-program), jid 0, uid 1003: exited on signal 11' hl_run c1 fk-logs
 expect_outcome c1 fk-logs session works
 # d: the kernel buffer, -M, and a cell that did not work
 FK_LINE='[drm ERROR :nv_drm_master_set] Failed to grab modeset ownership' hl_run d1 fk-logs-kernel

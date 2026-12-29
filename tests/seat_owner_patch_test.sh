@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# seat_owner_patch_test.sh - Track #2375: the display-ownership patches on the
+# seat_owner_patch_test.sh - the display-ownership patches on the
 # pinned sources.
 #
 # The patches are applied to a copy of NVIDIA's FreeBSD driver (the node, the

@@ -2,10 +2,10 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# open_dev_failure_test.sh - Track #2417: a failed GPU init must not panic
+# open_dev_failure_test.sh - a failed GPU init must not panic
 # the host.
 #
-# 2026-11-22 (the #2373 test boot): the first open of the GPU came from
+# In a test boot, the first open of the GPU came from
 # an unprivileged process, firmware_get(9) refused to load the GSP image,
 # rm_init_adapter() failed, and nvidia_open_dev()'s failed: path called
 # rm_disable_adapter().  RmDisableAdapter() dereferences pGpu, which

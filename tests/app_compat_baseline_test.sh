@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_baseline_test.sh - tests/app-compat/baseline.py and the baseline modes of run.sh
-# (Track #2375).  The baseline is the result file of a run on the current driver, before any DRM
+# app_compat_baseline_test.sh - tests/app-compat/baseline.py and the baseline modes of run.sh.  The baseline is the result file of a run on the current driver, before any DRM
 # gating; later runs are compared against it.  Any change for the session user or root is a
 # regression; for the ungranted user only a new refusal is an expected change.
 #   (a) identical results: every cell same, PASS, exit 0

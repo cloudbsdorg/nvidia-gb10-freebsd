@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# drm_seat_scanout_test.sh - Track #2375: a scanned-out buffer is the screen
+# drm_seat_scanout_test.sh - a scanned-out buffer is the screen
 # of the session that owns the display, and reading it back needs the seat.
 #
 # The mark: every atomic update marks the DRM objects of every plane of every
@@ -233,10 +233,10 @@ mmutant "the first plane of a framebuffer only" 's/j < fb->format->num_planes/j 
 mmutant "a framebuffer without a second plane is not skipped but dereferenced" 's/            if \(fb->obj\[j\] != NULL\) \{\n                (to_nv_gem_object\(fb->obj\[j\]\)->cbsdScanout = NV_TRUE;)\n            \}/                $1/'
 mmutant "the mark is cleared at the next update" 's/(    int i;\n\n)(    for_each_new_plane_in_state)/$1    \{ int k; for (k = 0; k < 8; k++) (void)k; \}\n$2/; s/NV_TRUE;/NV_TRUE; if (plane_state->fb->format->num_planes == 1) to_nv_gem_object(fb->obj[j])->cbsdScanout = NV_FALSE;/'
 mmutant "the disabled plane is dereferenced" 's/        if \(fb == NULL\) \{\n            continue;\n        \}\n//'
-pmutant "the mark is set after the swap" nvidia-drm-modeset.c 's/    \/\* CloudBSD \(Track #2375\): what is about to be shown is marked first\. \*\/\n    nv_drm_cbsd_mark_scanout\(state\);\n\n//; s/(    ret = drm_atomic_helper_swap_state\(state, false \/\* stall \*\/\);\n)/$1    nv_drm_cbsd_mark_scanout(state);\n/'
+pmutant "the mark is set after the swap" nvidia-drm-modeset.c 's/    \/\* CloudBSD: what is about to be shown is marked first\. \*\/\n    nv_drm_cbsd_mark_scanout\(state\);\n\n//; s/(    ret = drm_atomic_helper_swap_state\(state, false \/\* stall \*\/\);\n)/$1    nv_drm_cbsd_mark_scanout(state);\n/'
 pmutant "the mark is never set" nvidia-drm-modeset.c 's/    nv_drm_cbsd_mark_scanout\(state\);\n//'
 pmutant "the mark is cleared in the framebuffer code" nvidia-drm-gem.c 's/(    nv_gem->nv_dev = nv_dev;\n)/$1    nv_gem->cbsdScanout = NV_FALSE;\n/'
-pmutant "a buffer added as a framebuffer is not marked" nvidia-drm-fb.c 's/        \/\*\n         \* CloudBSD \(Track #2375\): a buffer added as a framebuffer.*?nv_gem->cbsdScanout = NV_TRUE;\n//s'
+pmutant "a buffer added as a framebuffer is not marked" nvidia-drm-fb.c 's/        \/\*\n         \* CloudBSD: a buffer added as a framebuffer.*?nv_gem->cbsdScanout = NV_TRUE;\n//s'
 
 pmutant "mmap maps before it asks" nvidia-drm-gem.c 's/(    if \(nv_drm_seat_scanout_refuses\(nvKms, nv_gem->cbsdScanout\)\) \{\n        ret = -EPERM;\n        goto done;\n    \}\n\n)(    ret = nv_gem->ops->mmap\(nv_gem, vma\);\n)/$2$1/'
 pmutant "mmap has no gate" nvidia-drm-gem.c 's/    if \(nv_drm_seat_scanout_refuses\(nvKms, nv_gem->cbsdScanout\)\) \{\n        ret = -EPERM;\n        goto done;\n    \}\n\n//'
@@ -250,7 +250,7 @@ pmutant "the DMA-BUF memory export has no gate" nvidia-drm-gem-dma-buf.c 's/    
 pmutant "the DMA-BUF memory export asks about nothing it looked up" nvidia-drm-gem-dma-buf.c 's/nv_dma_buf->base\.cbsdScanout/0/'
 
 pmutant "the compat entry is the stock one" nvidia-drm-drv.c 's/\.compat_ioctl   = nv_drm_compat_ioctl,/.compat_ioctl   = drm_compat_ioctl,/'
-pmutant "the compat wrapper is removed" nvidia-drm-drv.c 's/#if defined\(CONFIG_COMPAT\)\n\/\*\n \* CloudBSD \(Track #2375\): the 32-bit entry.*?\n#endif\n\n//s; s/nv_drm_compat_ioctl,/drm_compat_ioctl,/'
+pmutant "the compat wrapper is removed" nvidia-drm-drv.c 's/#if defined\(CONFIG_COMPAT\)\n\/\*\n \* CloudBSD: the 32-bit entry.*?\n#endif\n\n//s; s/nv_drm_compat_ioctl,/drm_compat_ioctl,/'
 pmutant "the compat wrapper does not take the display" nvidia-drm-drv.c 's/(static long nv_drm_compat_ioctl.*?)    nv_drm_cbsd_take_display\(dev, file_priv, cmd\);\n/$1/s'
 pmutant "the compat wrapper skips the argument gate" nvidia-drm-drv.c 's/(static long nv_drm_compat_ioctl.*?)    if \(nv_drm_cbsd_argument_refuses\(dev, file_priv, cmd, arg\)\) \{\n        return -EPERM;\n    \}\n/$1/s'
 pmutant "the compat wrapper skips the table gate" nvidia-drm-drv.c 's/(static long nv_drm_compat_ioctl.*?)    if \(nv_drm_seat_refuses\(nvKms, cmd\)\) \{\n        return -EPERM;\n    \}\n/$1/s'

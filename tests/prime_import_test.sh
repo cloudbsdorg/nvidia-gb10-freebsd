@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # prime_import_test.sh - the cross-GPU import (PRIME) glue is wired the way
-# docs/PRIME-IMPORT.md says (Track #2228).  The pure logic is tested by
+# docs/PRIME-IMPORT.md says.  The pure logic is tested by
 # tests/pageimport_test.sh and the KAPI table by tests/kapi_table_test.sh;
 # this test reads the patched sources, because the kernel pieces cannot run
 # without the GPU.  The repository's patches are applied to NVIDIA's
@@ -69,7 +69,7 @@
 #
 # Run: sh tests/prime_import_test.sh    Exit 0 when every check passes.
 #
-# The gate-name check (D6) parses nvidia-drm-freebsd-lkpi.c and nvidia-drm-drv.c with clang and the module's own
+# The gate-name check parses nvidia-drm-freebsd-lkpi.c and nvidia-drm-drv.c with clang and the module's own
 # compile line (clang -Xclang -ast-dump=json): it needs clang in PATH and a prepared nvidia-drm build tree,
 # PRIME_BUILD_TREE (default build/tree under GB10_WORK, which is <repo>/work when unset; scripts/prepare-tree.sh and scripts/build-shim.sh
 # --module=nvidia-drm make one).  It never skips: without them the suite fails.
@@ -359,33 +359,33 @@ gate_arch() {
 # reads as clean.  This never skips: no clang, no prepared tree, a source that does not parse is a defect.
 gate_ast() {
 	_gt=$1; _gb=$2
-	command -v clang > /dev/null 2>&1 || { echo "D6: clang is not installed: the AST check of the gate names cannot run, and it does not skip"; return; }
+	command -v clang > /dev/null 2>&1 || { echo "gate-name check: clang is not installed: the AST check of the gate names cannot run, and it does not skip"; return; }
 	_gd=${PRIME_BUILD_TREE:-$WORK/build/tree}/nvidia-drm
 	_gs=$_gd/.gb10-sysdir
-	[ -f "$_gs" ] && [ -f "$_gd/Makefile" ] || { echo "D6: no prepared nvidia-drm build tree at $_gd (set PRIME_BUILD_TREE): the AST check of the gate names needs the compile line and the generated headers"; return; }
+	[ -f "$_gs" ] && [ -f "$_gd/Makefile" ] || { echo "gate-name check: no prepared nvidia-drm build tree at $_gd (set PRIME_BUILD_TREE): the AST check of the gate names needs the compile line and the generated headers"; return; }
 	_gsys=$(awk '$1 == "sysdir" { print $2 }' "$_gs"); _gtop=$(awk '$1 == "bsdsrctop" { print $2 }' "$_gs"); _gdrm=$(awk '$1 == "drmkmoddir" { print $2 }' "$_gs")
-	[ -n "$_gsys" ] && [ -n "$_gtop" ] && [ -n "$_gdrm" ] || { echo "D6: $_gs does not name sysdir, bsdsrctop and drmkmoddir"; return; }
+	[ -n "$_gsys" ] && [ -n "$_gtop" ] && [ -n "$_gdrm" ] || { echo "gate-name check: $_gs does not name sysdir, bsdsrctop and drmkmoddir"; return; }
 	_gname=${_gb%.c}
 	# the compile line is asked for THIS architecture: the flags make prints depend on MACHINE and MACHINE_ARCH
 	# (bsd.kmod.mk adds -mno-outline-atomics when MACHINE_ARCH is aarch64, and an x86_64 clang refuses that flag),
 	# so they are asked for the running host and not for a hard-coded pair.  An architecture this test does not
 	# know is refused here: the check does not run with the flags of another architecture.
-	_garch=$(gate_arch) || { echo "D6: the architecture of this host ($(uname -m 2> /dev/null)) is not one this check knows (amd64 or aarch64): the module's compile line cannot be asked for"; return; }
+	_garch=$(gate_arch) || { echo "gate-name check: the architecture of this host ($(uname -m 2> /dev/null)) is not one this check knows (amd64 or aarch64): the module's compile line cannot be asked for"; return; }
 	_gmachine=${_garch%% *}
 	_gmachine_arch=${_garch#* }
 	( cd "$_gd" && env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOBJDIR -u MAKEOBJDIRPREFIX make -n -B \
 	    MACHINE="$_gmachine" MACHINE_ARCH="$_gmachine_arch" SYSDIR="$_gsys" BSDSRCTOP="$_gtop" DRMKMODDIR="$_gdrm" "$_gname.o" ) 2> "$TMPD/ast-make.err" | grep '^cc ' > "$TMPD/ast-cc.txt"
-	[ -s "$TMPD/ast-cc.txt" ] || { echo "D6: make prints no compile line for $_gname.o in $_gd: $(head -1 "$TMPD/ast-make.err")"; return; }
-	[ "$(wc -l < "$TMPD/ast-cc.txt" | tr -d ' ')" = 1 ] || { echo "D6: make prints more than one compile line for $_gname.o"; return; }
+	[ -s "$TMPD/ast-cc.txt" ] || { echo "gate-name check: make prints no compile line for $_gname.o in $_gd: $(head -1 "$TMPD/ast-make.err")"; return; }
+	[ "$(wc -l < "$TMPD/ast-cc.txt" | tr -d ' ')" = 1 ] || { echo "gate-name check: make prints more than one compile line for $_gname.o"; return; }
 	_gline=$(cat "$TMPD/ast-cc.txt")
-	gate_line_safe "$_gline" || { echo "D6: the compile line of $_gname.o is not plain words (a separator, pipe, redirection or substitution): it is not run"; return; }
+	gate_line_safe "$_gline" || { echo "gate-name check: the compile line of $_gname.o is not plain words (a separator, pipe, redirection or substitution): it is not run"; return; }
 	# the flags are the ones of this architecture: on amd64 the aarch64-only flag must not be in the line (an
 	# x86_64 clang refuses it, with -Werror that is an error); on aarch64 it may be there, and is when make
 	# prints it.  The same line gives the flags to the syntax-only run below and to the object compile further
 	# down: one architecture, one set of flags.
 	case $_gmachine_arch in
 	amd64) case $_gline in
-		*-mno-outline-atomics*) echo "D6: the compile line of $_gname.o carries -mno-outline-atomics, which is an aarch64-only flag: an amd64 clang refuses it, so the source cannot be parsed with it"; return ;;
+		*-mno-outline-atomics*) echo "gate-name check: the compile line of $_gname.o carries -mno-outline-atomics, which is an aarch64-only flag: an amd64 clang refuses it, so the source cannot be parsed with it"; return ;;
 		esac ;;
 	esac
 	# the line is shell syntax (it carries quoted -D values): split it by the shell, then drop what makes an object
@@ -403,30 +403,30 @@ gate_ast() {
 	shift "$_gn"
 	( cd "$_gd" && clang -I"$_gt/nvidia-drm" "$@" -fsyntax-only -Xclang -ast-dump=json -Xclang -ast-dump-filter=nv_drm_pi_ "$_gt/nvidia-drm/$_gb" ) > "$TMPD/ast-$_gname.json" 2> "$TMPD/ast-$_gname.err"
 	_grc=$?
-	[ "$_grc" -eq 0 ] || { echo "D6: clang does not parse $_gb with the module's flags (rc=$_grc): $(grep -m1 'error' "$TMPD/ast-$_gname.err")"; return; }
-	python3 -I -B "$repo/tests/data/gate_ast_check.py" "$GATE_NAMES" < "$TMPD/ast-$_gname.json" > "$TMPD/ast-$_gname.out" 2>&1 || { echo "D6: the AST check of $_gb did not run: $(head -1 "$TMPD/ast-$_gname.out")"; return; }
-	[ ! -s "$TMPD/ast-$_gname.out" ] || { echo "D6: $_gb: $(head -1 "$TMPD/ast-$_gname.out")"; return; }
+	[ "$_grc" -eq 0 ] || { echo "gate-name check: clang does not parse $_gb with the module's flags (rc=$_grc): $(grep -m1 'error' "$TMPD/ast-$_gname.err")"; return; }
+	python3 -I -B "$repo/tests/data/gate_ast_check.py" "$GATE_NAMES" < "$TMPD/ast-$_gname.json" > "$TMPD/ast-$_gname.out" 2>&1 || { echo "gate-name check: the AST check of $_gb did not run: $(head -1 "$TMPD/ast-$_gname.out")"; return; }
+	[ ! -s "$TMPD/ast-$_gname.out" ] || { echo "gate-name check: $_gb: $(head -1 "$TMPD/ast-$_gname.out")"; return; }
 	# the symbols: the AST cannot see an assembler name (an __asm__ alias or label, which names the stub's symbol by
 	# a string).  In the object of the same source (same flags) every gate name the file calls must be an UNDEFINED
 	# symbol, and no gate name may be defined: a call bound to a stub shows as a missing undefined reference, a stub
 	# under the gate's own symbol as a defined one.  The names the files call are the pinned occurrences.
 	( cd "$_gd" && clang -I"$_gt/nvidia-drm" "$@" -c -o "$TMPD/gate-$_gname.o" "$_gt/nvidia-drm/$_gb" ) 2> "$TMPD/gate-$_gname-o.err"
 	_grc=$?
-	[ "$_grc" -eq 0 ] || { echo "D6: clang does not compile $_gb with the module's flags (rc=$_grc): $(grep -m1 'error' "$TMPD/gate-$_gname-o.err")"; return; }
+	[ "$_grc" -eq 0 ] || { echo "gate-name check: clang does not compile $_gb with the module's flags (rc=$_grc): $(grep -m1 'error' "$TMPD/gate-$_gname-o.err")"; return; }
 	case $_gb in
 	nvidia-drm-freebsd-lkpi.c) _gk=lkpi ;;
 	nvidia-drm-drv.c) _gk=drv ;;
-	*) echo "D6: no pinned occurrences for $_gb"; return ;;
+	*) echo "gate-name check: no pinned occurrences for $_gb"; return ;;
 	esac
 	_gwant=$(gate_wanted "$_gk")
-	[ -n "$_gwant" ] || { echo "D6: no gate names in the pinned occurrences of $_gb"; return; }
-	nm "$TMPD/gate-$_gname.o" > "$TMPD/gate-$_gname.nm" 2> "$TMPD/gate-$_gname-nm.err" || { echo "D6: nm cannot read the object of $_gb: $(head -1 "$TMPD/gate-$_gname-nm.err")"; return; }
-	_galt=$(gate_alt) || { echo "D6: the gate names cannot be read from $GATE_NAMES"; return; }
+	[ -n "$_gwant" ] || { echo "gate-name check: no gate names in the pinned occurrences of $_gb"; return; }
+	nm "$TMPD/gate-$_gname.o" > "$TMPD/gate-$_gname.nm" 2> "$TMPD/gate-$_gname-nm.err" || { echo "gate-name check: nm cannot read the object of $_gb: $(head -1 "$TMPD/gate-$_gname-nm.err")"; return; }
+	_galt=$(gate_alt) || { echo "gate-name check: the gate names cannot be read from $GATE_NAMES"; return; }
 	awk -v alt="$_galt" -v want="$_gwant" '
 		$NF ~ ("^(" alt ")$") { if ($(NF - 1) == "U") seen[$NF] = 1; else print $NF " is defined in the object (symbol type " $(NF - 1) ")" }
 		END { n = split(want, w, " "); for (i = 1; i <= n; i++) if (!seen[w[i]]) print "the object has no undefined reference to " w[i] ", which the source calls (the calls are bound to something else)" }
 	' "$TMPD/gate-$_gname.nm" > "$TMPD/gate-$_gname.sym"
-	[ ! -s "$TMPD/gate-$_gname.sym" ] || { echo "D6: $_gb: $(head -1 "$TMPD/gate-$_gname.sym")"; return; }
+	[ ! -s "$TMPD/gate-$_gname.sym" ] || { echo "gate-name check: $_gb: $(head -1 "$TMPD/gate-$_gname.sym")"; return; }
 	echo AST-OK
 }
 
@@ -434,7 +434,7 @@ gate_ast() {
 gate_ast_both() {
 	for _f in nvidia-drm-freebsd-lkpi.c nvidia-drm-drv.c; do
 		_ast=$(gate_ast "$1" "$_f")
-		[ "$_ast" = AST-OK ] || { echo "${_ast:-D6: the AST check of $_f printed nothing}"; return; }
+		[ "$_ast" = AST-OK ] || { echo "${_ast:-gate-name check: the AST check of $_f printed nothing}"; return; }
 	done
 	echo AST-OK
 }
@@ -541,7 +541,7 @@ check_tree() {
 	grep -q 'SYSCTL_ULONG(_hw, OID_AUTO, nvidia_unlock_dirty_refused, CTLFLAG_RD' "$_t/$OSF" && grep -q 'SYSCTL_ULONG(_hw, OID_AUTO, nvidia_unlock_dirty_busy_fallback, CTLFLAG_RD' "$_t/$OSF" || { echo "O2: the counters are not read-only sysctls"; return; }
 	grep -Eq 'printf\([^;]*%p' "$TMPD/od.c" && { echo "O2: the tripwire prints a kernel pointer"; return; }
 	grep -q 'VM_PAGE_TO_PHYS' "$TMPD/od.c" && { echo "O2: the tripwire log line prints a physical address to an unprivileged reader of dmesg"; return; }
-	grep -q 'PRIME-IMPORT.md' "$TMPD/od.c" && grep -q 'Track #2228' "$TMPD/od.c" || { echo "O2: the tripwire log line does not say where to report it and what to read"; return; }
+	grep -q 'PRIME-IMPORT.md' "$TMPD/od.c" && grep -q 'issue tracker' "$TMPD/od.c" || { echo "O2: the tripwire log line does not say where to report it and what to read"; return; }
 	grep -q 'imported = 1' "$TMPD/ip.c" || { echo "D1: the descriptor is not marked imported once the RM has the pages (the second-wiring rule needs it)"; return; }
 	grep -q 'ppsratecheck(' "$TMPD/od.c" || { echo "O2: the tripwire log is not rate limited"; return; }
 	# NVIDIA's proprietary files carry no logic of ours, only calls into our file
@@ -581,24 +581,24 @@ check_tree() {
 	# glue checks rely on (a macro for nvpi_gate_quiesce, SI_ORDER_LAST, nv_drm_pi_quiesce) or an #if 0 copy of a
 	# function would defeat every check below, which read the text and compile the extracted functions
 	for _f in $DMABUF $DMABUFH $LKPI $DRV; do
-		[ -f "$PRISTINE/$_f" ] && [ -f "$_t/$_f" ] || { echo "D6: cannot compare $_f with the pristine source (a file is missing: $PRISTINE/$_f)"; return; }
+		[ -f "$PRISTINE/$_f" ] && [ -f "$_t/$_f" ] || { echo "gate-name check: cannot compare $_f with the pristine source (a file is missing: $PRISTINE/$_f)"; return; }
 		pp_lines "$PRISTINE/$_f" > "$TMPD/pp-a.c"; pp_lines "$_t/$_f" > "$TMPD/pp-b.c"
-		diff "$TMPD/pp-a.c" "$TMPD/pp-b.c" > "$TMPD/pp-diff.txt"; [ $? -le 1 ] || { echo "D6: diff of $_f against the pristine source failed"; return; }
+		diff "$TMPD/pp-a.c" "$TMPD/pp-b.c" > "$TMPD/pp-diff.txt"; [ $? -le 1 ] || { echo "gate-name check: diff of $_f against the pristine source failed"; return; }
 		_pp=$(grep '^>' "$TMPD/pp-diff.txt" | grep -E '^>[[:space:]]*(#|%:)' | grep -vE '^>[[:space:]]*(#|%:)[[:space:]]*include')
-		[ -z "$_pp" ] || { echo "D6: the patches add a preprocessor line other than #include to $_f ($(echo "$_pp" | head -1)): a macro or an #if can change what the checked functions mean"; return; }
+		[ -z "$_pp" ] || { echo "gate-name check: the patches add a preprocessor line other than #include to $_f ($(echo "$_pp" | head -1)): a macro or an #if can change what the checked functions mean"; return; }
 		case $_f in
 		$LKPI|$DRV)
 			# an asm statement or label can name a symbol by a string.  This refusal reads the spliced text and is a
 			# first, best-effort layer (__weak_reference and __sym_compat expand to asm without the word); the object
 			# check of gate_ast reads the symbols and is the authority
 			_asm=$(grep '^>' "$TMPD/pp-diff.txt" | grep -E '(^|[^A-Za-z0-9_])(__)?asm(__)?([^A-Za-z0-9_]|$)' | head -1)
-			[ -z "$_asm" ] || { echo "D6: the patches add an asm statement or label to $_f ($_asm): it can name a gate function's symbol by a string"; return; }
+			[ -z "$_asm" ] || { echo "gate-name check: the patches add an asm statement or label to $_f ($_asm): it can name a gate function's symbol by a string"; return; }
 			;;
 		esac
 	done
 	# the core header is part of what the checks read: its preprocessor lines are pinned to the list below, so a
 	# #define of a gate function under an #ifdef _KERNEL (which no kernel-less test would see) is caught
-	[ -f "$_t/_core/nv_pageimport.h" ] || { echo "D6: no copy of the core header in the tree under test"; return; }
+	[ -f "$_t/_core/nv_pageimport.h" ] || { echo "gate-name check: no copy of the core header in the tree under test"; return; }
 	pp_lines "$_t/_core/nv_pageimport.h" | grep -E '^[[:space:]]*(#|%:)' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' > "$TMPD/core-pp.txt"
 	cat > "$TMPD/core-pp.want" <<'CORE_PP_END'
 #ifndef _NV_PAGEIMPORT_H_
@@ -614,38 +614,38 @@ check_tree() {
 #define NVPI_DIRTY_SPIN_US 10
 #endif
 CORE_PP_END
-	cmp -s "$TMPD/core-pp.txt" "$TMPD/core-pp.want" || { echo "D6: the preprocessor lines of nv_pageimport.h are not the pinned list: $(diff "$TMPD/core-pp.want" "$TMPD/core-pp.txt" | head -2 | tr '\n' ' ')"; return; }
+	cmp -s "$TMPD/core-pp.txt" "$TMPD/core-pp.want" || { echo "gate-name check: the preprocessor lines of nv_pageimport.h are not the pinned list: $(diff "$TMPD/core-pp.want" "$TMPD/core-pp.txt" | head -2 | tr '\n' ' ')"; return; }
 	# no trigraph in anything the patches add, in the OS file or in the core header: phase 1 would turn ??= into a
 	# # (a directive the checks above never saw) when the build asks for it.  The files built from the patches are
 	# compared with the pristine ones (what a patch adds, whatever the patch file is called), and the patch files
 	# themselves are read as well, because a hunk that does not end up in a compared file is still a defect.
 	for _f in $DMABUF $DMABUFH $LKPI $DRV $SUBR $OSC $MKF; do
 		_tri=$(trigraph_added "$PRISTINE/$_f" "$_t/$_f"); _rc=$?
-		[ "$_rc" -eq 0 ] || { echo "D6: cannot compare $_f with the pristine source for trigraphs (diff failed)"; return; }
-		[ -z "$_tri" ] || { echo "D6: the patches add a trigraph to $_f ($_tri)"; return; }
+		[ "$_rc" -eq 0 ] || { echo "gate-name check: cannot compare $_f with the pristine source for trigraphs (diff failed)"; return; }
+		[ -z "$_tri" ] || { echo "gate-name check: the patches add a trigraph to $_f ($_tri)"; return; }
 	done
 	for _f in $OSMEM $KAPIC; do
 		_tri=$(trigraph_added "$OGKMSRC/$_f" "$_t/ogkm/$_f"); _rc=$?
-		[ "$_rc" -eq 0 ] || { echo "D6: cannot compare $_f with the pristine source for trigraphs (diff failed)"; return; }
-		[ -z "$_tri" ] || { echo "D6: the patches add a trigraph to $_f ($_tri)"; return; }
+		[ "$_rc" -eq 0 ] || { echo "gate-name check: cannot compare $_f with the pristine source for trigraphs (diff failed)"; return; }
+		[ -z "$_tri" ] || { echo "gate-name check: the patches add a trigraph to $_f ($_tri)"; return; }
 	done
 	for _f in nvidia/nv_pageimport_os.c _core/nv_pageimport.h; do
 		_tri=$(trigraph_added /dev/null "$_t/$_f"); _rc=$?
-		[ "$_rc" -eq 0 ] || { echo "D6: cannot read $_f for trigraphs (diff failed)"; return; }
-		[ -z "$_tri" ] || { echo "D6: $_f holds a trigraph ($_tri)"; return; }
+		[ "$_rc" -eq 0 ] || { echo "gate-name check: cannot read $_f for trigraphs (diff failed)"; return; }
+		[ -z "$_tri" ] || { echo "gate-name check: $_f holds a trigraph ($_tri)"; return; }
 	done
 	. "$repo/tests/patch_lib.sh"
 	set --
 	for _e in $(series_list "$repo/patches/freebsd"); do set -- "$@" "$repo/patches/freebsd/$_e"; done
-	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/freebsd/series names nothing)"; return; }
+	[ -f "$1" ] || { echo "gate-name check: no patch files to read for trigraphs (patches/freebsd/series names nothing)"; return; }
 	_pl=$(cat "$@" | grep '^+')
 	set --
 	for _e in $(series_list "$repo/patches/ogkm"); do set -- "$@" "$repo/patches/ogkm/$_e"; done
-	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/ogkm/series names nothing)"; return; }
+	[ -f "$1" ] || { echo "gate-name check: no patch files to read for trigraphs (patches/ogkm/series names nothing)"; return; }
 	_pl="$_pl
 $(cat "$@" | grep '^+')"
 	_tri=$(printf '%s\n' "$_pl" | grep -E "$TRIGRAPH_RE" | head -1)
-	[ -z "$_tri" ] || { echo "D6: a patch adds a trigraph ($_tri)"; return; }
+	[ -z "$_tri" ] || { echo "gate-name check: a patch adds a trigraph ($_tri)"; return; }
 	# the three gate functions are declared once, as externs in the lkpi file, and defined nowhere else: a definition
 	# of the same name before the extern (a static stub, which the extern then agrees with) would shadow the real
 	# function for every call below it.  No declarator shapes are matched (style(9) puts the type on its own line, a
@@ -655,17 +655,17 @@ $(cat "$@" | grep '^+')"
 	# with the pinned count.  A new call shape goes into the list on purpose.  What this cannot see (a name made by
 	# token pasting) gate_ast() reads in the AST.
 	gate_pins
-	gate_occurrences "$_t/$LKPI" > "$TMPD/gate-occ-lkpi.txt" || { echo "D6: the gate names cannot be read from $GATE_NAMES"; return; }
-	gate_occurrences "$_t/$DRV" > "$TMPD/gate-occ-drv.txt" || { echo "D6: the gate names cannot be read from $GATE_NAMES"; return; }
-	cmp -s "$TMPD/gate-occ-lkpi.txt" "$TMPD/gate-occ-lkpi.want" || { echo "D6: the uses of the gate names in $LKPI are not the pinned list: $(diff "$TMPD/gate-occ-lkpi.want" "$TMPD/gate-occ-lkpi.txt" | head -3 | tr '\n' ' ')"; return; }
-	cmp -s "$TMPD/gate-occ-drv.txt" "$TMPD/gate-occ-drv.want" || { echo "D6: the uses of the gate names in $DRV are not the pinned list: $(diff "$TMPD/gate-occ-drv.want" "$TMPD/gate-occ-drv.txt" | head -3 | tr '\n' ' ')"; return; }
-	# D6 behaviour: the REAL functions of the patched sources, compiled against the core with stubs
+	gate_occurrences "$_t/$LKPI" > "$TMPD/gate-occ-lkpi.txt" || { echo "gate-name check: the gate names cannot be read from $GATE_NAMES"; return; }
+	gate_occurrences "$_t/$DRV" > "$TMPD/gate-occ-drv.txt" || { echo "gate-name check: the gate names cannot be read from $GATE_NAMES"; return; }
+	cmp -s "$TMPD/gate-occ-lkpi.txt" "$TMPD/gate-occ-lkpi.want" || { echo "gate-name check: the uses of the gate names in $LKPI are not the pinned list: $(diff "$TMPD/gate-occ-lkpi.want" "$TMPD/gate-occ-lkpi.txt" | head -3 | tr '\n' ' ')"; return; }
+	cmp -s "$TMPD/gate-occ-drv.txt" "$TMPD/gate-occ-drv.want" || { echo "gate-name check: the uses of the gate names in $DRV are not the pinned list: $(diff "$TMPD/gate-occ-drv.want" "$TMPD/gate-occ-drv.txt" | head -3 | tr '\n' ' ')"; return; }
+	# Gate behaviour: the REAL functions of the patched sources, compiled against the core with stubs
 	# (tests/data/nvidia_drm_glue_harness.c): the spin lock is a flag the gate decisions assert, the GEM
 	# reference, the device destroy and the pdev detach are counters.
 	_g="$TMPD/glue"; rm -rf "$_g"; mkdir -p "$_g"
 	strip_comments "$_t/$DMABUF" "$_g/dma-nocomment.c"
 	grep -E '^static (struct nvpi_gate __nv_drm_pi_gate;|DEFINE_SPINLOCK\(__nv_drm_pi_gate_lock\);)' "$_g/dma-nocomment.c" > "$_g/glue_decls.h"
-	[ "$(wc -l < "$_g/glue_decls.h" | tr -d ' ')" = 2 ] || { echo "D6: the gate and its lock are not declared as the harness expects"; return; }
+	[ "$(wc -l < "$_g/glue_decls.h" | tr -d ' ')" = 2 ] || { echo "gate-name check: the gate and its lock are not declared as the harness expects"; return; }
 	: > "$_g/glue_funcs.h"
 	# the list is "<file> <function>[|<return type line>]": the extractor starts at the line that holds the
 	# function name, so a type written on the line before it is given after the bar
@@ -673,16 +673,16 @@ $(cat "$@" | grep '^+')"
 		_pre=${_fn#*|}; [ "$_pre" = "$_fn" ] && _pre=
 		_fn=${_fn%%|*}
 		_file=${_fn% *}; _name=${_fn#* }
-		body "$_t/$_file" "$_name" "$_g/one.c" || { echo "D6: the harness cannot extract $_name"; return; }
+		body "$_t/$_file" "$_name" "$_g/one.c" || { echo "gate-name check: the harness cannot extract $_name"; return; }
 		if head -1 "$_g/one.c" | grep -Eq "^[[:space:]]*${_name}[[:space:]]*\("; then printf '%s\n' "$_pre" >> "$_g/glue_funcs.h"; fi
 		cat "$_g/one.c" >> "$_g/glue_funcs.h"
 		echo >> "$_g/glue_funcs.h"
 	done
-	cc -std=gnu11 -w -I"$repo/driver/core/pageimport" -I"$_g" -o "$_g/harness" "$repo/tests/data/nvidia_drm_glue_harness.c" 2> "$_g/cc.err" || { echo "D6: the glue harness does not compile against these sources: $(head -2 "$_g/cc.err" | tr '\n' ' ')"; return; }
+	cc -std=gnu11 -w -I"$repo/driver/core/pageimport" -I"$_g" -o "$_g/harness" "$repo/tests/data/nvidia_drm_glue_harness.c" 2> "$_g/cc.err" || { echo "gate-name check: the glue harness does not compile against these sources: $(head -2 "$_g/cc.err" | tr '\n' ' ')"; return; }
 	"$_g/harness" > "$_g/out.txt" 2>&1
 	_gf=$(grep '^FAIL' "$_g/out.txt" | head -1)
-	[ -z "$_gf" ] || { echo "D6 behaviour: ${_gf#FAIL }"; return; }
-	grep -q '^glue ok' "$_g/out.txt" || { echo "D6: the glue harness did not finish: $(tail -1 "$_g/out.txt")"; return; }
+	[ -z "$_gf" ] || { echo "Gate behaviour: ${_gf#FAIL }"; return; }
+	grep -q '^glue ok' "$_g/out.txt" || { echo "gate-name check: the glue harness did not finish: $(tail -1 "$_g/out.txt")"; return; }
 	# the exporter reference is held across the failure points: the caller creates the GEM object whatever the import returns
 	body "$_t/$DMABUF" nv_drm_gem_prime_import_sg_table "$TMPD/imp2.c" || { echo "D4: no import function"; return; }
 	_mid=$(awk '/__nv_drm_gem_dma_buf_import_pages\(/ { on = 1 } /nv_drm_gem_object_init\(/ { on = 0 } on' "$TMPD/imp2.c")
@@ -691,60 +691,60 @@ $(cat "$@" | grep '^+')"
 	strip_comments "$_t/$DMABUF" "$TMPD/dmabuf-nocomment.c"
 	[ "$(grep -c 'nvpi_life_drop(' "$TMPD/dmabuf-nocomment.c")" -eq 1 ] || { echo "D4: nvpi_life_drop( does not appear exactly once in nvidia-drm-gem-dma-buf.c"; return; }
 	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_free "$TMPD/fr2.c" && grep -q 'nvpi_life_drop(' "$TMPD/fr2.c" || { echo "D4: the one nvpi_life_drop( is not in the free of the GEM object"; return; }
-	# D6: an RM file descriptor that holds an export calls back into this module: a gate refuses the unload while one is held
-	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_pi_hold "$TMPD/h6.c" && grep -q 'spin_lock(&__nv_drm_pi_gate_lock)' "$TMPD/h6.c" && grep -q 'nvpi_gate_hold(&__nv_drm_pi_gate)' "$TMPD/h6.c" || { echo "D6: the hold the RM takes on an export does not go through the closing gate under its lock"; return; }
-	before "$TMPD/h6.c" 'nvpi_gate_hold(' 'drm_gem_object_get(' || { echo "D6: the GEM reference is taken before the gate agreed"; return; }
-	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_pi_release "$TMPD/r6.c" && grep -q 'nv_drm_gem_object_unreference_unlocked(' "$TMPD/r6.c" || { echo "D6: no release"; return; }
-	grep -q 'gate_drop\|atomic_\|holds' "$TMPD/r6.c" && { echo "D6: this module counts the hold down itself: the core does it in nvidia.ko after the release has returned"; return; }
-	grep -Eq 'pi_desc\.gate[[:space:]]*=[[:space:]]*&__nv_drm_pi_gate;' "$_t/$DMABUF" || { echo "D6: the descriptor does not carry the gate, so the release is never counted down"; return; }
-	body "$_t/$DMABUF" nv_drm_pi_quiesce "$TMPD/q6.c" && grep -q 'spin_lock(' "$TMPD/q6.c" && grep -q 'nvpi_gate_quiesce(&__nv_drm_pi_gate)' "$TMPD/q6.c" && grep -q 'EBUSY' "$TMPD/q6.c" || { echo "D6: the quiesce is not the gate's, under the lock, answering EBUSY"; return; }
+	# gate-name check: an RM file descriptor that holds an export calls back into this module: a gate refuses the unload while one is held
+	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_pi_hold "$TMPD/h6.c" && grep -q 'spin_lock(&__nv_drm_pi_gate_lock)' "$TMPD/h6.c" && grep -q 'nvpi_gate_hold(&__nv_drm_pi_gate)' "$TMPD/h6.c" || { echo "gate-name check: the hold the RM takes on an export does not go through the closing gate under its lock"; return; }
+	before "$TMPD/h6.c" 'nvpi_gate_hold(' 'drm_gem_object_get(' || { echo "gate-name check: the GEM reference is taken before the gate agreed"; return; }
+	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_pi_release "$TMPD/r6.c" && grep -q 'nv_drm_gem_object_unreference_unlocked(' "$TMPD/r6.c" || { echo "gate-name check: no release"; return; }
+	grep -q 'gate_drop\|atomic_\|holds' "$TMPD/r6.c" && { echo "gate-name check: this module counts the hold down itself: the core does it in nvidia.ko after the release has returned"; return; }
+	grep -Eq 'pi_desc\.gate[[:space:]]*=[[:space:]]*&__nv_drm_pi_gate;' "$_t/$DMABUF" || { echo "gate-name check: the descriptor does not carry the gate, so the release is never counted down"; return; }
+	body "$_t/$DMABUF" nv_drm_pi_quiesce "$TMPD/q6.c" && grep -q 'spin_lock(' "$TMPD/q6.c" && grep -q 'nvpi_gate_quiesce(&__nv_drm_pi_gate)' "$TMPD/q6.c" && grep -q 'EBUSY' "$TMPD/q6.c" || { echo "gate-name check: the quiesce is not the gate's, under the lock, answering EBUSY"; return; }
 	strip_comments "$TMPD/h6.c" "$TMPD/h6s.c"; strip_comments "$TMPD/q6.c" "$TMPD/q6s.c"
-	before "$TMPD/q6s.c" 'spin_lock(' 'nvpi_gate_quiesce(' && before "$TMPD/q6s.c" 'nvpi_gate_quiesce(' 'spin_unlock(' || { echo "D6: the quiesce does not decide between the lock and the unlock"; return; }
-	before "$TMPD/h6s.c" 'spin_lock(' 'nvpi_gate_hold(' && before "$TMPD/h6s.c" 'nvpi_gate_hold(' 'spin_unlock(' || { echo "D6: the hold does not decide between the lock and the unlock"; return; }
-	awk '/if \(rc != 0\) \{/ { on = 1; next } on && /\}/ { exit } on { gsub(/[[:space:]]/, ""); print }' "$TMPD/h6s.c" | tr -d '\n' | grep -qx 'returnrc;' || { echo "D6: a refused hold does more than return (a reference taken for an export that was refused leaks)"; return; }
-	body "$_t/$DMABUF" nv_drm_pi_keep "$TMPD/k6.c" && grep -q 'spin_lock(' "$TMPD/k6.c" && grep -q 'nvpi_gate_keep(&__nv_drm_pi_gate)' "$TMPD/k6.c" || { echo "D6: no way to mark the devices as kept, so a later unload is not refused for good"; return; }
-	grep -q 'nv_drm_pi_live_holds' "$_t/$DMABUFH" && grep -q 'nv_drm_pi_quiesce' "$_t/$DMABUFH" || { echo "D6: the gate functions are not declared for the other files of nvidia-drm"; return; }
+	before "$TMPD/q6s.c" 'spin_lock(' 'nvpi_gate_quiesce(' && before "$TMPD/q6s.c" 'nvpi_gate_quiesce(' 'spin_unlock(' || { echo "gate-name check: the quiesce does not decide between the lock and the unlock"; return; }
+	before "$TMPD/h6s.c" 'spin_lock(' 'nvpi_gate_hold(' && before "$TMPD/h6s.c" 'nvpi_gate_hold(' 'spin_unlock(' || { echo "gate-name check: the hold does not decide between the lock and the unlock"; return; }
+	awk '/if \(rc != 0\) \{/ { on = 1; next } on && /\}/ { exit } on { gsub(/[[:space:]]/, ""); print }' "$TMPD/h6s.c" | tr -d '\n' | grep -qx 'returnrc;' || { echo "gate-name check: a refused hold does more than return (a reference taken for an export that was refused leaks)"; return; }
+	body "$_t/$DMABUF" nv_drm_pi_keep "$TMPD/k6.c" && grep -q 'spin_lock(' "$TMPD/k6.c" && grep -q 'nvpi_gate_keep(&__nv_drm_pi_gate)' "$TMPD/k6.c" || { echo "gate-name check: no way to mark the devices as kept, so a later unload is not refused for good"; return; }
+	grep -q 'nv_drm_pi_live_holds' "$_t/$DMABUFH" && grep -q 'nv_drm_pi_quiesce' "$_t/$DMABUFH" || { echo "gate-name check: the gate functions are not declared for the other files of nvidia-drm"; return; }
 	strip_comments "$_t/$LKPI" "$TMPD/lkpi-nocomment.c"
 	tr '\n' ' ' < "$TMPD/lkpi-nocomment.c" > "$TMPD/lkpi-flat.c"
-	[ "$(grep -o 'DECLARE_MODULE(nvidia_drm_pi_guard,' "$TMPD/lkpi-flat.c" | wc -l | tr -d ' ')" = 1 ] || { echo "D6: the guard module is not declared exactly once outside comments"; return; }
+	[ "$(grep -o 'DECLARE_MODULE(nvidia_drm_pi_guard,' "$TMPD/lkpi-flat.c" | wc -l | tr -d ' ')" = 1 ] || { echo "gate-name check: the guard module is not declared exactly once outside comments"; return; }
 	# the unload order: a file's modules unload in the reverse of their load order, so the guard must LOAD after the driver module
 	_dm=$(grep -Eo 'DECLARE_MODULE\(nvidia_drm_pi_guard,[^)]*\)' "$TMPD/lkpi-flat.c" | head -1)
-	[ -n "$_dm" ] || { echo "D6: there is no second module that can refuse the unload (LKPI_DRIVER_MODULE cannot)"; return; }
+	[ -n "$_dm" ] || { echo "gate-name check: there is no second module that can refuse the unload (LKPI_DRIVER_MODULE cannot)"; return; }
 	_gsub=$(echo "$_dm" | sed -E 's/.*,[[:space:]]*(SI_SUB_[A-Z_]+)[[:space:]]*,.*/\1/')
 	_gord=$(echo "$_dm" | sed -E 's/.*,[[:space:]]*(SI_ORDER_[A-Z_]+)[[:space:]]*\).*/\1/')
 	_gsubv=$(kval "$_gsub"); _gordv=$(kval "$_gord")
-	[ -n "$_gsubv" ] && [ -n "$_gordv" ] || { echo "D6: the guard's order $_gsub/$_gord is not a value of sys/kernel.h"; return; }
-	grep -q 'LKPI_DRIVER_MODULE(nvidia_drm,' "$_t/$LKPI" || { echo "D6: the driver module is no longer LKPI_DRIVER_MODULE(nvidia_drm, ...)"; return; }
+	[ -n "$_gsubv" ] && [ -n "$_gordv" ] || { echo "gate-name check: the guard's order $_gsub/$_gord is not a value of sys/kernel.h"; return; }
+	grep -q 'LKPI_DRIVER_MODULE(nvidia_drm,' "$_t/$LKPI" || { echo "gate-name check: the driver module is no longer LKPI_DRIVER_MODULE(nvidia_drm, ...)"; return; }
 	# LKPI_DRIVER_MODULE registers at SI_SUB_DRIVERS, SI_ORDER_ANY
 	_dsub=$(kval SI_SUB_DRIVERS); _dord=$(kval SI_ORDER_ANY)
 	_r=$("$TMPD/ordermodel" "$_gsubv" "$_gordv" "$_dsub" "$_dord" 1 1)
-	[ "$_r" = "rc=16 teardown=0" ] || { echo "D6: kldunload -f with an export held runs the driver teardown before the guard can refuse ($_r): the guard must load AFTER the driver module (unload order is the reverse of load order)"; return; }
+	[ "$_r" = "rc=16 teardown=0" ] || { echo "gate-name check: kldunload -f with an export held runs the driver teardown before the guard can refuse ($_r): the guard must load AFTER the driver module (unload order is the reverse of load order)"; return; }
 	_r=$("$TMPD/ordermodel" "$_gsubv" "$_gordv" "$_dsub" "$_dord" 1 0)
-	[ "$_r" = "rc=16 teardown=0" ] || { echo "D6: a plain kldunload with an export held runs the driver teardown ($_r)"; return; }
+	[ "$_r" = "rc=16 teardown=0" ] || { echo "gate-name check: a plain kldunload with an export held runs the driver teardown ($_r)"; return; }
 	_r=$("$TMPD/ordermodel" "$_gsubv" "$_gordv" "$_dsub" "$_dord" 0 1)
-	[ "$_r" = "rc=0 teardown=1" ] || { echo "D6: an unload with no export held does not run the teardown ($_r)"; return; }
-	body "$_t/$LKPI" nv_drm_pi_guard_handler "$TMPD/g6.c" || { echo "D6: no guard handler"; return; }
-	tr '\n' ' ' < "$TMPD/g6.c" | grep -Eq 'case MOD_QUIESCE:[[:space:]]*if \(nv_drm_pi_quiesce\(&held, &kept\) != 0\) \{.*return EBUSY;[[:space:]]*\}[[:space:]]*return 0;[[:space:]]*case MOD_UNLOAD:.*if \(nv_drm_pi_quiesce\(&held, &kept\) != 0\) \{.*return EBUSY;' || { echo "D6: MOD_QUIESCE does not take the gate and MOD_UNLOAD does not refuse while an export is held"; return; }
-	grep -q 'printf("nvidia_drm: unload refused' "$TMPD/g6.c" || { echo "D6: a refused unload is silent"; return; }
+	[ "$_r" = "rc=0 teardown=1" ] || { echo "gate-name check: an unload with no export held does not run the teardown ($_r)"; return; }
+	body "$_t/$LKPI" nv_drm_pi_guard_handler "$TMPD/g6.c" || { echo "gate-name check: no guard handler"; return; }
+	tr '\n' ' ' < "$TMPD/g6.c" | grep -Eq 'case MOD_QUIESCE:[[:space:]]*if \(nv_drm_pi_quiesce\(&held, &kept\) != 0\) \{.*return EBUSY;[[:space:]]*\}[[:space:]]*return 0;[[:space:]]*case MOD_UNLOAD:.*if \(nv_drm_pi_quiesce\(&held, &kept\) != 0\) \{.*return EBUSY;' || { echo "gate-name check: MOD_QUIESCE does not take the gate and MOD_UNLOAD does not refuse while an export is held"; return; }
+	grep -q 'printf("nvidia_drm: unload refused' "$TMPD/g6.c" || { echo "gate-name check: a refused unload is silent"; return; }
 	# the real teardown path on FreeBSD: nv_bsd_drm_exit -> nv_drm_exit -> nv_drm_remove_devices
-	body "$_t/$DRV" nv_drm_remove_devices "$TMPD/rm6.c" || { echo "D6: no nv_drm_remove_devices"; return; }
+	body "$_t/$DRV" nv_drm_remove_devices "$TMPD/rm6.c" || { echo "gate-name check: no nv_drm_remove_devices"; return; }
 	awk '/nv_drm_pi_live_holds\(\) > 0\) \{/ { on = 1 } on { print } on && /^    \}/ { exit }' "$TMPD/rm6.c" > "$TMPD/rm6b.c"
-	grep -Eq '^[[:space:]]+return;' "$TMPD/rm6b.c" || { echo "D6: nv_drm_remove_devices destroys the devices while an export is still open"; return; }
+	grep -Eq '^[[:space:]]+return;' "$TMPD/rm6b.c" || { echo "gate-name check: nv_drm_remove_devices destroys the devices while an export is still open"; return; }
 	strip_comments "$TMPD/rm6.c" "$TMPD/rm6s.c"
-	[ "$(awk '/struct nv_drm_device \*nv_dev;/ { on = 1; next } on && NF { print; exit }' "$TMPD/rm6s.c" | sed -E 's/^[[:space:]]+//')" = 'if (nv_drm_pi_live_holds() > 0) {' ] || { echo "D6: the first statement of nv_drm_remove_devices is not the plain test of the live holds (a disabled form such as if (0) is refused)"; return; }
-	grep -q 'nv_drm_pi_keep();' "$TMPD/rm6b.c" || { echo "D6: nv_drm_remove_devices does not mark the devices as kept"; return; }
-	before "$TMPD/rm6.c" 'nv_drm_pi_live_holds() > 0' 'nv_drm_pop_device()' || { echo "D6: nv_drm_remove_devices pops devices before it asks about the exports"; return; }
-	body "$_t/$LKPI" nv_bsd_drm_exit "$TMPD/ex6.c" || { echo "D6: no nv_bsd_drm_exit"; return; }
-	before "$TMPD/ex6.c" 'nv_drm_exit()' 'nv_drm_pi_live_holds() > 0' || { echo "D6: nv_bsd_drm_exit does not ask about the exports after the common teardown"; return; }
+	[ "$(awk '/struct nv_drm_device \*nv_dev;/ { on = 1; next } on && NF { print; exit }' "$TMPD/rm6s.c" | sed -E 's/^[[:space:]]+//')" = 'if (nv_drm_pi_live_holds() > 0) {' ] || { echo "gate-name check: the first statement of nv_drm_remove_devices is not the plain test of the live holds (a disabled form such as if (0) is refused)"; return; }
+	grep -q 'nv_drm_pi_keep();' "$TMPD/rm6b.c" || { echo "gate-name check: nv_drm_remove_devices does not mark the devices as kept"; return; }
+	before "$TMPD/rm6.c" 'nv_drm_pi_live_holds() > 0' 'nv_drm_pop_device()' || { echo "gate-name check: nv_drm_remove_devices pops devices before it asks about the exports"; return; }
+	body "$_t/$LKPI" nv_bsd_drm_exit "$TMPD/ex6.c" || { echo "gate-name check: no nv_bsd_drm_exit"; return; }
+	before "$TMPD/ex6.c" 'nv_drm_exit()' 'nv_drm_pi_live_holds() > 0' || { echo "gate-name check: nv_bsd_drm_exit does not ask about the exports after the common teardown"; return; }
 	strip_comments "$TMPD/ex6.c" "$TMPD/ex6s.c"
-	[ "$(awk '/nv_drm_exit\(\);/ { on = 1; next } on && NF { print; exit }' "$TMPD/ex6s.c" | sed -E 's/^[[:space:]]+//')" = 'if (nv_drm_pi_live_holds() > 0) {' ] || { echo "D6: the statement after nv_drm_exit() in nv_bsd_drm_exit is not the plain test of the live holds"; return; }
-	awk '/nv_drm_pi_live_holds\(\) > 0\) \{/ { on = 1 } on { print } on && /^    \}/ { exit }' "$TMPD/ex6.c" | grep -q 'nv_drm_pi_keep();' || { echo "D6: nv_bsd_drm_exit does not mark the devices as kept"; return; }
-	before "$TMPD/ex6.c" 'nv_drm_pi_live_holds() > 0' 'linux_pci_detach_device(' || { echo "D6: nv_bsd_drm_exit frees the pdevs the attachment uses without asking about the exports"; return; }
-	awk '/nv_drm_pi_live_holds\(\) > 0\) \{/ { on = 1 } on { print } on && /^    \}/ { exit }' "$TMPD/ex6.c" | grep -Eq '^[[:space:]]+return;' || { echo "D6: nv_bsd_drm_exit frees the pdevs even with an export open"; return; }
+	[ "$(awk '/nv_drm_exit\(\);/ { on = 1; next } on && NF { print; exit }' "$TMPD/ex6s.c" | sed -E 's/^[[:space:]]+//')" = 'if (nv_drm_pi_live_holds() > 0) {' ] || { echo "gate-name check: the statement after nv_drm_exit() in nv_bsd_drm_exit is not the plain test of the live holds"; return; }
+	awk '/nv_drm_pi_live_holds\(\) > 0\) \{/ { on = 1 } on { print } on && /^    \}/ { exit }' "$TMPD/ex6.c" | grep -q 'nv_drm_pi_keep();' || { echo "gate-name check: nv_bsd_drm_exit does not mark the devices as kept"; return; }
+	before "$TMPD/ex6.c" 'nv_drm_pi_live_holds() > 0' 'linux_pci_detach_device(' || { echo "gate-name check: nv_bsd_drm_exit frees the pdevs the attachment uses without asking about the exports"; return; }
+	awk '/nv_drm_pi_live_holds\(\) > 0\) \{/ { on = 1 } on { print } on && /^    \}/ { exit }' "$TMPD/ex6.c" | grep -Eq '^[[:space:]]+return;' || { echo "gate-name check: nv_bsd_drm_exit frees the pdevs even with an export open"; return; }
 	# the AST of the two sources, last because it parses them with the module's flags (about a second each); the
 	# answer must be the word AST-OK, so a check that died before it is a defect and never reads as clean
 	_ast=$(gate_ast_both "$_t")
-	[ "$_ast" = AST-OK ] || { echo "${_ast:-D6: the AST check of the gate names printed nothing}"; return; }
+	[ "$_ast" = AST-OK ] || { echo "${_ast:-gate-name check: the AST check of the gate names printed nothing}"; return; }
 }
 
 # O5, a property of the script and not of a source file.
@@ -1069,7 +1069,7 @@ case $r in *"clang is not installed"*) ok "the AST check fails when clang is mis
 r=$(PRIME_BUILD_TREE=/nonexistent gate_ast "$TMPD/good" nvidia-drm-drv.c)
 case $r in *"no prepared nvidia-drm build tree"*) ok "the AST check fails when there is no prepared build tree (it does not skip)" ;; *) bad "no build tree: $r" ;; esac
 r=$(PRIME_BUILD_TREE= WORK= gate_ast "$TMPD/good" nvidia-drm-drv.c)
-case $r in AST-OK) bad "an empty build tree path passed the AST check" ;; *"D6:"*) ok "the AST check fails when the build tree path is empty" ;; *) bad "empty build tree: $r" ;; esac
+case $r in AST-OK) bad "an empty build tree path passed the AST check" ;; *"gate-name check:"*) ok "the AST check fails when the build tree path is empty" ;; *) bad "empty build tree: $r" ;; esac
 _gl='cc  -O2 -DNV_VERSION_STRING=\"580.178.04\" -DKBUILD_MODNAME='"'"'"nvidia-drm"'"'"' -Imachine -I../common/inc -std=gnu17 -c nvidia-drm-drv.c -o nvidia-drm-drv.o'
 _gok=1
 gate_line_safe "$_gl" || _gok=0

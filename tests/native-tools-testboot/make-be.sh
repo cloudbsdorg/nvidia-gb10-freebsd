@@ -2,12 +2,12 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# make-be.sh - assemble the one-shot boot environment that measures the NVIDIA card with native FreeBSD tools only
-# (Track #2362): no Linuxulator, no LinuxKPI, no Linux binary.
+# make-be.sh - assemble the one-shot boot environment that measures the NVIDIA card with native FreeBSD tools only: no Linuxulator, no LinuxKPI, no Linux binary.
 #
-# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
+# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-k KERNELDIR -H LIST] [-o COPYOUT]
 #                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
-#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE] [-W CREDENTIALS]] [--dry-run] [--activate]      (run as root)
+#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE] [-W CREDENTIALS]] [-B BTDIR] [-w WIFIDIR]
+#                   [--dry-run] [--activate]      (run as root)
 #   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
 #   -b BASE_BE    the boot environment to clone (default NORMAL_BE)
 #   -D, -n        the name is nvidia-native-tools-test-<DATE>-<SEQ> (today, 1); an existing name is refused with the
@@ -25,7 +25,7 @@
 #                 a boot whose cuda-native-launch row fails and names the missing files (never a skip).
 #   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>, and one more line
 #                 for every optional file the stage carries
-#   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build, Track #2379):
+#   -K NVKDIR     a staged NVK build:
 #                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute, bin/nvk-nvrm-probe and
 #                 bin/nvk-nvrm-draw, with
 #                 NVKDIR/SHA256.txt listing every file as SHA256 (relative/path) = <64 hex>.  Each file equals its
@@ -34,8 +34,10 @@
 #                 dispatch and the draw test with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
 #   -o COPYOUT    where the one-shot copies its run (default $GB10_WORK/logs/native-tools-testboot);
 #                 an absolute path on a dataset outside the boot environments
-#   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the amp001 board, in
-#                 tests/libnvrm/board-amp001.env):
+#   -k DIR -H LIST install a flat kernel directory as /boot/kernel.test, with
+#                 BSD SHA256 (./kernel/file) entries for every file. Keep LIST for check-be.
+#   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the the Ampere Altra host board, in
+#                 tests/libnvrm/board-the Ampere Altra host.env):
 #                 -V the NOMINAL VRAM in bytes (0 for a unified-memory part);
 #                 -R the most the driver may reserve of it, in bytes, below -V unless -V is 0 (refused otherwise,
 #                 as the boot would); the reported VRAM must lie in [nominal - reserve, nominal];
@@ -68,8 +70,23 @@
 #   -W FILE       with -A: the credentials of the lock row (USER:PASSWORD lines, throwaway passwords of the test hosts, a
 #                 root: line); installed in the kit, root only, mode 600, and handed to the runner (-k).  wtype, which types the
 #                 password into the lock screen, is installed into the boot environment when -A is on
+#   -B BTDIR      optional row bt-mt7925: the ng_ubt module(s) and BT_RAM_CODE_MT7925_1_1_hdr.bin
+#                 with BTDIR/SHA256.txt (SHA256 (name) = <64 hex> for every file; the modules load in the order of the
+#                 list).  Every file equals its hash and every module is a FreeBSD-native ELF (no Linux-layer dependency,
+#                 no undefined Linux symbol, linked by LLD); they go to /boot/modules.nvnative-test/bt, and the module
+#                 names are added to the clone's devmatch_blocklist so the stock module does not take the device first.
+#                 The row runs after env-after and proves that 13d3:3630 stays unattached ( ignores it until a
+#                 firmware loader exists); the firmware image is hashed, not installed.  Without -B the row is not
+#                 planned: the run reads as it did without it
+#   -w WIFIDIR    opt-in row wifi-mt7925, last of all: mt76_core.ko and if_mt7925.ko built against the
+#                 staged kernel.test (-k), with WIFIDIR/SHA256SUMS ("<64 hex>  <name>").  Each module equals its line,
+#                 and every dependency it declares (MODULE_DEPEND, read by kldxref -d -v: kernel, linuxkpi,
+#                 linuxkpi_wlan, mt76_core) is exported by kernel.test (or the stage) in a version its range accepts;
+#                 nothing is loaded to find out.  linuxkpi_wlan comes from kernel.test; the Wi-Fi firmware must be in the base (pkg wifi-firmware-mt76-kmod-mt7925).
+#                 Needs -k.  These modules use LinuxKPI: the row loads them only after every native row and env-after.
+#                 Without -w the row is not planned
 #   --dry-run     build and check the boot environment, never arm it (the default)
-#   --activate    finish with bectl activate -t BE (the orchestrator's decision; never while a Fable agent runs)
+#   --activate    finish with bectl activate -t BE
 #
 # What it does, in order (a failure after the clone exists removes the half-built boot environment):
 #   1. the kit must be committed (tests/native-tools-testboot, tests/libnvrm, lib/libnvrm,
@@ -80,8 +97,8 @@
 #      Linuxulator or LinuxKPI (kldxref -d -v, nm -u); nvrm-info, libnvrm.so.1, mem_probe and chan_probe are
 #      FreeBSD-branded ELF;
 #   3. writes the evidence of the rows that cannot run natively (static-rows/): the uvm rows from UVM_KO's
-#      dependencies, PRIME from DRM_KO's, the render uAPI from the commit's tree; the S2 memory row and the S3
-#      channel row are not one of them: mem_probe and chan_probe are staged and run, so their rows are measured
+#      dependencies, PRIME from DRM_KO's, the render uAPI from the commit's tree; the memory and
+#      channel rows are not one of them: mem_probe and chan_probe are staged and run, so their rows are measured
 #      on the card;
 #   4. bectl create -e BASE BE, mounts it under a new root-owned directory of /var/run, refuses a clone with an
 #      nvidia module in /boot/modules or /boot/kernel or a loader.conf that loads a Linux, LinuxKPI, drm or nvidia
@@ -134,7 +151,7 @@ SHAFILE=
 SHAFILE_GIVEN=0
 COPYOUT=$WORK/logs/native-tools-testboot
 COPYOUT_GIVEN=0
-. "$REPO/tests/libnvrm/board-amp001.env"
+. "$REPO/tests/libnvrm/board-altra-rtx5060ti.env"
 VRAM=$BOARD_VRAM_BYTES
 RESERVE=$BOARD_VRAM_RESERVE_MAX_BYTES
 SM=$BOARD_SM
@@ -150,6 +167,8 @@ APPCRED=
 DRMKO=
 ACTIVATE=0
 NVKDIR=
+BTDIR=
+WIFIDIR=
 FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
 # a kld_list or devmatch entry of these names is stripped from the clone (LinuxKPI drivers, the Linux ABI, NVIDIA).
 # The list is the one of guard.sh (GUARD_FORBID_RE), so the guard, this script and check-be.sh agree on it.
@@ -163,10 +182,13 @@ FORBID_RE=$GUARD_FORBID_RE
 # The stream row (cuda-stream-event-vmm) also needs cuda_stream_vmm_probe: a stage without it makes that row
 # not-available, and a stage that carries it without the other three (libcuda.so.1, cuda_launch_probe and
 # nvptx-compile) is refused: the four go together or the stream probe is left out.
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile"
+# gb10smmu.ko is staged for a GB10 (the rc one-shot loads it before nvidia.ko when the PCI ids say the machine is one).
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile gb10smmu.ko device_driver device_runtime device_ptx device_startup device_math device_occupancy device_directives device_sgemm device_dgemm device_cgemm device_hgemm device_grouped device_fast device_fp4 device_fp8 device_gemv device_gemv_batch device_vector_ex device_update_s device_update_d device_reduce_s device_reduce_d device_dot_s device_dot_d device_getrf_s device_getrf_d device_getrf_c device_getrs_s device_getrs_d device_getrs_c device_trsm_s device_trsm_d device_trsm_c device_trsm_batch_d device_trsm_batch_c device-cuda-rows.txt libcudart.so.13 libcublas.so.13 libcublasLt.so.13 nvptx_card_runner ptx-card.tar build-manifest.json skip-reasons.json compiler-manifest.json"
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
+KDIR=
+KHASH=
 usage() { echo "make-be.sh: $1 (make-be.sh -h shows every option)" >&2; exit 2; }
 need() { [ "$2" -ge 2 ] || usage "$1 needs a value"; }
 while [ $# -gt 0 ]; do
@@ -177,6 +199,8 @@ while [ $# -gt 0 ]; do
 	-n) need "$1" "$#"; SEQ=$2; shift 2 ;;
 	-m) need "$1" "$#"; STAGE=$2; STAGE_GIVEN=1; shift 2 ;;
 	-s) need "$1" "$#"; SHAFILE=$2; SHAFILE_GIVEN=1; shift 2 ;;
+	-k) need "$1" "$#"; KDIR=$2; [ -d "$KDIR" ] || usage "missing kernel directory"; shift 2 ;;
+	-H) need "$1" "$#"; KHASH=$2; [ -f "$KHASH" ] || usage "missing kernel list"; shift 2 ;;
 	-K) need "$1" "$#"; [ -d "$2" ] || usage "the NVK build $2 is not a directory"; NVKDIR=$2; shift 2 ;;
 	-o) need "$1" "$#"; COPYOUT=$2; COPYOUT_GIVEN=1; shift 2 ;;
 	-V) need "$1" "$#"; VRAM=$2; shift 2 ;;
@@ -191,15 +215,20 @@ while [ $# -gt 0 ]; do
 	-A) APP=1; shift ;;
 	-Q) need "$1" "$#"; [ -f "$2" ] && [ -x "$2" ] || usage "-Q $2 is not an executable program"; APPPROBE=$2; shift 2 ;;
 	-W) need "$1" "$#"; [ -f "$2" ] && [ -r "$2" ] || usage "-W $2 is not a readable file"; APPCRED=$2; shift 2 ;;
+	-B) need "$1" "$#"; [ -d "$2" ] || usage "the Bluetooth stage $2 is not a directory"; BTDIR=$2; shift 2 ;;
+	-w) need "$1" "$#"; [ -d "$2" ] || usage "the Wi-Fi stage $2 is not a directory"; WIFIDIR=$2; shift 2 ;;
 	--dry-run) ACTIVATE=0; shift ;;
 	--activate) ACTIVATE=1; shift ;;
 	-h | --help) help ;;
 	*) usage "unknown argument: $1" ;;
 	esac
 done
+[ -z "$KDIR" ] || [ -n "$KHASH" ] || usage "-k needs -H"
+[ -z "$KHASH" ] || [ -n "$KDIR" ] || usage "-H needs -k"
 [ -z "$UVMTESTS" ] || [ -n "$UVMKO" ] || usage "-t needs -u: the test programs belong to a nvidia-uvm.ko"
 [ -z "$APPPROBE" ] || [ "$APP" = 1 ] || usage "-Q needs -A: the probe belongs to the application compatibility step"
 [ -z "$APPCRED" ] || [ "$APP" = 1 ] || usage "-W needs -A: the credentials belong to the application compatibility step"
+[ -z "$WIFIDIR" ] || [ -n "$KDIR" ] || usage "-w needs -k: the Wi-Fi modules are built against the staged kernel.test (GB10TEST), not the GENERIC kernel"
 _root_opts=
 [ "$STAGE_GIVEN" = 1 ] || _root_opts="$_root_opts -m"
 [ "$SHAFILE_GIVEN" = 1 ] || _root_opts="$_root_opts -s"
@@ -315,7 +344,7 @@ rm -rf "$SCRATCH/kit"; mkdir "$SCRATCH/kit"
 tar -xf "$SCRATCH/kit.tar" -C "$SCRATCH/kit" || { echo "make-be.sh: the archive of $COMMIT does not unpack" >&2; exit 1; }
 [ -z "$(find "$SCRATCH/kit" ! -type f ! -type d)" ] || { echo "make-be.sh: the commit holds a symbolic link or special file in the kit paths" >&2; exit 1; }
 A=$SCRATCH/kit/tests/native-tools-testboot
-for _f in nvidia_native_tools_testboot guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
+for _f in nvidia_native_tools_testboot nvidia_native_deadman nvidia_native_watchdog boot-safety.sh guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
 	[ -f "$A/$_f" ] || { echo "make-be.sh: commit $COMMIT has no tests/native-tools-testboot/$_f" >&2; exit 1; }
 done
 [ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/compositor.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
@@ -328,6 +357,10 @@ for _f in gpu-detect.sh testboot-return; do
 	[ -n "$_w" ] && [ "$_g" = "$_w" ] || { echo "make-be.sh: $_f of commit $COMMIT is $_g, VENDOR pins ${_w:-nothing}" >&2; exit 1; }
 done
 . "$A/guard.sh"
+if [ -n "$KDIR" ]; then
+	cp "$KHASH" "$SCRATCH/kit/kernel.sha"
+	/usr/local/bin/python3 -I "$A/staged-kernel.py" --source-aliases -- "$KDIR" "$SCRATCH/kit/kernel.sha"
+fi
 
 # 2. the staged build
 literal() { awk -v n="($1)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$SHAFILE"; }
@@ -344,12 +377,13 @@ done
 # deps <ko>: the dependency names kldxref reads from one module (guard_kld_deps copies the file into a directory of
 # its own: kldxref reads a directory)
 deps() { guard_kld_deps "$SCRATCH/kodep" "$1"; }
-for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
+for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko $([ ! -f "$STAGE/gb10smmu.ko" ] || echo gb10smmu.ko); do
 	_d=$(deps "$STAGE/$_k") || { echo "make-be.sh: cannot read the dependencies of $_k" >&2; exit 1; }
 	[ -n "$_d" ] || { echo "make-be.sh: kldxref reports no dependency at all for $_k (not even kernel): it could not read it" >&2; exit 1; }
 	_bad=$(printf '%s\n' "$_d" | grep -iE 'linux|drm|dmabuf' | tr '\n' ' ')
-	[ -z "$_bad" ] || { echo "make-be.sh: $_k depends on $_bad: not a native module; build nvidia.ko and nvidia-modeset.ko from main (no Linux dependency since #2363) and stage them with -m" >&2; exit 1; }
+	[ -z "$_bad" ] || { echo "make-be.sh: $_k depends on $_bad: not a native module; build nvidia.ko and nvidia-modeset.ko without Linux dependencies and stage them with -m" >&2; exit 1; }
 	_l=$(guard_undef "$STAGE/$_k") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+	_l=$(guard_ko_linker "$STAGE/$_k") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_k: depends on $(printf '%s\n' "$_d" | tr '\n' ' ')"
 done
 for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
@@ -365,6 +399,17 @@ if [ -n "$NVKDIR" ]; then
 $NVKFILES
 EOF
 fi
+# the MT7925 stages (-B, -w): checked before the clone exists, like every staged file
+BTFILES=; WIFIFILES=; _drvblk=
+if [ -n "$BTDIR" ]; then
+	BTFILES=$(guard_bt_stage "$BTDIR" "$SCRATCH/kodep") || { echo "make-be.sh: -B: ${BTFILES#* }" >&2; exit 1; }
+	for _f in $BTFILES; do echo "native bt/$_f: checked against $BTDIR/$GUARD_BT_LIST"; case $_f in *.ko) _drvblk="$_drvblk ${_f%.ko}" ;; esac; done
+fi
+if [ -n "$WIFIDIR" ]; then
+	WIFIFILES=$(guard_wifi_stage "$WIFIDIR" "$KDIR" "$SCRATCH/kodep") || { echo "make-be.sh: -w: ${WIFIFILES#* }" >&2; exit 1; }
+	echo "wifi/: $(echo $WIFIFILES) checked against $WIFIDIR/$GUARD_WIFI_SUMS; every dependency resolves in $KDIR"
+	for _f in $GUARD_WIFI_KOS; do _drvblk="$_drvblk ${_f%.ko}"; done
+fi
 # The optional files are checked the same way when the stage carries them.
 # the launch row needs the library, the probe and the compiler together: a stage that carries some of the three and
 # not all is refused here, before a boot is spent on it
@@ -376,11 +421,34 @@ done
 if [ -f "$STAGE/cuda_launch_probe" ] || [ -f "$STAGE/nvptx-compile" ] || [ -f "$STAGE/cuda_stream_vmm_probe" ]; then
 	[ -z "$_lack" ] || { echo "make-be.sh: the stage $STAGE carries${_have}$([ ! -f "$STAGE/cuda_stream_vmm_probe" ] || echo " cuda_stream_vmm_probe") but not${_lack}: the row cuda-native-launch needs libcuda.so.1, cuda_launch_probe and nvptx-compile together, and the row cuda-stream-event-vmm needs the same three and cuda_stream_vmm_probe" >&2; exit 1; }
 fi
+[ -f "$STAGE/build-manifest.json" ] || echo "make-be.sh: note: the stage has no build-manifest.json: the run will end as failed (row build-manifest) and cannot become a card record"
+[ ! -f "$STAGE/skip-reasons.json" ] || [ -f "$STAGE/build-manifest.json" ] || { echo "make-be.sh: skip-reasons.json without build-manifest.json" >&2; exit 1; }
+# the card programs of the PTX compiler (row ptx-card) are the runner and the tar together, and need the library and the compiler
+if [ -f "$STAGE/nvptx_card_runner" ] || [ -f "$STAGE/ptx-card.tar" ]; then
+	for _f in nvptx_card_runner ptx-card.tar compiler-manifest.json libcuda.so.1 libnvrm.so.1 nvptx-compile; do
+		[ -f "$STAGE/$_f" ] || { echo "make-be.sh: the stage carries part of the card programs (nvptx_card_runner, ptx-card.tar) but not $_f: the row ptx-card-result needs nvptx_card_runner, ptx-card.tar and compiler-manifest.json together with libcuda.so.1, libnvrm.so.1 and nvptx-compile" >&2; exit 1; }
+	done
+fi
 [ ! -f "$STAGE/cuda_mem_probe" ] || [ -f "$STAGE/libcuda.so.1" ] || { echo "make-be.sh: the stage $STAGE carries cuda_mem_probe but not libcuda.so.1: the row cuda-mem needs the library" >&2; exit 1; }
 for _f in $OPTIONAL; do
 	[ -f "$STAGE/$_f" ] || continue
 	_w=$(literal "$_f") || { echo "make-be.sh: $SHAFILE has no single full sha256 for $_f" >&2; exit 1; }
 	[ "$(sha256 -q "$STAGE/$_f")" = "$_w" ] || { echo "make-be.sh: $STAGE/$_f differs from the list" >&2; exit 1; }
+	# a kernel module carries no FreeBSD brand (OS/ABI is System V, as nvidia.ko's): it is checked by its
+	# dependencies and undefined symbols in the loop above, not by guard_elf
+	case $_f in *.ko) echo "native $_f: a kernel module, checked by its dependencies above"; continue ;; esac
+	if [ "$_f" = build-manifest.json ] || [ "$_f" = compiler-manifest.json ] || [ "$_f" = skip-reasons.json ]; then
+		echo "native $_f: the builder's evidence for the card record, checked by its hash (the run compares the staged files with it)"
+		continue
+	fi
+	if [ "$_f" = ptx-card.tar ]; then
+		echo "native ptx-card.tar: the card programs of the PTX compiler, checked by its hash"
+		continue
+	fi
+	if [ "$_f" = device-cuda-rows.txt ]; then
+		_l=$(guard_device_manifest "$STAGE" "$OPTIONAL") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+		continue
+	fi
 	_l=$(guard_elf "$STAGE/$_f") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_f: ${_l#* }"
 done
@@ -449,7 +517,7 @@ if [ "$COMMIT" != unchecked-test-hook ] && git_ ls-tree -r --name-only "$COMMIT"
 else
 	printf 'not-available\nthe render uAPI is a header and documents only (driver/core/render-uapi/nvidia-drm-render.h, docs/RENDER-UAPI.md) at commit %s: no kernel module serves it yet\n' "$COMMIT" > "$SR/render-uapi"
 fi
-# the S2 memory row is not a static row: the kit stages mem_probe and the one-shot runs it (row nvrm-s2-memory)
+# the memory row is not a static row: the kit stages mem_probe and the one-shot runs it (row nvrm-s2-memory)
 for _p in "$SR"/*; do echo "static row ${_p##*/}: $(head -1 "$_p")"; done
 [ "$UVMSTAGE" = 0 ] || echo "uvm rows: uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race run at boot (no static row)"
 
@@ -461,6 +529,7 @@ cleanup() {
 	trap '' INT TERM HUP
 	if [ "$BE_MADE" -eq 1 ] && [ "$BE_DONE" -eq 0 ]; then
 		echo "make-be.sh: failed (exit $_rc); removing the half-built boot environment $BE" >&2
+		echo "make-be.sh: if no 'make-be.sh: ...' reason precedes this line, a command ended the script under set -e; run it again as 'sh -x make-be.sh ...' and read the last command of the trace" >&2
 		$BECTL umount -f "$BE" > /dev/null 2>&1 || true
 		$BECTL destroy -F "$BE" > /dev/null 2>&1 && echo "make-be.sh: $BE is removed" >&2 || echo "make-be.sh: COULD NOT remove $BE: remove it with bectl destroy" >&2
 	fi
@@ -490,19 +559,44 @@ for _d in boot/modules boot/kernel; do
 done
 # the modules of the clone that depend on the Linux layer: devmatch loads a driver of its own when it sees the device
 # of it (a Wi-Fi card in the host brings a LinuxKPI driver with it), so every one of them is blocked below
-_lkm=$(guard_linux_modules "$SCRATCH/lkmod" "$MNT/boot/kernel" "$MNT/boot/modules")
+BOOT_KERNEL=kernel
+if [ -n "$KDIR" ]; then
+	BOOT_KERNEL=kernel.test
+	[ ! -L "$MNT/boot" ] || { echo "unsafe clone boot link" >&2; exit 1; }
+	_dest=$MNT/boot/$BOOT_KERNEL
+	/usr/local/bin/python3 -I "$A/staged-kernel.py" --source-aliases -- "$KDIR" "$SCRATCH/kit/kernel.sha" "$_dest"
+	/usr/local/bin/python3 -I "$A/staged-kernel.py" "$_dest" "$SCRATCH/kit/kernel.sha"
+fi
+_lkm=$(guard_linux_modules "$SCRATCH/lkmod" "$MNT/boot/$BOOT_KERNEL" "$MNT/boot/modules")
 _lf=
 for _f in boot/loader.conf boot/loader.conf.local; do [ -f "$MNT/$_f" ] && _lf="$_lf $MNT/$_f"; done
 [ -d "$MNT/boot/loader.conf.d" ] && _lf="$_lf $(find "$MNT/boot/loader.conf.d" -type f | tr '\n' ' ')"
 for _f in $_lf; do
+	# gb10smmu.ko and the in-kernel IOMMU program the same SMMU: a stage with the first and a clone that boots the second is refused
+	if [ -f "$STAGE/gb10smmu.ko" ]; then
+		# status 1 is the good answer ("no conflict"): an assignment that ends in it would end the script under set -e
+		# with no message, so the status is taken in the same list
+		_is=0; _why=$(guard_loader_iommu "$_f") || _is=$?
+		[ "$_is" = 1 ] || { echo "make-be.sh: the stage carries gb10smmu.ko and $BASE is not known to be free of the in-kernel IOMMU ($_why): use the GENERIC kernel for the driver, or take gb10smmu.ko out of the stage" >&2; exit 1; }
+	fi
 	if sed -e :a -e '/\\$/N; s/\\\n//; ta' "$_f" | grep -Eiq '^[[:space:]]*[A-Za-z0-9_-]*(linux|amdgpu|radeonkms|i915kms|drm|dmabuf|nvidia)[A-Za-z0-9_-]*_load[[:space:]]*=[[:space:]]*"?[Yy]'; then
 		echo "make-be.sh: $_f of $BASE loads a Linux, LinuxKPI, drm or nvidia module from the loader: use a base without it" >&2; exit 1
 	fi
 done
+# the Wi-Fi row reads the firmware the base carries (pkg wifi-firmware-mt76-kmod-mt7925)
+if [ -n "$WIFIDIR" ]; then
+	for _f in $GUARD_WIFI_FW_FILES; do
+		[ -s "$MNT$GUARD_WIFI_FW_DIR/$_f" ] || { echo "make-be.sh: -w: no $GUARD_WIFI_FW_DIR/$_f in $BASE: install pkg wifi-firmware-mt76-kmod-mt7925 in the base" >&2; exit 1; }
+	done
+fi
 # rc.conf.d files of the services this kit configures must not override what it writes into rc.conf
 for _s in linux kld devmatch; do
 	for _d in etc/rc.conf.d usr/local/etc/rc.conf.d; do
-		[ ! -e "$MNT/$_d/$_s" ] || { echo "make-be.sh: $BASE has $_d/$_s, which would override the settings this kit writes into rc.conf" >&2; exit 1; }
+		_l=
+		[ -e "$MNT/$_d/$_s" ] || continue
+		# a kld file that only appends allowed modules to the kit's list (nmdm on an Altra host) does not override anything
+		if [ "$_s" = kld ] && _l=$(guard_kld_fragment "$MNT/$_d/$_s"); then echo "${_l#* }"; continue; fi
+		echo "make-be.sh: $BASE has $_d/$_s, which would override the settings this kit writes into rc.conf${_l:+ (${_l#* })}" >&2; exit 1
 	done
 done
 
@@ -539,7 +633,7 @@ run sysrc -f "$RCC" kld_list="${_keep# }"
 # on the Linux layer (devmatch would load such a module by itself)
 _prev=$(sysrc -f "$RCC" -n devmatch_blocklist 2> /dev/null || :)
 _blk=
-for _b in $_prev $BLOCK $_lkm; do
+for _b in $_prev $BLOCK $_lkm $_drvblk; do
 	case " $_blk " in *" $_b "*) continue ;; esac
 	_blk="$_blk $_b"
 done
@@ -627,7 +721,43 @@ while IFS='|' read -r _f _w; do
 	echo "make-be.sh: the devd rule $_f $_w loads a driver by itself: it cannot be made safe in the clone; use a base without it" >&2
 	exit 1
 done < "$SCRATCH/devd-loaders.txt"
-printf '\n# nvidia native tools test boot (Track #2362): a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\n# (every module of the clone that depends on the Linux layer is blocked as well)\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "${_blk# }" >> "$MNT/boot/loader.conf"
+# The loader.conf copy of the blocklist is a kenv string and the kernel ignores one longer than 127 bytes, so it holds
+# the leading words that fit (the kit's own words first); the rc.conf blocklist above is not limited and is the one
+# devmatch always reads (rc.d/devmatch joins both).
+_kblk=$(guard_kenv_fit "$GUARD_KENV_VALUE_MAX" $BLOCK $_lkm)
+_full=${_blk# }; echo "loader.conf devmatch_blocklist: ${#_kblk} bytes of the ${#_full} of the full list (the rest is in rc.conf)"
+. "$A/boot-safety.sh"
+for _rel in etc etc/rc.d etc/sysctl.conf etc/rc.d/nvidia_native_deadman etc/rc.d/nvidia_native_watchdog boot/loader.conf; do
+	[ ! -L "$MNT/$_rel" ] || { echo "unsafe clone link: $_rel" >&2; exit 1; }
+done
+# Keep the native boot independent of compatibility modules and mountpoints.
+_fstab=$MNT/etc/fstab
+[ -f "$_fstab" ] && [ ! -L "$_fstab" ] || { echo "unsafe clone fstab" >&2; exit 1; }
+awk -f "$A/native-fstab.awk" "$_fstab" > "$SCRATCH/kit/native.fstab"
+if ! cmp -s "$_fstab" "$SCRATCH/kit/native.fstab"; then
+	run install $ROOTOWN -m 0644 "$SCRATCH/kit/native.fstab" "$_fstab"
+fi
+_dump=$(boot_dump_device "$MNT")
+[ -n "$_dump" ] || { echo "make-be.sh: need a plain swap device in the clone's fstab for early dumps" >&2; exit 1; }
+run sysrc -f "$RCC" watchdogd_enable=NO dumpdev="$_dump"
+printf '\n# Native test boot recovery\n' >> "$MNT/etc/sysctl.conf"
+printf '%s\n' $PANIC_SETTINGS "$SBSA_PANIC" >> "$MNT/etc/sysctl.conf"
+printf '\n# Native test boot recovery\ndevmatch_blocklist="%s"\n' "$_kblk" >> "$MNT/boot/loader.conf"
+# init(8) runs this supervisor even if rc fails before its first service.
+[ ! -L "$MNT/etc/rc.native-test" ] || { echo "unsafe clone rc supervisor link" >&2; exit 1; }
+run install $ROOTOWN -m 0555 "$A/rc.native-test" "$MNT/etc/rc.native-test"
+printf 'init_rc="/etc/rc.native-test"\n' >> "$MNT/boot/loader.conf"
+if [ -n "$KDIR" ]; then
+	# the base selects its own kernel (kernel="kernel.rx7600" on an Altra host); check-be.sh wants kernel.test exactly once
+	guard_drop_kernel_lines $_lf | while read -r _f; do echo "removed the base's kernel= line from $_f"; done
+	printf 'kernel="%s"\n' "$BOOT_KERNEL" >> "$MNT/boot/loader.conf"
+fi
+boot_loader_settings "$_dump" >> "$MNT/boot/loader.conf"
+# a GB10 stage: gb10smmu.ko refuses to attach without its mode (gb10smmu(4): identity is the mode the GB10 needs)
+if [ -f "$STAGE/gb10smmu.ko" ]; then
+	printf '\n# gb10smmu.ko (the GB10 stage): the identity mode, which gb10smmu(4) names as the mode the GB10 needs\ngb10smmu.mode="%s"\n' "$GUARD_GB10SMMU_MODE_IDENTITY" >> "$MNT/boot/loader.conf"
+	echo "gb10smmu.mode=$GUARD_GB10SMMU_MODE_IDENTITY written to loader.conf"
+fi
 
 # 6. the staged files and the kit
 MODS=$MNT/boot/modules.nvnative-test
@@ -660,10 +790,21 @@ if [ "$UVMSTAGE" = 1 ]; then
 	done
 	run install $ROOTOWN -m 0444 "$UVMST/SHA256.txt" "$MODS/uvm/SHA256.txt"
 fi
+# the MT7925 stages: bt/ and wifi/, every file 0444, checked again where they now lie
+if [ -n "$BTDIR" ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/bt"
+	for _f in $BTFILES $GUARD_BT_LIST; do run install $ROOTOWN -m 0444 "$BTDIR/$_f" "$MODS/bt/$_f"; done
+	_l=$(guard_bt_stage "$MODS/bt" "$SCRATCH/kodep") || { echo "make-be.sh: bt/ after the copy: ${_l#* }" >&2; exit 1; }
+fi
+if [ -n "$WIFIDIR" ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/wifi"
+	for _f in $WIFIFILES $GUARD_WIFI_SUMS; do run install $ROOTOWN -m 0444 "$WIFIDIR/$_f" "$MODS/wifi/$_f"; done
+	_l=$(guard_wifi_stage "$MODS/wifi" "$MNT/boot/$BOOT_KERNEL" "$SCRATCH/kodep") || { echo "make-be.sh: wifi/ after the copy, against the clone's $BOOT_KERNEL: ${_l#* }" >&2; exit 1; }
+fi
 # The optional files are installed when the stage carries them.
 for _f in $OPTIONAL; do
 	[ -f "$STAGE/$_f" ] || continue
-	case $_f in cuda_mem_probe | cuda_launch_probe | cuda_stream_vmm_probe | nvptx-compile) _m=0555 ;; *) _m=0444 ;; esac
+	case $_f in cuda_mem_probe | cuda_launch_probe | cuda_stream_vmm_probe | nvptx-compile | nvptx_card_runner | device_*) _m=0555 ;; *) _m=0444 ;; esac
 	run install $ROOTOWN -m "$_m" "$STAGE/$_f" "$MODS/$_f"
 	[ "$(sha256 -q "$MODS/$_f")" = "$(literal "$_f")" ] || { echo "make-be.sh: $_f differs after the copy" >&2; exit 1; }
 done
@@ -671,18 +812,26 @@ KROOT=$MNT/usr/local/share/nvidia-native-tools-test
 [ ! -e "$KROOT" ] || { echo "make-be.sh: $KROOT already exists in the clone" >&2; exit 1; }
 run install -d $ROOTOWN -m 0755 "$KROOT" "$KROOT/repo" "$KROOT/static-rows" "$MNT/usr/local/sbin" "$MNT/usr/local/etc/rc.d" "$MNT/etc/rc.conf.d" "$MNT/var/db"
 tar -xf "$SCRATCH/kit.tar" -C "$KROOT/repo" || { echo "make-be.sh: the kit does not unpack into the clone" >&2; exit 1; }
-for _f in guard.sh summarize.py gpu-detect.sh native-tools-summary.schema.json; do run install $ROOTOWN -m 0444 "$A/$_f" "$KROOT/$_f"; done
+for _f in boot-safety.sh guard.sh summarize.py gpu-detect.sh native-tools-summary.schema.json; do run install $ROOTOWN -m 0444 "$A/$_f" "$KROOT/$_f"; done
 run install $ROOTOWN -m 0444 "$SHAFILE" "$KROOT/SHA256.txt"
 for _r in "$SR"/*; do install $ROOTOWN -m 0444 "$_r" "$KROOT/static-rows/"; done
 [ -z "$ROOTOWN" ] || chown -R root:wheel "$KROOT"
 chmod -R go-w "$KROOT"
 run install $ROOTOWN -m 0555 "$A/testboot-return" "$MNT/usr/local/sbin/testboot-return"
+run install $ROOTOWN -m 0555 "$A/nvidia_native_watchdog" "$MNT/etc/rc.d/nvidia_native_watchdog"
+run install $ROOTOWN -m 0555 "$A/nvidia_native_deadman" "$MNT/etc/rc.d/nvidia_native_deadman"
 run install $ROOTOWN -m 0555 "$A/nvidia_native_tools_testboot" "$MNT/usr/local/etc/rc.d/nvidia_native_tools_testboot"
 printf '%s\n' "$COMMIT" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.version"
 printf '%s\n' "$BE" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
 chmod 0444 "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
 printf 'nvidia_native_tools_testboot_enable="YES"\nnvidia_native_tools_testboot_normal_be="%s"\nnvidia_native_tools_testboot_copyout="%s"\nnvidia_native_tools_testboot_owner="%s"\nnvidia_native_tools_testboot_vram="%s"\nnvidia_native_tools_testboot_vram_reserve="%s"\nnvidia_native_tools_testboot_sm="%s"\nnvidia_native_tools_testboot_chan_stress="%s"\nnvidia_native_tools_testboot_chan_stress_seconds="%s"\nnvidia_native_tools_testboot_probe_timeout="%s"\n' \
     "$NORMAL" "$COPYOUT" "$_OWNER" "$VRAM" "$RESERVE" "$SM" "$CHAN_STRESS" "$CHAN_STRESS_SECONDS" "$PROBE_TIMEOUT" > "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+
+printf 'nvidia_native_tools_testboot_deadman="%s"\n' "$DEADMAN_MINUTES" >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+# the optional MT7925 rows are planned and run only with their switch
+[ -z "$BTDIR" ] || printf 'nvidia_native_tools_testboot_bt="YES"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+[ ! -f "$STAGE/nvptx_card_runner" ] || printf 'nvidia_native_tools_testboot_ptx_card="YES"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+[ -z "$WIFIDIR" ] || printf 'nvidia_native_tools_testboot_wifi="YES"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
 
 # the opt-in application compatibility step: its switch, its user and its probe, and the dry run of it on this host
 if [ "$APP" = 1 ]; then
@@ -706,7 +855,9 @@ run $BECTL umount "$BE"
 BE_DONE=1
 if [ "$ACTIVATE" -eq 1 ]; then
 	# never arm a boot environment check-be.sh has not passed
-	if ! sh "$KITDIR/check-be.sh" -s "$SHAFILE" -c "$COMMIT" "$BE"; then
+	set -- -s "$SHAFILE" -c "$COMMIT"
+	[ -z "$KHASH" ] || set -- "$@" -H "$KHASH"
+	if ! sh "$KITDIR/check-be.sh" "$@" "$BE"; then
 		echo "make-be.sh: check-be.sh failed: $BE is built but NOT armed; see its FAIL lines" >&2
 		exit 1
 	fi
@@ -714,7 +865,7 @@ if [ "$ACTIVATE" -eq 1 ]; then
 	echo "armed: $BE boots once and returns to $NORMAL by itself; results in $COPYOUT/<stamp>/summary.json and summary.txt"
 else
 	echo "built, NOT armed (dry run): $BE (commit $COMMIT); the base is $BASE, the host returns to $NORMAL"
-	echo "check it with: sh $KITDIR/check-be.sh -s $SHAFILE -c $COMMIT $BE"
+	echo "check it with: sh $KITDIR/check-be.sh -s $SHAFILE -c $COMMIT ${KHASH:+-H $KHASH }$BE"
 	echo "arm it with: bectl activate -t $BE   (only after check-be.sh passed and when no Fable agent runs on this host)"
 	echo "the test boot then starts at the next reboot (shutdown -r now); it returns to $NORMAL by itself"
 fi

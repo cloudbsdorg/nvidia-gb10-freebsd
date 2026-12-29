@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# drm_seat_own_test.sh - Track #2375: NVKMS modeset ownership of
+# drm_seat_own_test.sh - NVKMS modeset ownership of
 # nvidia-drm.ko follows the seat, not DRM master.
 #
 # Before the change a file became DRM master and nvidia-drm grabbed NVKMS
