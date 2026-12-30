@@ -31,8 +31,12 @@ SENTENCE = re.compile(
 # (or that the run cannot be compared, because this repository does not hold the commit of the run).
 LATE_SENTENCE = "The code of this row changed after that run (%s): the run does not cover it."
 UNCOMPARED_SENTENCE = "The commit of that run is not in this repository, so the run cannot be compared with the code of this row."
+NO_LINE_SENTENCE = ("This row has no line in device-cuda-rows.txt, so the code the run exercised for it cannot be told: "
+                    "the run does not cover it.")
 STALE = re.compile(r"(?:The code of this row changed after that run \([^()]*\): the run does not cover it\.|"
-                   r"The commit of that run is not in this repository, so the run cannot be compared with the code of this row\.)\s*")
+                   r"The commit of that run is not in this repository, so the run cannot be compared with the code of this row\.|"
+                   r"This row has no line in device-cuda-rows\.txt, so the code the run exercised for it cannot be told: "
+                   r"the run does not cover it\.)\s*")
 PENDING = re.compile(r"(?:^|\s)Pending ")
 HOST_ONLY = "Host only: "
 HOST_SIDE = "Host side: "
@@ -112,7 +116,9 @@ def evidence_for(row_evidence, text, stale=None):
     """The evidence text: the run sentence, then (when the code of the row changed after the run) the sentence that says so, then the
     host part."""
     host = host_part(row_evidence)
-    if stale == UNKNOWN:
+    if stale == NO_LINE:
+        text += " " + NO_LINE_SENTENCE
+    elif stale == UNKNOWN:
         text += " " + UNCOMPARED_SENTENCE
     elif stale:
         text += " " + LATE_SENTENCE % stale
@@ -124,6 +130,7 @@ def evidence_for(row_evidence, text, stale=None):
 # The files of the device directory that are not code of a row: the tables of the runs and the scripts that read them.
 NOT_CODE = ("runs/", "record_run.py", "device_runs.py", "device-cuda-rows.txt")
 UNKNOWN = "unknown commit"
+NO_LINE = "no manifest line"
 
 
 def vcs(tree, *args):

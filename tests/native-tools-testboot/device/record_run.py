@@ -61,6 +61,11 @@ def stale_changes(tree, runs):
     manifest = device_runs.manifest_lines(device_dir)
     stale = {}
     for row_id, (_text, kit) in runs.items():
+        if row_id not in manifest:
+            # no line (or no manifest at all): which code the run exercised for the row cannot be told, so nothing is compared and
+            # nothing is promoted
+            stale[row_id] = device_runs.NO_LINE
+            continue
         changes = device_runs.row_changes(tree, device_dir, row_id, manifest)
         late = device_runs.change_after_run(tree, changes, kit)
         if late:
@@ -95,7 +100,10 @@ def main(path):
     path.write_text("\n".join(lines))
     print(f"{changed} rows changed, {len(proven)} moved to {STATUS_PROVEN}")
     for row_id, commit in sorted(stale.items()):
-        if commit == device_runs.UNKNOWN:
+        if commit == device_runs.NO_LINE:
+            print(f"{row_id}: it has no line in device-cuda-rows.txt (or there is no manifest), so the code its run exercised cannot be "
+                  "told: not promoted, it needs a reviewed promotion")
+        elif commit == device_runs.UNKNOWN:
             print(f"{row_id}: the commit of its run is not in this repository, so the run cannot be compared: not promoted, "
                   "it needs a reviewed promotion")
         else:

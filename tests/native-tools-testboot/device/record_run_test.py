@@ -24,7 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEVICE = Path("tests/native-tools-testboot/device")
-ROW_ONE, ROW_TWO = "ptx-0001", "ptx-0002"
+ROW_ONE, ROW_TWO, ROW_NOLINE = "ptx-0001", "ptx-0002", "ptx-0003"
+PROMOTABLE = (ROW_ONE, ROW_TWO)
 UNKNOWN_KIT = "0" * 40
 
 
@@ -64,14 +65,16 @@ def make_tree(root, kit_at):
 def write_run(tree, kit):
     runs = tree / DEVICE / "runs"
     (runs / "runs.tsv").write_text("t1\t2026-12-22\tGB10\tbe-1\t%s\n" % kit)
-    (runs / "t1.tsv").write_text("%s\tpass\tdevice_ptx.out\n%s\tpass\tdevice_math-add.out\n" % (ROW_ONE, ROW_TWO))
-    (runs / "t1.log").write_text("running device_ptx for %s\nrunning device_math for %s\n0 of 2 failed\n" % (ROW_ONE, ROW_TWO))
+    (runs / "t1.tsv").write_text("%s\tpass\tdevice_ptx.out\n%s\tpass\tdevice_math-add.out\n%s\tpass\tdevice_ptx.out\n"
+                                 % (ROW_ONE, ROW_TWO, ROW_NOLINE))
+    (runs / "t1.log").write_text("running device_ptx for %s\nrunning device_math for %s\nrunning device_ptx for %s\n0 of 3 failed\n"
+                                 % (ROW_ONE, ROW_TWO, ROW_NOLINE))
 
 
 def write_inventory(tree):
-    rows = [{"record": "header", "device_unproven_rows": [ROW_ONE, ROW_TWO]}]
+    rows = [{"record": "header", "device_unproven_rows": [ROW_ONE, ROW_TWO, ROW_NOLINE]}]
     rows += [{"record": "item", "id": row, "status": "covered-untested", "evidence": "Host side: a test of ours."}
-             for row in (ROW_ONE, ROW_TWO)]
+             for row in (ROW_ONE, ROW_TWO, ROW_NOLINE)]
     path = tree / "inventory.jsonl"
     path.write_text("\n".join(json.dumps(row) for row in rows))
     return path
@@ -112,11 +115,29 @@ def main():
 
         write_run(tree, c2)
         items, out = record(tree)
-        expect(failures, all(i["status"] == "covered-tested" for i in items.values()),
+        expect(failures, all(items[row]["status"] == "covered-tested" for row in PROMOTABLE),
                "fresh: a run that contains the change promotes both rows")
-        expect(failures, all("kit commit %s" % c2[:8] in i["evidence"] for i in items.values()),
+        expect(failures, all("kit commit %s" % c2[:8] in items[row]["evidence"] for row in PROMOTABLE),
                "fresh: the evidence of each promoted row shows the kit commit of the run, so a reader sees which tree was proven")
         expect(failures, "changed after that run" not in items[ROW_TWO]["evidence"], "fresh: no stale sentence")
+        # a row the table names that has no line in the manifest: the code the run exercised cannot be told, so it is not promoted
+        expect(failures, items[ROW_NOLINE]["status"] == "covered-untested", "noline: a row with no line in the manifest is not promoted")
+        expect(failures, "has no line in device-cuda-rows.txt" in items[ROW_NOLINE]["evidence"] and "passed" in items[ROW_NOLINE]["evidence"],
+               "noline: its evidence says so and keeps the sentence of the run")
+        expect(failures, "changed after that run" not in items[ROW_NOLINE]["evidence"], "noline: and does not say the code changed")
+        expect(failures, ROW_NOLINE in out and "no line in device-cuda-rows.txt" in out and "needs a reviewed promotion" in out,
+               "noline: the output asks for a reviewed promotion and says why")
+
+        # no manifest at all: no row has a line, so nothing is promoted
+        manifest = tree / DEVICE / "device-cuda-rows.txt"
+        saved = manifest.read_text()
+        manifest.unlink()
+        write_run(tree, c2)
+        items, out = record(tree)
+        expect(failures, all(i["status"] == "covered-untested" for i in items.values()), "nomanifest: with no manifest nothing is promoted")
+        expect(failures, all("has no line in device-cuda-rows.txt" in i["evidence"] for i in items.values()),
+               "nomanifest: every row says it has no line")
+        manifest.write_text(saved)
 
         write_run(tree, UNKNOWN_KIT)
         items, out = record(tree)
