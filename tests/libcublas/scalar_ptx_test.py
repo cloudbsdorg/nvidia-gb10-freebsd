@@ -67,6 +67,35 @@ class Lowering(unittest.TestCase):
         self.assertNotIn("cvta", out)
         self.assertIn("st.shared.b32 [%rd861+-16]", out)
 
+    def test_comments_and_tabs_are_not_code(self):
+        head = ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+        # a comment that names an escape, or another load of the address, is no escape and no load
+        commented = (head + "\tmov.b64\t%rd132, _ZZ1kvE6tile;\t// st.global.b64 [%rd4], %rd132;\n"
+                     "\t/* mov.b64 %rd132, %rd9; */\n\tsetp.ne.b64\t%p8, %rd132, %rd131;\n"
+                     "\tadd.s64\t%rd861, %rd132, 16;\n\tst.shared.b32\t[%rd861], %r1;\n\tret;\n}\n")
+        out = scalarize(commented)
+        self.assertNotIn("cvta.to.shared", out)
+        self.assertIn("0xffffffffffffffff", out)
+
+    def test_braced_vector_operands_and_hidden_loads_are_refused(self):
+        head = ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+        refused = {
+            "a vector copy of the address stored":
+                head + "\tmov.b64 %rd132, _ZZ1kvE6tile;\n\tsetp.ne.b64 %p8, %rd132, %rd131;\n"
+                "\tmov.v2.b64 {%rd200, %rd201}, {%rd132, %rd133};\n\tst.global.v2.b64 [%rd4], {%rd200, %rd201};\n\tret;\n}\n",
+            "a vector copy of the address stored by a tab separated store":
+                head + "\tmov.b64\t%rd132, _ZZ1kvE6tile;\n\tsetp.ne.b64\t%p8, %rd132, %rd131;\n"
+                "\tmov.v2.b64\t{%rd200, %rd201}, {%rd132, %rd133};\n\tst.global.v2.b64\t[%rd4], {%rd200, %rd201};\n\tret;\n}\n",
+            "the load of the address only in a comment":
+                head + "\t/* mov.b64 %rd132, _ZZ1kvE6tile; */\n\tmov.b64 %rd132, %rd9;\n\tsetp.ne.b64 %p8, %rd132, %rd131;\n\tret;\n}\n",
+            "the address stored with a tab":
+                head + "\tmov.b64\t%rd132, _ZZ1kvE6tile;\n\tsetp.ne.b64\t%p8, %rd132, %rd131;\n\tst.global.b64\t[%rd4], %rd132;\n\tret;\n}\n",
+        }
+        for name, text in refused.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(ValueError, "mixed address spaces"):
+                    scalarize(text)
+
     def test_shared_address_escape_is_refused(self):
         refused = {
             "a shared address made generic and stored":
