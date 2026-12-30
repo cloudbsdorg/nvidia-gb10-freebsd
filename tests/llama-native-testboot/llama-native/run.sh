@@ -32,8 +32,29 @@ llama_path() { # llama_path KEY: where the thing KEY names is in the kit; empty 
 # llama_inputs_lost: the inputs of the cuda-native run that were named (-D cudalib, nvrm_library, ptx_compiler) and are not
 # in the kit, each with what prefetch said; empty when every named input is there.  An input that was never named is
 # not lost: the runner searches for it (llama_inputs_unnamed says which).
+# llama_tree_escapes DIR ROOT: the first thing under the directory DIR that is not the kit's: a link whose target is not beneath ROOT
+# (ROOT is resolved), or a directory on another file system than DIR (a mount in the kit); empty when everything is beneath ROOT.
+llama_tree_escapes() {
+	[ -d "$1" ] || return 0
+	_lte_dev=$(stat -f %d "$1" 2> /dev/null) || { printf '%s (cannot be read)' "$1"; return 0; }
+	find "$1" \( -type l -o -type d \) 2> /dev/null | while IFS= read -r _lte_p; do
+		if [ -L "$_lte_p" ]; then
+			_lte_r=$(realpath "$_lte_p" 2> /dev/null) || _lte_r=
+			case $_lte_r in "$2"/*) ;; *) printf '%s' "$_lte_p"; break ;; esac
+		elif [ "$(stat -f %d "$_lte_p" 2> /dev/null)" != "$_lte_dev" ]; then
+			printf '%s' "$_lte_p"
+			break
+		fi
+	done
+}
+
 llama_inputs_lost() {
 	_il_root=$(realpath "$DATA" 2> /dev/null) || _il_root=
+	# an options file that cannot be read says nothing named: that is a failure, not "nothing was named"
+	if [ ! -r "$DATA/opts" ]; then
+		printf 'options: %s/opts cannot be read; ' "$DATA"
+		return 0
+	fi
 	for _il_k in cudalib nvrm_library ptx_compiler; do
 		_il_v=$(llama_opt "$_il_k")
 		_il_w=$(llama_opt "${_il_k}_why")
@@ -46,7 +67,10 @@ llama_inputs_lost() {
 			# of it is a library of the host, which is the thing this check keeps out
 			_il_real=$(realpath "$DATA/$_il_v" 2> /dev/null) || _il_real=
 			case $_il_real in
-			"$_il_root"/*) ;;
+			"$_il_root"/*)
+				_il_esc=$(llama_tree_escapes "$_il_real" "$_il_root")
+				[ -z "$_il_esc" ] || printf '%s: %s holds %s, which is not the kit'"'"'s%s; ' "$_il_k" "$_il_v" "$_il_esc" "${_il_w:+ ($_il_w)}"
+				;;
 			*) printf '%s: %s is outside the kit%s; ' "$_il_k" "$_il_v" "${_il_w:+ ($_il_w)}" ;;
 			esac
 		fi
@@ -116,8 +140,13 @@ EOF
 # llama_bench BACKEND KEY: one bench-report run of the build KEY names, in a directory of its own
 llama_bench() {
 	_lb_b=$1
-	_lb_ll=$(llama_path "$2")
 	_lb_o=$OUT/$_lb_b
+	# an options file that cannot be read says "nothing named" to every lookup below: that is a failure, never an empty answer
+	if [ ! -r "$DATA/opts" ]; then
+		step "$_lb_b" fail "the options of the kit ($DATA/opts) cannot be read"
+		return 0
+	fi
+	_lb_ll=$(llama_path "$2")
 	if [ -z "$_lb_ll" ]; then
 		step "$_lb_b" fail "no native build is in the kit: $(llama_opt "$2_why")"
 		return 0

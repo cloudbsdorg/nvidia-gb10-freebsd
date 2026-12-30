@@ -746,6 +746,46 @@ row_is cuda-native fail "a named cudalib that is not in the kit fails the cuda-n
 detail_has cuda-native "no space left" "that row keeps the reason prefetch gave"
 detail_has cuda-native "is not in the kit" "that row says the input is not in the kit"
 
+# a named directory is judged by what it holds: a link in it that leaves the kit, a mount inside it
+mk_root
+mk_data
+mkdir -p "$W/data/lib/cuda"
+rm -f "$W/data/lib/cuda/libcuda.so.1"
+ln -s "$W/host-lib/libcuda.so" "$W/data/lib/cuda/libcuda.so.1"
+mk_opts "cudalib=lib/cuda"
+run_payload
+row_is cuda-native fail "a cudalib directory that holds a link out of the kit fails the cuda-native row"
+detail_has cuda-native "libcuda.so.1" "that row names the link"
+rm -f "$W/data/lib/cuda/libcuda.so.1"
+: > "$W/data/lib/cuda/libcuda.so.1"
+cat > "$W/stub/stat" <<'STUB'
+#!/bin/sh
+# a stat that reports another device for the path in STUB_STAT_OTHER_DEV, the real one for the rest
+case "$*" in
+*"-f %d"*)
+	for _p in "$@"; do :; done
+	case $_p in "${STUB_STAT_OTHER_DEV:-/nonexistent}"*) echo 99; exit 0 ;; esac
+	;;
+esac
+exec /usr/bin/stat "$@"
+STUB
+chmod 755 "$W/stub/stat"
+mkdir -p "$W/data/lib/cuda/nested"
+mk_opts "cudalib=lib/cuda"
+run_payload STUB_STAT_OTHER_DEV="$W/data/lib/cuda/nested"
+row_is cuda-native fail "a cudalib directory that holds a mount fails the cuda-native row"
+detail_has cuda-native "nested" "that row names the mount"
+rm -f "$W/stub/stat"
+# an options file that cannot be read is not "nothing was named"
+mk_root
+mk_data
+mk_opts
+chmod 000 "$W/data/opts"
+run_payload
+chmod 644 "$W/data/opts"
+row_is cuda-native fail "an options file that cannot be read fails the cuda-native row"
+detail_has cuda-native "cannot be read" "that row says the options cannot be read"
+
 # ---- run.sh: what the benchmark left behind -------------------------------
 mk_root
 mk_data
@@ -1250,6 +1290,31 @@ else
 	bad "stage: a mount in a base whose path has a space (written \\040 by the table) is refused and the clone is unchanged (rc=$PF_RC: $(head -1 "$W/pf.err"))"
 fi
 rm -rf "$SPACEROOT"
+# a path that holds a literal backslash and digits (not a space): the mount table writes the backslash as \134, and the compare
+# must not take \040 for a space on the way in
+LITROOT="$W/clone\\040lit"
+rm -rf "$LITROOT"; mkdir -p "$LITROOT"
+mk_kit $ALL_OPTS
+mk_mnt with-linux-base
+rm -rf "$LITROOT/mnt"; mv "$W/mnt" "$LITROOT/mnt"
+snap "$LITROOT/mnt" > "$W/mnt.before"
+_enc=$(printf '%s' "$LITROOT/mnt/compat/linux/proc" | sed 's/\\/\\134/g')
+pf STUB_MOUNT_BELOW="$_enc" stage "$LITROOT/mnt"
+snap "$LITROOT/mnt" > "$W/mnt.after"
+if [ "$PF_RC" -ne 0 ] && grep -q "mounted in the Linux base" "$W/pf.err" && cmp -s "$W/mnt.before" "$W/mnt.after"; then
+	ok "stage: a mount in a base whose path holds a literal backslash and digits is refused and the clone is unchanged"
+else
+	bad "stage: a mount in a base whose path holds a literal backslash and digits is refused and the clone is unchanged (rc=$PF_RC: $(head -1 "$W/pf.err"))"
+fi
+rm -rf "$LITROOT"
+# the clone root is "/": the prefix of its paths is "/", not "//", so a mount on /compat above the base is seen
+sed -n '/^mounted_below()/,/^}/p' "$PDIR/prefetch.sh" > "$W/mounted_below.sh"
+_got=$(PATH="$W/stub:$PATH" STUB_MOUNT_BELOW=/compat sh -c '. "$1"; mounted_below /compat/linux /' sh "$W/mounted_below.sh")
+if [ "$_got" = /compat ]; then
+	ok "mounted_below: with the clone root / a mount on /compat is seen"
+else
+	bad "mounted_below: with the clone root / a mount on /compat is seen (got '$_got')"
+fi
 rm -f "$W/stub/mount"
 
 # ---- prefetch.sh: precheck ------------------------------------------------

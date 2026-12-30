@@ -98,7 +98,8 @@ mounted_below() {
 	_mb_dir=$(cd "$1" 2> /dev/null && pwd -P) || _mb_dir=$1
 	_mb_root=$(cd "$2" 2> /dev/null && pwd -P) || _mb_root=$2
 	_mb_table=$(mount -p 2> /dev/null) || return 1
-	printf '%s\n' "$_mb_table" | awk -v d="$_mb_dir" -v root="$_mb_root" '
+	# the two paths go in through the environment: "awk -v" would process their backslashes as escapes once more
+	printf '%s\n' "$_mb_table" | MB_DIR=$_mb_dir MB_ROOT=$_mb_root awk '
 	function decode(s,    out, c) {
 		out = ""
 		while (match(s, /\\[0-7][0-7][0-7]/)) {
@@ -108,9 +109,14 @@ mounted_below() {
 		}
 		return out s
 	}
+	BEGIN {
+		d = ENVIRON["MB_DIR"]
+		root = ENVIRON["MB_ROOT"]
+		rootp = root == "/" ? "/" : root "/"   # the root as a prefix: "/" stays "/", never "//"
+	}
 	{
 		p = decode($2)
-		if (p == d || index(p, d "/") == 1 || (p != root && length(p) > length(root) && index(d, p "/") == 1 && index(p, root "/") == 1)) {
+		if (p == d || index(p, d "/") == 1 || (p != root && index(d, p "/") == 1 && index(p, rootp) == 1)) {
 			print p
 			exit
 		}
