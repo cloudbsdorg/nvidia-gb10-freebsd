@@ -27,6 +27,9 @@ usage() {
 }
 
 die() { echo "install-payload.sh: $1" >&2; exit 1; }
+# the rename command; a test replaces it only when the kit's test hooks are on
+MV=mv
+[ "${GB10_TEST_HOOKS:-}" = 1 ] && [ -n "${INSTALL_PAYLOAD_TEST_MV:-}" ] && MV=$INSTALL_PAYLOAD_TEST_MV
 
 KIT=/usr/local/libexec/testboot
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/llama-native
@@ -113,18 +116,19 @@ fi
 
 if [ -e "$TARGET" ]; then
 	OLD=$(mktemp -d "$DEST/.llama-native.old.XXXXXXXX") || die "cannot make a scratch directory in $DEST"
-	if ! mv "$TARGET" "$OLD/llama-native"; then
+	if ! "$MV" "$TARGET" "$OLD/llama-native"; then
 		rmdir "$OLD" 2> /dev/null || :
 		die "cannot move the installed $TARGET aside: nothing was changed"
 	fi
-	if mv "$STAGE/llama-native" "$TARGET"; then
+	if "$MV" "$STAGE/llama-native" "$TARGET"; then
 		rm -rf "$OLD"
-	else
-		mv "$OLD/llama-native" "$TARGET" || :
+	elif "$MV" "$OLD/llama-native" "$TARGET"; then
 		rmdir "$OLD" 2> /dev/null || :
 		die "cannot put the new payload in $TARGET; the old one is back"
+	else
+		die "cannot put the new payload in $TARGET and cannot move the old one back: the old one is kept at $OLD/llama-native"
 	fi
 else
-	mv "$STAGE/llama-native" "$TARGET" || die "cannot put the payload in $TARGET"
+	"$MV" "$STAGE/llama-native" "$TARGET" || die "cannot put the payload in $TARGET"
 fi
 echo "llama-native is registered in $DEST"

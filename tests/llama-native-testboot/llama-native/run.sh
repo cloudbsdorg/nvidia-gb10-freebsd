@@ -29,6 +29,37 @@ llama_path() { # llama_path KEY: where the thing KEY names is in the kit; empty 
 	[ -z "$_lp_v" ] || printf '%s\n' "$DATA/$_lp_v"
 }
 
+# llama_inputs_lost: the inputs of the cuda-native run that were named (-D cudalib, nvrm_library, ptx_compiler) and are not
+# in the kit, each with what prefetch said; empty when every named input is there.  An input that was never named is
+# not lost: the runner searches for it (llama_inputs_unnamed says which).
+llama_inputs_lost() {
+	_il_root=$(realpath "$DATA" 2> /dev/null) || _il_root=
+	for _il_k in cudalib nvrm_library ptx_compiler; do
+		_il_v=$(llama_opt "$_il_k")
+		_il_w=$(llama_opt "${_il_k}_why")
+		if [ -z "$_il_v" ]; then
+			case $_il_w in ''|'none was named'*) ;; *) printf '%s: %s; ' "$_il_k" "$_il_w" ;; esac
+		elif [ ! -e "$DATA/$_il_v" ]; then
+			printf '%s: %s is not in the kit%s; ' "$_il_k" "$_il_v" "${_il_w:+ ($_il_w)}"
+		else
+			# the path must stay beneath the kit once every ".." and every link is resolved: a name that reaches out
+			# of it is a library of the host, which is the thing this check keeps out
+			_il_real=$(realpath "$DATA/$_il_v" 2> /dev/null) || _il_real=
+			case $_il_real in
+			"$_il_root"/*) ;;
+			*) printf '%s: %s is outside the kit%s; ' "$_il_k" "$_il_v" "${_il_w:+ ($_il_w)}" ;;
+			esac
+		fi
+	done
+}
+
+# llama_inputs_unnamed: the inputs of the cuda-native run nobody named, so the runner finds them where it looks
+llama_inputs_unnamed() {
+	for _iu_k in cudalib nvrm_library ptx_compiler; do
+		[ -n "$(llama_opt "$_iu_k")" ] || printf '%s ' "$_iu_k"
+	done
+}
+
 llama_avg_ts() { # llama_avg_ts JSON: the avg_ts of the first result in a llama-bench JSON file
 	tr -d ' \t\r' < "$1" 2> /dev/null | grep -o '"avg_ts":[0-9][0-9.]*' | head -1 | cut -d: -f2
 }
@@ -99,6 +130,15 @@ llama_bench() {
 		step "$_lb_b" fail "cannot make $_lb_o"
 		return 0
 	fi
+	_lb_host=
+	if [ "$_lb_b" = cuda-native ]; then
+		_lb_lost=$(llama_inputs_lost)
+		if [ -n "$_lb_lost" ]; then
+			step "$_lb_b" fail "an input of this run did not reach the kit, so a run could pass on the libraries of the host: $_lb_lost"
+			return 0
+		fi
+		_lb_host=$(llama_inputs_unnamed)
+	fi
 	(
 		cd "$_lb_o" || exit 97
 		LL=$_lb_ll; export LL
@@ -120,7 +160,7 @@ llama_bench() {
 	elif [ -z "$(llama_avg_ts "$_lb_j")" ]; then
 		step "$_lb_b" fail "the result $_lb_j holds no avg_ts to report" "$_lb_j" "$_lb_o/bench.err"
 	else
-		step "$_lb_b" pass "$(llama_opt model_name): $(llama_avg_ts "$_lb_j") tokens/s (avg_ts)" "$_lb_j" "$_lb_o/bench.err"
+		step "$_lb_b" pass "$(llama_opt model_name): $(llama_avg_ts "$_lb_j") tokens/s (avg_ts)${_lb_host:+ [not named, found by the runner: ${_lb_host% }]}" "$_lb_j" "$_lb_o/bench.err"
 	fi
 	return 0
 }

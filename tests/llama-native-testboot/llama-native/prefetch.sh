@@ -79,11 +79,42 @@ abs_path() {
 # no_symlink PATH: PATH, and every directory above it, is a real directory and not a symbolic link
 no_symlink() {
 	_ns=$1
+	case $_ns in
+	/*) ;;
+	*) return 1 ;;
+	esac
 	while [ "$_ns" != / ] && [ -n "$_ns" ]; do
 		[ ! -L "$_ns" ] || return 1
 		_ns=${_ns%/*}
 	done
 	return 0
+}
+
+# mounted_below DIR ROOT: the first mount point that holds DIR or something of it: a mount at DIR, under DIR, or on a directory
+# between ROOT (the clone, itself a mount, not counted) and DIR.  The mount table writes a space, a tab, a newline and a backslash
+# of a path as \040, \011, \012 and \134: they are decoded before the paths are compared.  A mount table that cannot be read is
+# an error (status 1), never an empty answer.
+mounted_below() {
+	_mb_dir=$(cd "$1" 2> /dev/null && pwd -P) || _mb_dir=$1
+	_mb_root=$(cd "$2" 2> /dev/null && pwd -P) || _mb_root=$2
+	_mb_table=$(mount -p 2> /dev/null) || return 1
+	printf '%s\n' "$_mb_table" | awk -v d="$_mb_dir" -v root="$_mb_root" '
+	function decode(s,    out, c) {
+		out = ""
+		while (match(s, /\\[0-7][0-7][0-7]/)) {
+			c = substr(s, RSTART + 1, 3)
+			out = out substr(s, 1, RSTART - 1) sprintf("%c", substr(c, 1, 1) * 64 + substr(c, 2, 1) * 8 + substr(c, 3, 1))
+			s = substr(s, RSTART + RLENGTH)
+		}
+		return out s
+	}
+	{
+		p = decode($2)
+		if (p == d || index(p, d "/") == 1 || (p != root && length(p) > length(root) && index(d, p "/") == 1 && index(p, root "/") == 1)) {
+			print p
+			exit
+		}
+	}'
 }
 
 # write_file PATH TEXT: PATH replaced by TEXT through a scratch file beside it, so that nothing is
@@ -358,6 +389,10 @@ EOF
 stage)
 	[ $# -eq 2 ] || die "usage: prefetch.sh stage MNT"
 	MNT=$2
+	case $MNT in
+	/*) ;;
+	*) die "$MNT is not an absolute path: the hook walks the directories above it" ;;
+	esac
 	[ -d "$MNT" ] || die "$MNT is not a directory"
 	# every path this hook writes is checked before anything is written, so a refusal changes nothing
 	no_symlink "$MNT" || die "$MNT is reached through a symbolic link: refusing to change it"
@@ -428,6 +463,9 @@ EOF
 	rc_why "$MNT"
 	[ -z "$RC_WHY" ] || die "the clone's rc files still do not switch the services off$RC_WHY"
 
+	# a file system mounted in the Linux base is the host's, not the clone's: nothing is removed through it
+	_mnt_below=$(mounted_below "$MNT/compat/linux" "$MNT") || die "the mount table cannot be read: the Linux base of the clone is not touched"
+	[ -z "$_mnt_below" ] || die "a file system is mounted in the Linux base of the clone ($_mnt_below): unmount it first, nothing was changed"
 	# the Linux base the clone inherited: pkg is asked first, and whatever it leaves behind goes
 	if [ ! -e "$MNT/compat/linux" ] && [ ! -L "$MNT/compat/linux" ]; then
 		note="there was no Linux base in the clone"

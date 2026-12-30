@@ -694,6 +694,58 @@ run_payload
 row_is cuda-native fail "a build directory the kit does not hold records a failed row"
 detail_has cuda-native "build/no-such-build" "that row names the directory"
 
+# ---- run.sh: an input that was named and did not reach the kit ---------------
+for lost in cudalib nvrm_library ptx_compiler; do
+	mk_root
+	mk_data
+	mk_opts "$lost=" "${lost}_why=-D $lost=/no/such/input is not there"
+	run_payload
+	row_is cuda-native fail "a $lost that was named and not staged fails the cuda-native row"
+	detail_has cuda-native "$lost" "that row names the input that was lost"
+	detail_has cuda-native "/no/such/input" "that row says what was asked for"
+	if ! grep -F -q -- "bench cuda-native" "$W/stub.log"; then
+		ok "the benchmark of cuda-native did not run with the $lost lost"
+	else
+		bad "the benchmark of cuda-native did not run with the $lost lost"
+	fi
+	row_is vulkan-native pass "the other run still happens with the $lost lost"
+done
+mk_root
+mk_data
+mk_opts cudalib= "cudalib_why=none was named: pass -D cudalib=DIR"
+run_payload
+row_is cuda-native pass "an input that was never named leaves the run to the search of the runner"
+detail_has cuda-native "cudalib" "that row says which input the host search supplies"
+
+# an input that reaches out of the kit is not an input of the kit: by "..", and by a link
+mkdir -p "$W/host-lib"; : > "$W/host-lib/libcuda.so"
+for how in dotdot link; do
+	mk_root
+	mk_data
+	rm -f "$W/data/lib/escape"
+	case $how in
+	dotdot) _esc=../host-lib ;;
+	link) ln -s "$W/host-lib" "$W/data/lib/escape"; _esc=lib/escape ;;
+	esac
+	mk_opts "cudalib=$_esc"
+	run_payload
+	row_is cuda-native fail "a cudalib that reaches out of the kit ($how) fails the cuda-native row"
+	detail_has cuda-native "outside the kit" "that row says the input is outside the kit ($how)"
+	if ! grep -F -q -- "bench cuda-native" "$W/stub.log"; then
+		ok "the benchmark of cuda-native did not run with a cudalib outside the kit ($how)"
+	else
+		bad "the benchmark of cuda-native did not run with a cudalib outside the kit ($how)"
+	fi
+done
+# what prefetch said about an input is kept in the branch where the input is named and not in the kit
+mk_root
+mk_data
+mk_opts "cudalib=lib/absent" "cudalib_why=copy failed: no space left"
+run_payload
+row_is cuda-native fail "a named cudalib that is not in the kit fails the cuda-native row"
+detail_has cuda-native "no space left" "that row keeps the reason prefetch gave"
+detail_has cuda-native "is not in the kit" "that row says the input is not in the kit"
+
 # ---- run.sh: what the benchmark left behind -------------------------------
 mk_root
 mk_data
@@ -1124,6 +1176,82 @@ stage_refused "a note that is a symbolic link is refused, and the file it names 
 stage_refused "a package database that is a symbolic link is refused, and the directory it names is left alone" "/var/db/pkg" s_pkgdb_link
 stage_refused "an rc line that sets a service in a way the hook cannot rewrite is refused, and the clone is left alone" "rc.conf.local" s_unreadable
 
+# a relative mount argument is refused at once (it used to loop on the directories above it)
+mk_kit $ALL_OPTS
+mk_mnt with-linux-base
+snap "$W/mnt" > "$W/mnt.rel.before"
+( cd "$W" && timeout 10 env TB_SRC="$W/src" TB_TMP="$W/pre" LLAMA_PATH="$W/stub:/sbin:/bin:/usr/sbin:/usr/bin" \
+    sh "$PDIR/prefetch.sh" stage mnt > "$W/pf.out" 2> "$W/pf.err" )
+PF_RC=$?
+snap "$W/mnt" > "$W/mnt.rel.after"
+if [ "$PF_RC" -ne 0 ] && [ "$PF_RC" -ne 124 ] && grep -q "absolute" "$W/pf.err" && cmp -s "$W/mnt.rel.before" "$W/mnt.rel.after"; then
+	ok "stage: a relative mount argument is refused as not absolute, and nothing is removed"
+else
+	bad "stage: a relative mount argument is refused as not absolute, and nothing is removed (rc=$PF_RC: $(head -1 "$W/pf.err"))"
+fi
+# a file system mounted in the Linux base of the clone: nothing is removed through it
+cat > "$W/stub/mount" <<'STUB'
+#!/bin/sh
+[ -z "${STUB_MOUNT_FAIL:-}" ] || exit 1
+[ -n "${STUB_MOUNT_BELOW:-}" ] && printf 'linprocfs\t%s\tlinprocfs\trw\t0\t0\n' "$STUB_MOUNT_BELOW"
+exit 0
+STUB
+chmod 755 "$W/stub/mount"
+mk_kit $ALL_OPTS
+mk_mnt with-linux-base
+snap "$W/mnt" > "$W/mnt.before"
+pf STUB_MOUNT_BELOW="$W/mnt/compat/linux/proc" stage "$W/mnt"
+snap "$W/mnt" > "$W/mnt.after"
+if [ "$PF_RC" -ne 0 ] && grep -q "mounted in the Linux base" "$W/pf.err" && cmp -s "$W/mnt.before" "$W/mnt.after"; then
+	ok "stage: a file system mounted under the Linux base is refused, naming it, and the clone is unchanged"
+else
+	bad "stage: a file system mounted under the Linux base is refused, naming it, and the clone is unchanged (rc=$PF_RC: $(head -1 "$W/pf.err"))"
+fi
+# the mount table cannot be read: the hook does not guess that nothing is mounted
+mk_kit $ALL_OPTS
+mk_mnt with-linux-base
+snap "$W/mnt" > "$W/mnt.before"
+pf STUB_MOUNT_FAIL=1 stage "$W/mnt"
+snap "$W/mnt" > "$W/mnt.after"
+if [ "$PF_RC" -ne 0 ] && grep -q "mount table cannot be read" "$W/pf.err" && cmp -s "$W/mnt.before" "$W/mnt.after"; then
+	ok "stage: a mount table that cannot be read refuses the hook, and the clone is unchanged"
+else
+	bad "stage: a mount table that cannot be read refuses the hook, and the clone is unchanged (rc=$PF_RC: $(head -1 "$W/pf.err"))"
+fi
+# a mount on a directory between the clone and the Linux base holds the base too
+mk_kit $ALL_OPTS
+mk_mnt with-linux-base
+snap "$W/mnt" > "$W/mnt.before"
+pf STUB_MOUNT_BELOW="$W/mnt/compat" stage "$W/mnt"
+snap "$W/mnt" > "$W/mnt.after"
+if [ "$PF_RC" -ne 0 ] && grep -q "mounted in the Linux base" "$W/pf.err" && cmp -s "$W/mnt.before" "$W/mnt.after"; then
+	ok "stage: a file system mounted on compat, above the Linux base, is refused and the clone is unchanged"
+else
+	bad "stage: a file system mounted on compat, above the Linux base, is refused and the clone is unchanged (rc=$PF_RC: $(head -1 "$W/pf.err"))"
+fi
+# the clone itself is a mount: it is not a reason to refuse
+mk_kit $ALL_OPTS
+mk_mnt with-linux-base
+pf STUB_MOUNT_BELOW="$W/mnt" stage "$W/mnt"
+expect_rc "stage: the mount of the clone itself is not a mount in its Linux base" "$PF_RC" 0
+# a path with a space is written \040 by the mount table
+SPACEROOT="$W/clone with space"
+rm -rf "$SPACEROOT"; mkdir -p "$SPACEROOT"
+mk_kit $ALL_OPTS
+mk_mnt with-linux-base
+rm -rf "$SPACEROOT/mnt"; mv "$W/mnt" "$SPACEROOT/mnt"
+snap "$SPACEROOT/mnt" > "$W/mnt.before"
+_enc=$(printf '%s' "$SPACEROOT/mnt/compat/linux/proc" | sed 's/ /\\040/g')
+pf STUB_MOUNT_BELOW="$_enc" stage "$SPACEROOT/mnt"
+snap "$SPACEROOT/mnt" > "$W/mnt.after"
+if [ "$PF_RC" -ne 0 ] && grep -q "mounted in the Linux base" "$W/pf.err" && cmp -s "$W/mnt.before" "$W/mnt.after"; then
+	ok "stage: a mount in a base whose path has a space (written \\040 by the table) is refused and the clone is unchanged"
+else
+	bad "stage: a mount in a base whose path has a space (written \\040 by the table) is refused and the clone is unchanged (rc=$PF_RC: $(head -1 "$W/pf.err"))"
+fi
+rm -rf "$SPACEROOT"
+rm -f "$W/stub/mount"
+
 # ---- prefetch.sh: precheck ------------------------------------------------
 staged_mnt() { # staged_mnt [KEY=VALUE...]: a clone that inherited the Linux base, staged by the hook
 	mk_kit "$@"
@@ -1308,6 +1436,44 @@ if [ "$INST_RC" -eq 0 ] && [ "$(find "$W/kit-ok/payloads" -mindepth 1 -maxdepth 
 else
 	bad "it writes nothing but the payload's own directory ($(find "$W/kit-ok/payloads" -mindepth 1 -maxdepth 1 | tr '\n' ' '))"
 fi
+# the new payload cannot be put in place and the old one cannot be moved back: the message says where the old one is
+cat > "$W/mv-fail" <<'STUB'
+#!/bin/sh
+n=$(cat "$MV_COUNT" 2> /dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$MV_COUNT"
+[ "$n" -eq 1 ] && exec /bin/mv "$@"
+exit 1
+STUB
+chmod 755 "$W/mv-fail"
+rm -f "$W/mv-count"
+INST_ENV="GB10_TEST_HOOKS=1 INSTALL_PAYLOAD_TEST_MV=$W/mv-fail MV_COUNT=$W/mv-count" inst --kit "$W/kit-ok"
+_kept=$(sed -n 's/.*the old one is kept at \(.*\)$/\1/p' "$W/inst.err")
+if [ "$INST_RC" -ne 0 ] && ! grep -q "the old one is back" "$W/inst.err" && [ -n "$_kept" ] && [ -f "$_kept/payload.conf" ]; then
+	ok "install: when both renames fail the old payload's location is reported, not a restoration"
+else
+	bad "install: when both renames fail the old payload's location is reported, not a restoration (rc=$INST_RC: $(tail -1 "$W/inst.err"))"
+fi
+INST_ENV=
+rm -rf "$W/kit-ok/payloads"/.llama-native.old.* 2> /dev/null
+# the hook is one executable, whatever its path holds: a space does not split it
+mkdir -p "$W/hook dir"
+cp "$W/mv-fail" "$W/hook dir/mv fail"
+chmod 755 "$W/hook dir/mv fail"
+mk_kitroot kit-ok
+inst --kit "$W/kit-ok"
+rm -f "$W/mv-count"
+env GB10_TEST_HOOKS=1 INSTALL_PAYLOAD_TEST_MV="$W/hook dir/mv fail" MV_COUNT="$W/mv-count" STUB_LOG="$W/stub.log" \
+    sh "$INSTALLER" --kit "$W/kit-ok" > "$W/inst.out" 2> "$W/inst.err"
+INST_RC=$?
+if [ "$INST_RC" -ne 0 ] && [ "$(cat "$W/mv-count" 2> /dev/null)" = 3 ]; then
+	ok "install: a test hook whose path has a space is run as one command (three renames asked)"
+else
+	bad "install: a test hook whose path has a space is run as one command (rc=$INST_RC, calls: $(cat "$W/mv-count" 2> /dev/null), $(tail -1 "$W/inst.err"))"
+fi
+rm -rf "$W/kit-ok/payloads"/.llama-native.old.* 2> /dev/null
+mk_kitroot kit-ok
+inst --kit "$W/kit-ok"
 printf 'a stale note\n' > "$W/kit-ok/payloads/llama-native/stale"
 inst --kit "$W/kit-ok"
 if [ "$INST_RC" -eq 0 ] && [ ! -e "$W/kit-ok/payloads/llama-native/stale" ] &&
