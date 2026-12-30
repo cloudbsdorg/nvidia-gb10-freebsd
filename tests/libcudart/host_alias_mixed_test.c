@@ -83,7 +83,7 @@ check_driver_pinned(void)
 	CUdeviceptr alias = 0;
 
 	CHECK_EQ(cudaFree(NULL), cudaSuccess);
-	CHECK_EQ(cuMemHostAlloc(&host, BYTES, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemHostAlloc(&host, BYTES, CU_MEMHOSTALLOC_DEVICEMAP), CUDA_SUCCESS);
 	CHECK_EQ(cuMemHostGetDevicePointer(&alias, host, 0), CUDA_SUCCESS);
 	CHECK_EQ(cudaMalloc(&device, BYTES), cudaSuccess);
 	for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++)

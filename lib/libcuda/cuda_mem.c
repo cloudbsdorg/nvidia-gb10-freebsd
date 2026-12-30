@@ -93,6 +93,21 @@ cuMemFree_body(CUdeviceptr dptr)
 	return (CUDA_SUCCESS);
 }
 
+/*
+ * The flags of cuMemHostAlloc are the three of the public documentation, in
+ * any combination, and every other bit is CUDA_ERROR_INVALID_VALUE.  Both
+ * providers give a host allocation a device address and keep it pinned, so
+ * DEVICEMAP and PORTABLE are what they say: the device address
+ * cuMemHostGetDevicePointer answers, and an allocation that every context
+ * may use, name, query and free.  WRITECOMBINED is the one this library does
+ * not do: the memory is ordinary cached memory, which behaves the same for
+ * every read and write and is only slower to write to the bus than
+ * write-combined memory would be (libcuda(3) says so).  The flags are kept,
+ * and cuMemHostGetFlags reports what was asked.
+ */
+#define HOSTALLOC_FLAGS	(CU_MEMHOSTALLOC_PORTABLE | CU_MEMHOSTALLOC_DEVICEMAP | \
+	CU_MEMHOSTALLOC_WRITECOMBINED)
+
 CUresult
 cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags)
 {
@@ -102,12 +117,11 @@ cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags)
 
 	if (pp == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	/* Both providers give a host allocation a device address. The
-	 * caller cannot select additional allocation attributes. */
-	if (flags != 0) {
-		cuda_reason_set("host allocation flags are unsupported: use "
-		    "zero and query the address with cuMemHostGetDevicePointer");
-		return (CUDA_ERROR_NOT_SUPPORTED);
+	if ((flags & ~HOSTALLOC_FLAGS) != 0) {
+		cuda_reason_set("host allocation flags: only "
+		    "CU_MEMHOSTALLOC_PORTABLE, _DEVICEMAP and _WRITECOMBINED "
+		    "exist");
+		return (CUDA_ERROR_INVALID_VALUE);
 	}
 	context = cuda_current_context();
 	if (context == NULL)
@@ -117,6 +131,8 @@ cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags)
 	result = cuda_registry_allocate(context, 1, bytesize, &allocation);
 	if (result != CUDA_SUCCESS)
 		return (result);
+	/* the memory is not known to the caller yet: no lock is needed */
+	allocation->host_flags = flags;
 	*pp = allocation->host_address;
 	return (CUDA_SUCCESS);
 }
@@ -261,16 +277,29 @@ host_allocation_info(void *p, CUdeviceptr *alias, unsigned int *flags)
 	allocation = cuda_registry_acquire_host(p, 1);
 	if (allocation == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	if (allocation->context != context)
+	if (allocation->context != context &&
+	    (allocation->host_flags & CU_MEMHOSTALLOC_PORTABLE) == 0)
 		result = CUDA_ERROR_INVALID_CONTEXT;
 	else if (allocation->registered)
 		result = CUDA_ERROR_INVALID_VALUE;
-	else if (alias != NULL)
+	else if (alias != NULL && (allocation->host_flags &
+	    CU_MEMHOSTALLOC_DEVICEMAP) == 0) {
+		/* "cuMemHostGetDevicePointer() will fail if the
+		 * CU_MEMALLOCHOST_DEVICEMAP flag was not specified at the time
+		 * the memory was allocated" (CUDA Driver API, Memory
+		 * Management) */
+		cuda_reason_set("the memory was made without "
+		    "CU_MEMHOSTALLOC_DEVICEMAP: it has no device pointer");
+		result = CUDA_ERROR_INVALID_VALUE;
+	} else if (alias != NULL && allocation->context != context) {
+		cuda_reason_set("the device address of portable pinned memory "
+		    "is the one of the context that made it");
+		result = CUDA_ERROR_NOT_SUPPORTED;
+	} else if (alias != NULL)
 		*alias = allocation->device_ptr +
 		    ((uintptr_t)p - (uintptr_t)allocation->host_address);
 	else
-		/* cuMemHostAlloc accepts only the default flags. */
-		*flags = 0;
+		*flags = allocation->host_flags;
 	cuda_registry_release(allocation);
 	return (result);
 }

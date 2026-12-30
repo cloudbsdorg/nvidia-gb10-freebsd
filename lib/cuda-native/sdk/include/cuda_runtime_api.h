@@ -176,11 +176,13 @@ extern cudaError_t cudaPointerGetAttributes(
 extern cudaError_t cudaHostRegister(void *ptr, size_t size,
     unsigned int flags);
 extern cudaError_t cudaHostUnregister(void *ptr);
-/* The device pointer of host memory that was mapped into the device.
- * Declared only: libcudart defines none of it, so a call is a link error that
- * names the function. */
+/* The device pointer of host memory that was mapped into the device (made
+ * with cudaHostAllocMapped). */
 extern cudaError_t cudaHostGetDevicePointer(void **pDevice, void *pHost,
     unsigned int flags);
+/* The flags cudaHostAlloc was given (cudaHostAllocPortable, _Mapped and
+ * _WriteCombined). */
+extern cudaError_t cudaHostGetFlags(unsigned int *pFlags, void *pHost);
 extern cudaError_t cudaMemset(void *dst, int value, size_t count);
 extern cudaError_t cudaMemsetAsync(void *dst, int value,
     size_t count, cudaStream_t stream);

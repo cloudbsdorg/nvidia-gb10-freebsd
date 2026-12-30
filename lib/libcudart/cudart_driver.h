@@ -71,6 +71,7 @@
 	X(cuDeviceGetByPCIBusId)		\
 	X(cuDeviceGetPCIBusId)		\
 	X(cuMemHostGetDevicePointer)	\
+	X(cuMemHostGetFlags)		\
 	X(cuMemcpy3DAsync)		\
 	X(cuModuleGetGlobal)		\
 	X(cuGetProcAddress_v2)		\

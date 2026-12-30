@@ -120,6 +120,9 @@ typedef struct cuda_allocation {
 	 * no provider object and no device address, and cuMemHostUnregister
 	 * ends it. */
 	int registered, sync_memops;
+	/* The flags cuMemHostAlloc was given (CU_MEMHOSTALLOC_*), what
+	 * cuMemHostGetFlags reports; 0 for the rest. */
+	unsigned host_flags;
 	/* Calls using the allocation now (a copy, a fill): the free waits for
 	 * them, so the memory a call reads is never freed under it. */
 	unsigned busy;

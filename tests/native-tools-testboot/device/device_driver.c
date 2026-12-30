@@ -63,7 +63,7 @@ transfers(CUstream stream)
 	size_t size;
 	const size_t pitch = WIDTH * sizeof(*input);
 
-	CHECK(cuMemAllocHost(&host, sizeof(input)));
+	CHECK(cuMemHostAlloc(&host, sizeof(input), CU_MEMHOSTALLOC_DEVICEMAP));
 	output = host;
 	CHECK(cuMemHostGetDevicePointer(&alias, host, 0));
 	if (alias == 0)

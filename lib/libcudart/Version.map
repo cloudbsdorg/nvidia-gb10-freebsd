@@ -38,6 +38,7 @@ CUDART_1.0 {
 		cudaMemcpyPeer;
 		cudaMemcpyPeerAsync;
 		cudaHostGetDevicePointer;
+		cudaHostGetFlags;
 		cudaHostRegister;
 		cudaHostUnregister;
 		cudaDeviceGetAttribute;

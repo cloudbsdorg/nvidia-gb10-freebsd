@@ -73,7 +73,7 @@ check_host(CUcontext owner, CUcontext other)
 	void *host = NULL;
 	unsigned short word = 0;
 
-	CHECK_EQ(cuMemHostAlloc(&host, sizeof(word), 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemHostAlloc(&host, sizeof(word), CU_MEMHOSTALLOC_DEVICEMAP), CUDA_SUCCESS);
 	if (host == NULL)
 		return;
 	CHECK_EQ(cuMemHostGetDevicePointer(NULL, host, 0),

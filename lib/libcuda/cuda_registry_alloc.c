@@ -345,7 +345,10 @@ take_checked(CUdeviceptr device_ptr, void *host_address, enum take_kind kind,
 		return (NULL);
 	}
 	mismatch = take_mismatch(entry, kind, result);
-	if (mismatch == NULL && entry->context != context) {
+	/* pinned memory made PORTABLE is the caller's in every context */
+	if (mismatch == NULL && entry->context != context &&
+	    !(kind == TAKE_HOST &&
+	    (entry->host_flags & CU_MEMHOSTALLOC_PORTABLE) != 0)) {
 		mismatch = "the allocation belongs to another context";
 		*result = CUDA_ERROR_INVALID_CONTEXT;
 	}

@@ -122,7 +122,8 @@ check_all_attributes(void)
 	check_attributes_of(&m);
 	CHECK_EQ(cudaFreeHost(p), cudaSuccess);
 	/* pinned host memory, driver */
-	CHECK_EQ(cuMemHostAlloc(&p, BYTES, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemHostAlloc(&p, BYTES, CU_MEMHOSTALLOC_DEVICEMAP),
+	    CUDA_SUCCESS);
 	CHECK_EQ(cuMemHostGetDevicePointer(&alias, p, 0), CUDA_SUCCESS);
 	m = (struct memory){ "cuMemHostAlloc", p, (void *)(uintptr_t)alias,
 	    cudaMemoryTypeHost, FIRST };
@@ -202,7 +203,8 @@ check_peer(void)
 	CHECK_EQ(cudaHostGetDevicePointer(&alias, p, 0), cudaSuccess);
 	check_peer_from("cudaHostAlloc alias", alias, BYTES, FIRST);
 	CHECK_EQ(cudaFreeHost(p), cudaSuccess);
-	CHECK_EQ(cuMemHostAlloc(&p, BYTES, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemHostAlloc(&p, BYTES, CU_MEMHOSTALLOC_DEVICEMAP),
+	    CUDA_SUCCESS);
 	CHECK_EQ(cuMemHostGetDevicePointer(&driver_alias, p, 0), CUDA_SUCCESS);
 	check_peer_from("cuMemHostAlloc alias", (void *)(uintptr_t)driver_alias,
 	    BYTES, FIRST);

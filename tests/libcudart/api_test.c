@@ -876,16 +876,18 @@ memory_mode(int argc, char **argv)
 	CHECK(pinned != NULL);
 	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
 	pinned = NULL;
-	/* Native host memory already has its device mapping: the mapped flag
-	 * works, portable and write-combined memory are refused. */
+	/* The three flags are taken (host_flags_test.c has each of them and
+	 * every combination); a bit that is none of them is refused. */
 	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocMapped),
 	    cudaSuccess);
 	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocPortable),
+	    cudaSuccess);
+	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocWriteCombined),
+	    cudaSuccess);
+	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
 	pinned = NULL;
-	FAILS(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocPortable),
-	    cudaErrorNotSupported);
-	FAILS(cudaHostAlloc(&pinned, sizeof(pattern), cudaHostAllocWriteCombined),
-	    cudaErrorNotSupported);
 	FAILS(cudaHostAlloc(&pinned, sizeof(pattern), ~0U), cudaErrorInvalidValue);
 	CHECK(pinned == NULL);
 

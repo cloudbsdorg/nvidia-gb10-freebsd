@@ -89,8 +89,8 @@ memory_host_test(CUdeviceptr device_ptr)
 	void *host = NULL;
 	unsigned char pattern[256], readback[256];
 
-	CHECK_EQ(cuMemHostAlloc(&host, 1024, CU_MEMHOSTALLOC_WRITECOMBINED),
-	    CUDA_ERROR_NOT_SUPPORTED);
+	/* a bit that is none of the three flags is refused with its reason */
+	CHECK_EQ(cuMemHostAlloc(&host, 1024, 0x80), CUDA_ERROR_INVALID_VALUE);
 	CHECK(cudaNativeFailureReason()[0] != '\0');
 	CHECK_EQ(cuMemHostAlloc(NULL, 1024, 0), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuMemHostAlloc(&host, 0, 0), CUDA_ERROR_INVALID_VALUE);
