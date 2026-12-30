@@ -138,30 +138,49 @@ mem_release(nvrm_client *cl, probe_mem *m)
 	m->cpu = NULL;
 }
 
-/* Reserve the VA of an object of the given kind, allocate it and map it for the
- * GPU; nothing is left behind when a step is refused. */
+/* The steps of setting up an object, in order; a refused one is named. */
+static const char *const mem_step_names[] = {
+	"reserve the address range", "allocate the object", "map it for the GPU",
+};
+enum { MEM_STEP_VA, MEM_STEP_ALLOC, MEM_STEP_MAP };
+
+/* Reserve the VA of an object of the given kind (aligned to align bytes, 0 for
+ * the default), allocate it and map it for the GPU; nothing is left behind when
+ * a step is refused, and step (when not NULL) names the one that was. */
 static int
-mem_setup_gpu(nvrm_client *cl, probe_mem *m, uint64_t bytes, uint32_t kind,
-    uint32_t map_flags)
+mem_setup_aligned(nvrm_client *cl, probe_mem *m, uint64_t bytes, uint32_t kind,
+    uint32_t map_flags, uint64_t align, const char **step)
 {
-	nvrm_va_params vp = { .bytes = bytes };
+	nvrm_va_params vp = { .bytes = bytes, .alignment = align };
 	nvrm_mem_params mp = { 0, kind, 0, 0, bytes, 0, 0, 0, 0 };
 	nvrm_gpu_map_params gp = { 0 };
-	int rc;
+	int rc, at = MEM_STEP_VA;
 
 	memset(m, 0, sizeof(*m));
 	rc = nvrm_va_reserve(cl, &vp, &m->va);
-	if (rc != NVRM_OK)
-		return (rc);
-	rc = nvrm_mem_alloc(cl, &mp, &m->mem);
 	if (rc == NVRM_OK) {
+		at = MEM_STEP_ALLOC;
+		rc = nvrm_mem_alloc(cl, &mp, &m->mem);
+	}
+	if (rc == NVRM_OK) {
+		at = MEM_STEP_MAP;
 		gp.flags = map_flags;
 		gp.va = m->va;
 		rc = nvrm_mem_map_gpu(m->mem, &gp);
 	}
-	if (rc != NVRM_OK)
+	if (rc != NVRM_OK) {
 		mem_release(cl, m);
+		if (step != NULL)
+			*step = mem_step_names[at];
+	}
 	return (rc);
+}
+
+static int
+mem_setup_gpu(nvrm_client *cl, probe_mem *m, uint64_t bytes, uint32_t kind,
+    uint32_t map_flags)
+{
+	return (mem_setup_aligned(cl, m, bytes, kind, map_flags, 0, NULL));
 }
 
 /* The same, system memory, with a CPU view as well. */

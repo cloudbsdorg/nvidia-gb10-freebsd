@@ -23,6 +23,9 @@
 #define COPY_SLOT_BYTES		128U
 #define COPY_KIB		1024ULL
 #define COPY_PAGE		4096ULL
+/* Video memory is made in pages of 2 MiB: its size is rounded up to one and
+ * its address range is aligned to one. */
+#define COPY_VRAM_PAGE		(2ULL * 1024 * COPY_KIB)
 #define COPY_SIZE_SMALL		(4U * COPY_KIB)
 #define COPY_SIZE_MEDIUM	(1024U * COPY_KIB)
 #define COPY_SIZE_LARGE		(64ULL * 1024 * COPY_KIB + 5)
@@ -47,12 +50,21 @@ pattern_byte(uint64_t i)
 	return ((uint8_t)((i * COPY_PATTERN_MUL) >> 24) ^ (uint8_t)i);
 }
 
-/* An object of the given kind: its GPU and, when it can, its CPU mapping. */
+/* An object of the given kind: its GPU and, when it can, its CPU mapping.
+ * Video memory is reserved in whole pages of 2 MiB, aligned to one; step names
+ * the step that was refused. */
 static int
-copy_mem(nvrm_client *cl, probe_mem *m, uint64_t bytes, uint32_t kind)
+copy_mem(nvrm_client *cl, probe_mem *m, uint64_t bytes, uint32_t kind,
+    const char **step)
 {
-	int rc = mem_setup_gpu(cl, m, bytes, kind, 0);
+	uint64_t align = 0;
+	int rc;
 
+	if (kind == NVRM_MEM_VRAM) {
+		align = COPY_VRAM_PAGE;
+		bytes = (bytes + COPY_VRAM_PAGE - 1) & ~(COPY_VRAM_PAGE - 1);
+	}
+	rc = mem_setup_aligned(cl, m, bytes, kind, 0, align, step);
 	if (rc != NVRM_OK)
 		return (rc);
 	/* video memory may have no CPU view: the probe reads it back through a copy */
@@ -230,9 +242,9 @@ copy_sysmem(copy_ctx *c)
 	unsigned i;
 	int rc;
 
-	rc = copy_mem(c->g->cl, &c->src, COPY_BUF_BYTES, NVRM_MEM_SYSMEM);
+	rc = copy_mem(c->g->cl, &c->src, COPY_BUF_BYTES, NVRM_MEM_SYSMEM, NULL);
 	if (rc == NVRM_OK)
-		rc = copy_mem(c->g->cl, &c->dst, COPY_BUF_BYTES, NVRM_MEM_SYSMEM);
+		rc = copy_mem(c->g->cl, &c->dst, COPY_BUF_BYTES, NVRM_MEM_SYSMEM, NULL);
 	if (rc != NVRM_OK)
 		return (probe_line(0, "copy-sysmem", "the buffers: %s (%s)",
 		    nvrm_strerror(rc), nvrm_client_errmsg(c->g->cl)));
@@ -258,18 +270,24 @@ static int
 copy_vidmem(copy_ctx *c)
 {
 	const uint64_t sizes[] = { COPY_SIZE_SMALL, COPY_SIZE_MEDIUM, copy_large };
+	const char *step = "";
 	char why[DETAIL_LEN] = "";
 	unsigned i;
 	int rc;
 
-	rc = copy_mem(c->g->cl, &c->vram, COPY_BUF_BYTES, NVRM_MEM_VRAM);
+	rc = copy_mem(c->g->cl, &c->vram, COPY_BUF_BYTES, NVRM_MEM_VRAM, &step);
 	if (rc == NVRM_OK)
-		rc = copy_mem(c->g->cl, &c->back, COPY_BUF_BYTES, NVRM_MEM_SYSMEM);
+		rc = copy_mem(c->g->cl, &c->back, COPY_BUF_BYTES,
+		    NVRM_MEM_SYSMEM, &step);
 	if (rc != NVRM_OK) {
-		probe_info("copy-vidmem", "no video memory object: %s: not run",
-		    nvrm_strerror(rc));
+		probe_info("copy-vidmem", "no video memory object (%s): %s: not run",
+		    step, nvrm_strerror(rc));
 		return (1);
 	}
+	if ((c->vram.va & (COPY_VRAM_PAGE - 1)) != 0)
+		return (probe_line(0, "copy-vidmem", "the video memory object "
+		    "is at %#jx, not aligned to %ju bytes", (uintmax_t)c->vram.va,
+		    (uintmax_t)COPY_VRAM_PAGE));
 	for (i = 0; i < sizeof(sizes) / sizeof(*sizes); i++) {
 		memset(c->back.cpu, 0, sizes[i]);
 		rc = copy_plain(c, c->src.va, c->vram.va, sizes[i], why, sizeof(why));
@@ -294,7 +312,7 @@ copy_launch(copy_ctx *c)
 	uint32_t word = 0;
 	int rc;
 
-	rc = copy_mem(c->g->cl, &c->sem, COPY_PAGE, NVRM_MEM_SYSMEM);
+	rc = copy_mem(c->g->cl, &c->sem, COPY_PAGE, NVRM_MEM_SYSMEM, NULL);
 	if (rc != NVRM_OK)
 		return (probe_line(0, "copy-launch", "the semaphore object: %s",
 		    nvrm_strerror(rc)));
