@@ -186,8 +186,8 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 			char known[NVRM_FAKE_PROFILES_MAX * PROFILE_NAME_MAX];
 
 			nvrm_fake_profile_names(known, sizeof(known));
-			snprintf(err, errlen, "fake backend: unknown profile "
-			    "\"%.*s\" in NVRM_FAKE_PROFILE; exact names: %s",
+			snprintf(err, errlen, "fake: unknown profile "
+			    "\"%.*s\"; exact names: %s",
 			    (int)(len > PROFILE_NAME_ECHO_MAX ? PROFILE_NAME_ECHO_MAX : len), p, known);
 			free(be);
 			return (NVRM_E_INVAL);

@@ -151,8 +151,21 @@ the static shared memory (at most 99 KiB),
 .Va param_bytes
 the size of the parameter buffer (at most 4096), and
 .Va local_bytes
-the local memory per thread: the library does not set the local memory area up
-yet, so any other value than 0 is refused.
+the local memory per thread (at most 512 KiB, rounded up to 16 bytes).
+The queue keeps one local memory area for all its kernels: video memory for
+every thread the device can run at once (the warps of an SM, the SMs of a TPC
+and the TPCs, all of them as the device reports them), sized as NVK sizes it.
+It is made at the first launch of a kernel that needs local memory, grows
+when a later kernel needs more (the queue goes idle first, so no launch that
+uses the old area is in flight), stays when a kernel needs less, and is freed
+by
+.Fn nvrm_compute_close .
+A launch may ask for more: nvrm_compute_launch_params.stack_bytes is added to the
+local memory of the kernel for that launch (the sum is at most 512 KiB, else
+.Er NVRM_E_RANGE ) .
+A launch whose area would be above half of the device's memory is refused with
+.Er NVRM_E_NOMEM
+and a message that names the size.
 .Fn nvrm_compute_kernel_code_va
 is the GPU address of the code.
 .Fn nvrm_compute_kernel_destroy
@@ -203,7 +216,8 @@ slot is in flight the call waits for the oldest one, for at most the default
 wait.
 .Pp
 The launch binds the compute class, sets the shared memory and local memory
-windows (the values NVK sets for these classes: the shared window at 4 GiB and
+windows and, for a kernel with local memory, the local memory area and its bytes
+for each TPC (SET_SHADER_LOCAL_MEMORY and its non-throttled size) (the values NVK sets for these classes: the shared window at 4 GiB and
 the local window at 0xff000000), invalidates the scheduler caches, names the
 QMD (SEND_PCAS_A), schedules it (SEND_SIGNALING_PCAS2_B with the invalidate,
 copy and schedule action) and waits for the engine to go idle.
@@ -357,9 +371,7 @@ return
 .Er NVRM_E_INVAL
 for no queue, no place for the kernel, no code or an unknown kind of memory,
 .Er NVRM_E_RANGE
-for a field out of range,
-.Er NVRM_E_NOTSUP
-for local memory,
+for a field out of range (local memory above 512 KiB for each thread),
 .Er NVRM_E_NOMEM
 when the kernel cannot be allocated, and the errors of
 .Xr nvrm_mem 3 .
@@ -384,9 +396,14 @@ and
 for a result of an unsupported size or a description with an invalid structure
 size, flags or constant buffer list,
 .Er NVRM_E_RANGE
-for a field out of range and
+for a field out of range,
+.Er NVRM_E_NOMEM
+for a local memory area above the bound,
 .Er NVRM_E_NOTSUP
-for local memory.
+for a device that does not report its TPCs, the SMs of a TPC or the warps of
+an SM, and
+.Er NVRM_E_LOST
+for a dead channel.
 .It Fn nvrm_compute_wait
 and
 .Fn nvrm_compute_wait_point
@@ -408,9 +425,9 @@ returns
 for no description, no buffer, a buffer that is too small or an invalid
 description,
 .Er NVRM_E_RANGE
-for a field out of range, and
+for a field out of range (local memory above 512 KiB for each thread), and
 .Er NVRM_E_NOTSUP
-for local memory or a class the library has no layout for.
+for a class the library has no layout for.
 .El
 .Sh SEE ALSO
 .Xr nvrm 3 ,

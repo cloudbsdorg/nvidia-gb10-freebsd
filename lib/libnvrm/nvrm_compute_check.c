@@ -106,10 +106,9 @@ check_resources(uint32_t cls, const nvrm_compute_desc *k, char *err, size_t errl
 	if (k->smem_bytes > limit)
 		return (refuse(err, errlen, NVRM_E_RANGE, "smem_bytes %u is "
 		    "above %u", k->smem_bytes, limit));
-	if (k->lmem_bytes != 0)
-		return (refuse(err, errlen, NVRM_E_NOTSUP, "lmem_bytes %u: the "
-		    "library does not set up the local memory area yet",
-		    k->lmem_bytes));
+	if (k->lmem_bytes > NVRM_COMPUTE_MAX_LMEM)
+		return (refuse(err, errlen, NVRM_E_RANGE, "lmem_bytes %u is "
+		    "above %u", k->lmem_bytes, NVRM_COMPUTE_MAX_LMEM));
 	return (NVRM_OK);
 }
 

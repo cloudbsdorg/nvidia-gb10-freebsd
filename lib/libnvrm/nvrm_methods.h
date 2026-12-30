@@ -39,6 +39,15 @@
 #define NVRM_PCAS_INVALIDATE	(1U << 0)
 #define NVRM_PCAS_SCHEDULE	(1U << 1)
 #define NVRM_CMTHD_SEND_SIGNALING_PCAS2_B	0x02c0
+/* The local memory area of the engine (clc3c0.h, clc6c0.h, clcbc0.h: the same
+ * offsets): its address (ADDRESS_UPPER 16:0, ADDRESS_LOWER 31:0) and the bytes
+ * of it for each TPC (NON_THROTTLED_A SIZE_UPPER 7:0, _B SIZE_LOWER 31:0,
+ * _C MAX_SM_COUNT 8:0). */
+#define NVRM_CMTHD_LOCAL_MEMORY_A	0x0790
+#define NVRM_CMTHD_LOCAL_MEMORY_B	0x0794
+#define NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_A	0x02e4
+#define NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_B	0x02e8
+#define NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_C	0x02ec
 #define NVRM_CMTHD_LOCAL_WINDOW_A	0x07b0
 #define NVRM_CMTHD_LOCAL_WINDOW_B	0x07b4
 /* A 64-bit address or value is carried in two 32-bit method words. */

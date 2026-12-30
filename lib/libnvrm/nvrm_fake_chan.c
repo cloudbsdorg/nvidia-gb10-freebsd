@@ -102,6 +102,22 @@ fake_class_for(const fake_profile *p, enum fake_family family, uint32_t fallback
 	return (0);
 }
 
+int
+nvrm_fake_chan_lmem_size(nvrm_bchan *b, uint32_t per_thread, nvrm_lmem_size *sz)
+{
+	const fake_profile *p = &nvrm_fake_profiles[b->bc->dev->id &
+	    FAKE_GPU_ID_PROFILE_MASK];
+	uint32_t tpcs = 0;
+	unsigned i;
+
+	for (i = 0; i < NVRM_MAX_GPCS; i++)
+		tpcs += (uint32_t)__builtin_popcountll(p->tpc_mask[i]);
+	/* a number the profile does not give is 0 and gives no size */
+	return (nvrm_lmem_size_for(per_thread, NVRM_LMEM_CRS_BYTES,
+	    (uint32_t)p->val[NVRM_P_MAX_WARPS_PER_MP],
+	    (uint32_t)p->val[NVRM_P_SM_PER_TPC], tpcs, sz));
+}
+
 static const fake_profile *
 fake_profile_of(nvrm_bclient *bc)
 {

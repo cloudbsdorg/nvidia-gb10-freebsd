@@ -11,7 +11,10 @@ typedef struct nvrm_qmd_layout {
 	nvrm_qmd_field program_lo, program_hi, grid[3], threads[3];
 	nvrm_qmd_field registers, barriers, shared, min_sm, max_sm, target_sm;
 	nvrm_qmd_field cb_lo, cb_hi, cb_size, cb_valid;
-	unsigned program_shift, shared_shift, cb_shift, valid_stride;
+	/* the local memory per thread (the low and the high size; the high one
+	 * stays 0, as NAK's QMD code does), and the shift of the sizes */
+	nvrm_qmd_field local_low, local_high;
+	unsigned program_shift, shared_shift, cb_shift, valid_stride, local_shift;
 } nvrm_qmd_layout;
 
 /* The CB records are 64 bits apart. Validity bits have a separate stride. */

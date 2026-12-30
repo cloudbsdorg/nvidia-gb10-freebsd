@@ -20,6 +20,73 @@ struct launch_cb0 {
 	uint64_t moddata;	/* the address of the module data region, or 0 */
 };
 
+/* What the description leaves to the device is the device's, held to what
+ * the description check allows. */
+static void
+desc_device_limits(const nvrm_compute *c, nvrm_compute_desc *dd)
+{
+	if (dd->max_warps_per_mp == 0)
+		dd->max_warps_per_mp = c->cl->max_warps_per_mp;
+	if (dd->max_blocks_per_mp == 0)
+		dd->max_blocks_per_mp = c->cl->max_blocks_per_mp;
+	if (dd->max_warps_per_mp > MAX_WARPS_LIMIT)
+		dd->max_warps_per_mp = MAX_WARPS_LIMIT;
+	if (dd->max_blocks_per_mp > MAX_BLOCKS_LIMIT)
+		dd->max_blocks_per_mp = MAX_BLOCKS_LIMIT;
+}
+
+/* A slot in use by a launch the GPU has not finished is not ours yet (lock
+ * held; the failure is the queue's message). */
+static int
+slot_wait(nvrm_compute *c, unsigned slot, const nvrm_submit_opts *o)
+{
+	uint64_t wait_ns;
+	int rc;
+
+	if (c->slot_point[slot] == 0)
+		return (NVRM_OK);
+	wait_ns = o != NULL && o->timeout_ns != 0 ? o->timeout_ns :
+	    NVRM_CHAN_WAIT_DEFAULT_NS;
+	rc = nvrm_chan_wait(c->ch, c->slot_point[slot], wait_ns);
+	if (rc != NVRM_OK)
+		(void)nvrm_compute_cpass_locked(c, rc);
+	return (rc);
+}
+
+/* The parameters of the launch are the kernel's: as many bytes as it takes,
+ * and a buffer for them. */
+static int
+launch_params_ok(nvrm_compute *c, const nvrm_compute_kernel *k,
+    const nvrm_compute_launch_params *p)
+{
+	if (p->param_bytes != k->param_bytes)
+		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
+		    "the launch has %zu bytes of "
+		    "parameters, the kernel \"%s\" takes %u", p->param_bytes,
+		    k->name, k->param_bytes));
+	if (p->param_bytes != 0 && p->params == NULL)
+		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
+		    "the launch names %zu bytes of "
+		    "parameters and no buffer", p->param_bytes));
+	return (NVRM_OK);
+}
+
+/* The stack of a thread the launch asks for beyond the kernel's own local
+ * memory (the structure of the older size has none), and the refusal of a sum
+ * above what a thread may have. */
+static int
+launch_stack(nvrm_compute *c, const nvrm_compute_kernel *k,
+    const nvrm_compute_launch_params *p, uint32_t *stack)
+{
+	*stack = p->size == NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE ? 0 :
+	    p->stack_bytes;
+	if ((uint64_t)k->local_bytes + *stack > NVRM_COMPUTE_MAX_LMEM)
+		return (nvrm_compute_cfail(c, NVRM_E_RANGE, "local memory "
+		    "%u + stack %u bytes is above %u", k->local_bytes, *stack,
+		    NVRM_COMPUTE_MAX_LMEM));
+	return (NVRM_OK);
+}
+
 /*
  * One launch under the queue's lock: choose the slot (waiting for its
  * previous launch), write the QMD, the parameters and the pushbuffer into
@@ -39,40 +106,30 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	nvrm_gp_entry e;
 	nvrm_submit_result sr = { 0 };
 	char err[160];
-	uint64_t base, wait_ns;
+	uint64_t base;
 	unsigned slot, n;
 	size_t csize, nparams;
 	int rc;
 
 	dd = *d;
-	/* what the description leaves to the device is the device's */
-	if (dd.max_warps_per_mp == 0)
-		dd.max_warps_per_mp = c->cl->max_warps_per_mp;
-	if (dd.max_blocks_per_mp == 0)
-		dd.max_blocks_per_mp = c->cl->max_blocks_per_mp;
-	/* a device that reports more than the hardware fields hold is held to
-	 * what the description check allows */
-	if (dd.max_warps_per_mp > MAX_WARPS_LIMIT)
-		dd.max_warps_per_mp = MAX_WARPS_LIMIT;
-	if (dd.max_blocks_per_mp > MAX_BLOCKS_LIMIT)
-		dd.max_blocks_per_mp = MAX_BLOCKS_LIMIT;
+	desc_device_limits(c, &dd);
 	/* the buffer: the header, the parameters, up to the cbuf unit */
 	nparams = cb0 != NULL ? cb0->nparams : 0;
 	csize = (NVRM_CB0_HEADER_BYTES + nparams + NVRM_COMPUTE_CBUF_UNIT - 1) &
 	    ~(size_t)(NVRM_COMPUTE_CBUF_UNIT - 1);
 	(void)pthread_mutex_lock(&c->lock);
 	slot = c->next % NVRM_COMPUTE_SLOTS;
-	/* A slot in use by a launch the GPU has not finished is not ours yet.
-	 * */
-	if (c->slot_point[slot] != 0) {
-		wait_ns = o != NULL && o->timeout_ns != 0 ? o->timeout_ns :
-		    NVRM_CHAN_WAIT_DEFAULT_NS;
-		rc = nvrm_chan_wait(c->ch, c->slot_point[slot], wait_ns);
-		if (rc != NVRM_OK) {
-			(void)nvrm_compute_cpass_locked(c, rc);
-			(void)pthread_mutex_unlock(&c->lock);
-			return (rc);
-		}
+	rc = slot_wait(c, slot, o);
+	if (rc != NVRM_OK) {
+		(void)pthread_mutex_unlock(&c->lock);
+		return (rc);
+	}
+	/* local memory: the area holds what this kernel asks, before the launch
+	 * is built (the queue is idle when it grows) */
+	rc = nvrm_compute_lmem_ensure(c, dd.lmem_bytes);
+	if (rc != NVRM_OK) {
+		(void)pthread_mutex_unlock(&c->lock);
+		return (rc);
 	}
 	base = c->va + (uint64_t)slot * SLOT_BYTES;
 	if (cb0 != NULL) {
@@ -91,7 +148,7 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	    sizeof(err));
 	memset(pb, 0, sizeof(pb));
 	n = c->row->launch_words(c->cls, NVRM_SUBCH_COMPUTE,
-	    base + SLOT_QMD_OFF, flags, pb);
+	    base + SLOT_QMD_OFF, flags, dd.lmem_bytes != 0 ? &c->lmem : NULL, pb);
 	rc = NVRM_OK;
 	if (cb0 != NULL)
 		rc = nvrm_mem_write(c->mem, (uint64_t)slot * SLOT_BYTES +
@@ -161,6 +218,7 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
 	nvrm_compute_desc d;
 	struct launch_cb0 cb0;
 	char err[160];
+	uint32_t stack;
 	int rc;
 
 	if (c == NULL)
@@ -174,19 +232,17 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
 		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
 		    "the kernel \"%s\" belongs to "
 		    "another queue", k->name));
-	if (!nvrm_compute_size_ok(p->size, sizeof(*p)))
+	if (!nvrm_compute_size_ok(p->size, sizeof(*p)) &&
+	    p->size != NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE)
 		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
 		    "nvrm_compute_launch_params."
 		    "size must be 0 or sizeof(nvrm_compute_launch_params)"));
-	if (p->param_bytes != k->param_bytes)
-		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
-		    "the launch has %zu bytes of "
-		    "parameters, the kernel \"%s\" takes %u", p->param_bytes,
-		    k->name, k->param_bytes));
-	if (p->param_bytes != 0 && p->params == NULL)
-		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
-		    "the launch names %zu bytes of "
-		    "parameters and no buffer", p->param_bytes));
+	rc = launch_stack(c, k, p, &stack);
+	if (rc != NVRM_OK)
+		return (rc);
+	rc = launch_params_ok(c, k, p);
+	if (rc != NVRM_OK)
+		return (rc);
 	if ((uint64_t)k->shared_bytes + p->shared_bytes >
 	    NVRM_COMPUTE_MAX_SMEM)
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
@@ -198,6 +254,7 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
 	d.num_gprs = k->gprs;
 	d.barriers = MAX_BARRIERS;	/* the compiler's count is not given */
 	d.smem_bytes = k->shared_bytes + p->shared_bytes;
+	d.lmem_bytes = k->local_bytes + stack;
 	memcpy(d.block, p->block, sizeof(d.block));
 	memcpy(d.grid, p->grid, sizeof(d.grid));
 	/* the checks of the description, with a constant buffer 0 in place

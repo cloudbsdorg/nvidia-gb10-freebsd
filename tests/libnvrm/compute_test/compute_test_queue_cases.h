@@ -157,6 +157,7 @@ test_max_params(void)
 }
 
 #include "compute_test_rows.h"
+#include "compute_test_lmem_cases.h"
 
 #define LIST(X, N)							\
 	X("launch", test_compute_rows)					\
@@ -193,6 +194,21 @@ test_max_params(void)
 	X("fake", test_fake_engine)					\
 	X("fake", test_fake_sequence)					\
 	X("fake", test_fake_program)					\
+	X("lmem", test_lmem_size)					\
+	X("lmem", test_lmem_qmd_fields)				\
+	X("lmem", test_lmem_area)					\
+	X("lmem", test_lmem_fault)					\
+	X("lmem", test_lmem_bounds)					\
+	X("lmem", test_lmem_profiles)					\
+	X("lmem", test_lmem_window_placement)			\
+	X("lmem", test_lmem_two_queues)				\
+	X("lmem", test_lmem_grow_when_full)			\
+	X("lmem", test_lmem_math_library_kernels)		\
+	X("lmem", test_lmem_soc_and_size_bits)			\
+	X("lmem", test_lmem_stack_bytes)				\
+	X("lmem", test_lmem_size_overflow)			\
+	X("lmem", test_lmem_ensure_refusals)			\
+	X("lmem", test_lmem_engine_without_numbers)					\
 	X("fake", test_fake_unbound)
 
 T_TABLE(tests, LIST);

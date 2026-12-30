@@ -117,6 +117,7 @@ release(nvrm_compute *c)
 		nvrm_chan_destroy(c->ch);
 		c->ch = NULL;
 	}
+	nvrm_compute_lmem_free(c);
 	if (c->mem != NULL) {
 		nvrm_mem_free(c->mem);
 		c->mem = NULL;

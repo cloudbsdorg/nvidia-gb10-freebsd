@@ -856,11 +856,14 @@ EOF
 	else
 		ok "launch probe: a backend that runs no kernel never passes the check of the data"
 	fi
-	lp_has stub '^SUMMARY: 15 passed, 0 failed, 2 not run' "the summary counts the two unchecked kernels as not run"
+	lp_has stub '^SUMMARY: 21 passed, 0 failed, 4 not run' "the summary counts the unchecked data and local sizes of the three kernels as not run"
+	lp_has stub '^PASS privarr launch: cuLaunchKernel accepted 4096 blocks of 256 threads' "the private-array kernel launches 4096 blocks of 256 threads"
+	lp_has stub '^NOTRUN privarr local_size: .*(--launch-only)' "the local size of the image is NOTRUN with its reason on a backend that runs no kernel"
 	# the check of the data is real: without --launch-only the fake backend (it writes nothing) FAILs every element
 	lp_run nocheck 1 --compiler "$W/stub-compiler.sh"
 	lp_has nocheck '^FAIL saxpy verify: 1048576 of 1048576 elements wrong' "without --launch-only a launch that wrote nothing fails the check of every element"
 	lp_has nocheck '^FAIL revblock verify: 1048576 of 1048576 elements wrong, the first at 0: got 0xa5a5a5a5' "the second kernel fails the same way and the output shows the pattern it started with"
+	lp_has nocheck '^FAIL privarr local_size: the function reports 0 bytes of local memory for each thread, the kernel needs 1024' "a function whose image reports no local memory fails the size check of the private-array kernel"
 	# every error path of the probe, each driven
 	$LPB --launch-only >"$W/lp-nocompiler.out" 2>&1
 	expect_rc "launch probe: no compiler named exits 1" "$?" 1
@@ -938,9 +941,9 @@ last = json.loads(open(sys.argv[2]).read().splitlines()[-1])
 d = json.load(open(sys.argv[1]))
 assert last["version"] == d["version"] and last["tool"] == d["tool"]
 v = d["version"]
-ok = (d["passed"], d["failed"], d["not_run"]) == (15, 0, 2) and len(d["records"]) == 17 and v["string"] == "%d.%d.%d" % (v["major"], v["minor"], v["patch"])
+ok = (d["passed"], d["failed"], d["not_run"]) == (21, 0, 4) and len(d["records"]) == 25 and v["string"] == "%d.%d.%d" % (v["major"], v["minor"], v["patch"])
 sys.exit(0 if ok else 1)' "$W/lp-json.out" "$W/lp-jsonl.out"
-	expect_rc "launch probe: --json counts 15 passed, 0 failed, 2 not run in 17 records; the version is a string and three integers and the --jsonl summary says the same" "$?" 0
+	expect_rc "launch probe: --json counts 21 passed, 0 failed, 4 not run in 25 records; the version is a string and three integers and the --jsonl summary says the same" "$?" 0
 	printf '{"schema_version":1,"kernel":"k","step":"s","status":"maybe","detail":"d"}\n' >"$W/lp-badrecord.json"
 	python3 -I "$SRC/tests/libnvrm/schema_validate.py" "$T/schema/cuda-launch-probe-1.schema.json" "$W/lp-badrecord.json" >/dev/null 2>&1
 	rc=$?

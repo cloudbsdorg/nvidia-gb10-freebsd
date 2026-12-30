@@ -89,7 +89,7 @@ test_wire(void)
 		    NULL, 0), NVRM_E_NOTSUP);
 	}
 	CHECK_EQ(row->qmd_bytes, NVRM_QMD_BYTES);
-	n = row->launch_words(LK_CLASS, NVRM_SUBCH_COMPUTE, 0x1234500ULL, 0, w);
+	n = row->launch_words(LK_CLASS, NVRM_SUBCH_COMPUTE, 0x1234500ULL, 0, NULL, w);
 	CHECK_EQ(n, 14);
 	CHECK_EQ(nvrm_method_address(w[0]), NVRM_MTHD_SET_OBJECT);
 	CHECK_EQ(nvrm_method_subch(w[0]), NVRM_SUBCH_COMPUTE);
@@ -115,7 +115,7 @@ test_wire(void)
 	CHECK_EQ(nvrm_method_address(w[13]), 0x110);
 	/* the first launch of code drops the instruction cache too (bit 0) */
 	n = row->launch_words(LK_CLASS, NVRM_SUBCH_COMPUTE, 0x1234500ULL,
-	    NVRM_CS_LAUNCH_NEW_CODE, w);
+	    NVRM_CS_LAUNCH_NEW_CODE, NULL, w);
 	CHECK_EQ(n, 14);
 	CHECK_EQ(nvrm_method_address(w[8]), 0x21c);
 	CHECK_EQ(nvrm_method_count(w[8]), 0x1011);
@@ -154,7 +154,7 @@ static const char *const bad_text[] = {
 	"RANGE|code_va|code_va=562949953421312",
 	"RANGE|num_gprs|num_gprs=0", "RANGE|num_gprs|num_gprs=256",
 	"RANGE|barriers|barriers=17", "RANGE|smem_bytes|smem_bytes=101377",
-	"NOTSUP|lmem_bytes|lmem_bytes=16",
+	"RANGE|lmem_bytes|lmem_bytes=524289",
 	"RANGE|zero dimension|block[0]=0", "RANGE|zero dimension|block[1]=0",
 	"RANGE|zero dimension|block[2]=0", "RANGE|block 1025x|block[0]=1025",
 	"RANGE|block 1x1025|block[1]=1025", "RANGE|block 1x1x65|block[2]=65",

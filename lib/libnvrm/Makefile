@@ -30,7 +30,7 @@ VERSION_MAP=	${.CURDIR}/Version.map
 SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_chan_state.c nvrm_chan_submit.c nvrm_chip.c \
 		nvrm_compat.c nvrm_compute.c nvrm_compute_check.c \
-		nvrm_compute_kernel.c nvrm_compute_launch.c nvrm_cs.c \
+		nvrm_compute_kernel.c nvrm_compute_launch.c nvrm_compute_lmem.c nvrm_cs.c \
 		nvrm_event.c nvrm_fake.c nvrm_fake_chan.c \
 		nvrm_fake_chan_compute.c nvrm_fake_chan_methods.c \
 		nvrm_fake_chan_run.c nvrm_fake_mem_attr.c \

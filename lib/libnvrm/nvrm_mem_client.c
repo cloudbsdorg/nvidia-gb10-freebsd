@@ -338,6 +338,8 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	cl->page_sizes = info->page_sizes;
 	cl->max_warps_per_mp = limit32(&info->max_warps_per_mp);
 	cl->max_blocks_per_mp = limit32(&info->max_blocks_per_mp);
+	cl->tpc_count = limit32(&info->tpc_count);
+	cl->mp_per_tpc = limit32(&info->mp_per_tpc);
 	cl->host = mops->host();
 	cl->allow_map = cfg.allow_map;
 	rc = mops->client_open(dev->ctx->be, dev->gpu, &cfg, &cl->bc, &vi, err,

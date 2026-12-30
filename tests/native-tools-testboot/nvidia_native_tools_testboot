@@ -536,7 +536,7 @@ cuda_launch_missing()
 # cuda_launch_eval <probe exit status> <guard_trace line> <its status> <guard_env_delta line> <its status>: the
 # verdict of the cuda-native-launch row from what the run left in $OUT (cuda-native-launch.out is the probe's whole
 # output).  A pass needs every one of: the probe exited 0; it printed no FAIL line and no NOTRUN line; it printed
-# the PASS line of the check of the data for both kernels (saxpy and revblock): a launch that was accepted and a
+# the PASS line of the check of the data for the three kernels (saxpy, revblock and privarr): a launch that was accepted and a
 # result that was not checked is not a pass; the trace shows that the compiler ran (the nvptx-compile of the stage),
 # every file that ran was a FreeBSD-branded ELF and nothing called kldload; and no module appeared.  Anything else
 # is a fail whose detail says which of these it was.
@@ -554,7 +554,7 @@ cuda_launch_eval()
 	esac
 	[ "$_cf" = 0 ] || _why="$_why $_cf FAIL line(s): $(grep '^FAIL' "$_po" | head -3 | tr '\n' ';')"
 	[ "$_cn" = 0 ] || _why="$_why $_cn step(s) not run: $(grep '^NOTRUN' "$_po" | head -2 | tr '\n' ';')"
-	for _k in saxpy revblock; do
+	for _k in saxpy revblock privarr; do
 		grep -q "^PASS $_k verify: " "$_po" 2> /dev/null || _why="$_why no PASS line for the check of the data of $_k;"
 	done
 	[ "$3" = 0 ] || _why="$_why exec check: ${2#* };"
@@ -563,7 +563,7 @@ cuda_launch_eval()
 		_why="$_why the trace shows no exec of nvptx-compile: the compiler of the stage did not run;"
 	fi
 	if [ -z "$_why" ] && [ "$_cp" -gt 0 ]; then
-		row cuda-native-launch pass "$_cp steps passed, 0 failed, 0 not run: $(grep -E '^PASS (saxpy|revblock) (launch|verify): ' "$_po" | sed 's/^PASS //' | head -4 | tr '\n' ';') compiler: $(grep -m1 '^PASS saxpy compile: ' "$_po" | cut -c1-160)"
+		row cuda-native-launch pass "$_cp steps passed, 0 failed, 0 not run: $(grep -E '^PASS (saxpy|revblock|privarr) (launch|verify): ' "$_po" | sed 's/^PASS //' | head -6 | tr '\n' ';') compiler: $(grep -m1 '^PASS saxpy compile: ' "$_po" | cut -c1-160)"
 		return 0
 	fi
 	[ "$_cp" -gt 0 ] || _why="$_why no PASS line at all (cuda-native-launch.out);"

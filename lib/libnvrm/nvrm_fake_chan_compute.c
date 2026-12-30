@@ -12,6 +12,7 @@
 #include "nvrm_fake_chan_priv.h"
 
 #include "chips/shared/qmd_layout.h"
+#include "nvrm_cs.h"
 
 /* The fake runs a single program that needs CB0 and one parameter. */
 static int
@@ -72,6 +73,39 @@ nvrm_fake_foreign_kernels(void)
 }
 
 /*
+ * The local memory a launch asks for (the QMD's low and high sizes), and what
+ * the card does without a place for it: the threads' local accesses go to
+ * the area the methods named, and an area that was never set, or is smaller
+ * than the device's resident threads need, is addressed where nothing is
+ * mapped.  The card faults the channel (the MMU fault); so does the fake.
+ * The area the device needs is the library's own arithmetic over the device's
+ * own warps, SMs and TPCs (nvrm_lmem_size_for), so a library that sizes the
+ * area wrongly is caught here and not only on a card.
+ */
+static int
+lmem_ok(nvrm_bchan *b, const nvrm_qmd_layout *l, const uint32_t *q)
+{
+	nvrm_lmem_size sz;
+	uint64_t per_thread, last;
+	uint8_t byte;
+
+	per_thread = (nvrm_qmd_get(q, l->local_low) +
+	    nvrm_qmd_get(q, l->local_high)) << l->local_shift;
+	if (per_thread == 0)
+		return (RUN_OK);
+	if (b->lmem_va == 0 ||
+	    !nvrm_fake_chan_lmem_size(b, (uint32_t)per_thread, &sz) ||
+	    b->lmem_tpc_bytes < sz.per_tpc) {
+		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_MMU);
+		return (RUN_BAD);
+	}
+	/* the last byte the resident threads of the last TPC address */
+	last = b->lmem_va + sz.total - 1;
+	return (nvrm_fake_chan_gpu_read(b, last, &byte, sizeof(byte)) == 0 ?
+	    RUN_OK : RUN_BAD);
+}
+
+/*
  * The compute launch: read the QMD, check it and run the one kernel the fake
  * knows.  A QMD the hardware would refuse faults the channel, with the
  * unsupported-method error.
@@ -93,6 +127,8 @@ compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 	 * aligned by construction.  An address that is not mapped faults the
 	 * channel in gpu_read(). */
 	if (nvrm_fake_chan_gpu_read(b, b->pcas_qmd, q, row->qmd_bytes) != 0)
+		return (RUN_BAD);
+	if (lmem_ok(b, l, q) != RUN_OK)
 		return (RUN_BAD);
 	prog = (nvrm_qmd_get(q, l->program_lo) |
 	    (nvrm_qmd_get(q, l->program_hi) <<
@@ -139,6 +175,41 @@ compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 	return (RUN_OK);
 }
 
+static int
+is_lmem_method(unsigned off)
+{
+	return (off == NVRM_CMTHD_LOCAL_MEMORY_A ||
+	    off == NVRM_CMTHD_LOCAL_MEMORY_B ||
+	    (off >= NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_A &&
+	    off <= NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_C));
+}
+
+/* The methods that name the local memory area: its address and the bytes of
+ * it for each TPC, in two words each (the upper part first). */
+static void
+lmem_method(nvrm_bchan *b, unsigned off, uint32_t data)
+{
+	switch (off) {
+	case NVRM_CMTHD_LOCAL_MEMORY_A:
+		b->lmem_va = (b->lmem_va & NVRM_WORD_MASK) |
+		    ((uint64_t)data << NVRM_WORD_BITS);
+		break;
+	case NVRM_CMTHD_LOCAL_MEMORY_B:
+		b->lmem_va = (b->lmem_va & ~(uint64_t)NVRM_WORD_MASK) | data;
+		break;
+	case NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_A:
+		b->lmem_tpc_bytes = (b->lmem_tpc_bytes & NVRM_WORD_MASK) |
+		    ((uint64_t)data << NVRM_WORD_BITS);
+		break;
+	case NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_B:
+		b->lmem_tpc_bytes = (b->lmem_tpc_bytes &
+		    ~(uint64_t)NVRM_WORD_MASK) | data;
+		break;
+	default:	/* NON_THROTTLED_C: the SM count, not modelled */
+		break;
+	}
+}
+
 int
 nvrm_fake_chan_compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 {
@@ -168,7 +239,10 @@ nvrm_fake_chan_compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 		b->counts.ignored++;
 		return (RUN_OK);
 	default:
-		b->counts.ignored++;
+		if (is_lmem_method(off))
+			lmem_method(b, off, data);
+		else
+			b->counts.ignored++;
 		break;
 	}
 	return (RUN_OK);

@@ -235,8 +235,8 @@ test_kernel_refused(void)
 	CHECK_EQ(nvrm_compute_kernel_create(c, &p, &k), NVRM_E_RANGE);
 	CHECK(strstr(nvrm_compute_errmsg(c), "shared_bytes") != NULL);
 	p = kernel_params();
-	p.local_bytes = 16;
-	CHECK_EQ(nvrm_compute_kernel_create(c, &p, &k), NVRM_E_NOTSUP);
+	p.local_bytes = NVRM_COMPUTE_MAX_LMEM + 1;
+	CHECK_EQ(nvrm_compute_kernel_create(c, &p, &k), NVRM_E_RANGE);
 	CHECK(strstr(nvrm_compute_errmsg(c), "local_bytes") != NULL);
 	p = kernel_params();
 	p.param_bytes = NVRM_COMPUTE_PARAM_MAX + 1;

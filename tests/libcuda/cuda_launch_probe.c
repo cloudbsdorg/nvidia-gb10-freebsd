@@ -11,7 +11,12 @@
  *
  * Two kernels run: "saxpy" (out[i] = a * in[i] + b over 1M floats) and
  * "revblock" (each block of 256 threads reverses its tile through shared
- * memory, around a bar.sync barrier).  Each kernel goes through the
+ * memory, around a bar.sync barrier).  A third, "privarr", gives every
+ * thread a private array of 1 KiB (local memory), fills it with a pattern
+ * of the thread's own, waits at a barrier and reads the array back: the grid
+ * fills every SM, so two threads that share a local address show at once as
+ * a wrong sum, and a function that reports less than 1 KiB of local memory
+ * is a FAIL of its own.  Each kernel goes through the
  * driver API (cuInit, cuDeviceGet, cuCtxCreate, cuModuleLoadData,
  * cuModuleGetFunction, cuMemAlloc, cuMemcpyHtoD, cuLaunchKernel,
  * cuCtxSynchronize, cuMemcpyDtoH) and the same saxpy kernel goes through
@@ -61,6 +66,8 @@
 #define DEFAULT_SM	120
 #define DEFAULT_COUNT	(1u << 20)
 #define BLOCK		256u
+#define PRIV_WORDS	256u	/* the private array of a thread, in words */
+#define PRIV_WORD_BYTES	4u
 #define MAX_RECORDS	128
 #define IMG_MAX		(1u << 20)
 #define COMPILE_TIMEOUT_MS	60000
@@ -68,6 +75,37 @@
 #define DEFAULT_CUDART	"libcudart-native.so.13"
 
 #include "cuda_saxpy_ptx.h"
+
+/* One private 1 KiB array in every thread, indexed by a loop counter so the
+ * compiler cannot keep it in registers. */
+static const char privarr_ptx[] =
+    ".version 8.0\n.target sm_120\n.address_size 64\n\n"
+    ".visible .entry privarr(\n"
+    "\t.param .u64 privarr_param_0,\n\t.param .u64 privarr_param_1\n)\n{\n"
+    "\t.reg .pred %p<3>;\n\t.reg .b32 %r<12>;\n\t.reg .b64 %rd<12>;\n"
+    "\t.local .align 4 .b8 arr[1024];\n\n"
+    "\tld.param.u64 %rd1, [privarr_param_0];\n"
+    "\tld.param.u64 %rd2, [privarr_param_1];\n"
+    "\tcvta.to.global.u64 %rd3, %rd2;\n\tcvta.to.global.u64 %rd4, %rd1;\n"
+    "\tmov.u32 %r1, %ctaid.x;\n\tmov.u32 %r2, %tid.x;\n"
+    "\tshl.b32 %r3, %r1, 8;\n\tadd.s32 %r4, %r3, %r2;\n"
+    "\tmul.wide.u32 %rd5, %r4, 4;\n\tadd.s64 %rd6, %rd3, %rd5;\n"
+    "\tld.global.u32 %r5, [%rd6];\n"
+    "\tmov.u64 %rd7, arr;\n\tmov.u32 %r6, 0;\n"
+    "FILL:\n"
+    "\tmul.wide.u32 %rd8, %r6, 4;\n\tadd.s64 %rd9, %rd7, %rd8;\n"
+    "\tadd.s32 %r7, %r5, %r6;\n\tst.local.u32 [%rd9], %r7;\n"
+    "\tadd.s32 %r6, %r6, 1;\n\tsetp.lt.u32 %p1, %r6, 256;\n"
+    "\t@%p1 bra FILL;\n"
+    "\tbar.sync 0;\n"
+    "\tmov.u32 %r6, 0;\n\tmov.u32 %r8, 0;\n"
+    "SUM:\n"
+    "\tmul.wide.u32 %rd8, %r6, 4;\n\tadd.s64 %rd9, %rd7, %rd8;\n"
+    "\tld.local.u32 %r9, [%rd9];\n\tadd.s32 %r8, %r8, %r9;\n"
+    "\tadd.s32 %r6, %r6, 1;\n\tsetp.lt.u32 %p2, %r6, 256;\n"
+    "\t@%p2 bra SUM;\n"
+    "\tadd.s64 %rd10, %rd4, %rd5;\n\tst.global.u32 [%rd10], %r8;\n"
+    "\tret;\n}\n";
 
 static const char revblock_ptx[] =
     ".version 8.0\n.target sm_120\n.address_size 64\n\n"
@@ -260,7 +298,8 @@ cu_fail(const char *kernel, const char *what, CUresult r)
  * sm_120, and the line is rewritten to sm_<N> so that --sm names the target
  * of what is compiled, loaded and reported.
  */
-static char saxpy_text[sizeof(saxpy_ptx) + 8], revblock_text[sizeof(revblock_ptx) + 8];
+static char saxpy_text[sizeof(saxpy_ptx) + 8], revblock_text[sizeof(revblock_ptx) + 8],
+    privarr_text[sizeof(privarr_ptx) + 8];
 
 static const char *
 ptx_for_target(const char *src, char *dst, size_t dstsize)
@@ -513,6 +552,7 @@ typedef struct run {
 	CUdeviceptr	d_in, d_out;
 	void		*h_in, *h_out;
 	size_t		bytes;
+	int		priv;		/* the kernel with a private array */
 } run;
 
 static int
@@ -535,6 +575,34 @@ verify_saxpy(const run *r, float a, float b)
 	return (FAIL(r->name, "verify", "%u of %u elements wrong, the first "
 	    "at %u: got %g, want %g", bad, P.count, first, out[first],
 	    fmaf(a, in[first], b)));
+}
+
+/* Each thread wrote in[i] + k to word k of its own array and summed the
+ * words back: 256 * in[i] + 0 + 1 + ... + 255.  A thread that shared its
+ * array with another read that thread's words, and the sum shows it. */
+static int
+verify_priv(const run *r)
+{
+	const uint32_t *in = r->h_in, *out = r->h_out;
+	unsigned i, bad = 0, first = 0;
+	uint32_t want, first_want = 0;
+
+	for (i = 0; i < P.count; i++) {
+		want = PRIV_WORDS * in[i] + PRIV_WORDS * (PRIV_WORDS - 1) / 2;
+		if (out[i] != want) {
+			if (bad++ == 0) {
+				first = i;
+				first_want = want;
+			}
+		}
+	}
+	if (bad == 0)
+		return (PASS(r->name, "verify", -1.0, "all %u threads read back "
+		    "the %u-byte private array they wrote", P.count,
+		    PRIV_WORDS * PRIV_WORD_BYTES));
+	return (FAIL(r->name, "verify", "%u of %u threads read back a wrong "
+	    "array, the first thread %u: got %#x, want %#x", bad, P.count,
+	    first, out[first], first_want));
 }
 
 static int
@@ -648,6 +716,32 @@ load_function(run *r, const char *entry)
 	    entry));
 }
 
+/* The function says how much local memory a thread needs: at least the
+ * private array, or the compiled code did not keep it. */
+static int
+check_local(const run *r)
+{
+	int bytes = 0;
+	CUresult res;
+
+	res = cuFuncGetAttribute(&bytes, CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES,
+	    r->fn);
+	if (res != CUDA_SUCCESS)
+		return (cu_fail(r->name, "cuFuncGetAttribute", res));
+	if (bytes == 0 && P.launch_only) {
+		step(r->name, "local_size", "not-run", -1.0, "the image of this "
+		    "backend reports no local memory and runs no kernel "
+		    "(--launch-only): the size was not checked");
+		return (1);
+	}
+	if ((unsigned)bytes < PRIV_WORDS * PRIV_WORD_BYTES)
+		return (FAIL(r->name, "local_size", "the function reports %d "
+		    "bytes of local memory for each thread, the kernel needs "
+		    "%u", bytes, PRIV_WORDS * PRIV_WORD_BYTES));
+	return (PASS(r->name, "local_size", -1.0, "the function reports %d "
+	    "bytes of local memory for each thread", bytes));
+}
+
 static void
 run_cleanup(run *r)
 {
@@ -668,6 +762,7 @@ run_kernel(run *r, const char *entry, int is_float)
 	int ok;
 
 	ok = run_compiler(r->name, r->ptx) && load_function(r, entry) &&
+	    (!r->priv || check_local(r)) &&
 	    setup_buffers(r, is_float) && launch(r, is_float);
 	if (ok && P.launch_only) {
 		step(r->name, "verify", "not-run", -1.0, "this backend runs no "
@@ -679,7 +774,7 @@ run_kernel(run *r, const char *entry, int is_float)
 			ok = cu_fail(r->name, "cuMemcpyDtoH", res);
 		else
 			ok = is_float ? verify_saxpy(r, 1.5f, -0.25f) :
-			    verify_rev(r);
+			    r->priv ? verify_priv(r) : verify_rev(r);
 	}
 	run_cleanup(r);
 	return (ok);
@@ -1046,6 +1141,7 @@ main(int argc, char **argv)
 {
 	run saxpy = { .name = "saxpy" };
 	run rev = { .name = "revblock" };
+	run priv = { .name = "privarr", .priv = 1 };
 	CUcontext ctx = NULL;
 	int rc;
 
@@ -1054,7 +1150,9 @@ main(int argc, char **argv)
 	saxpy.ptx = ptx_for_target(saxpy_ptx, saxpy_text, sizeof(saxpy_text));
 	rev.ptx = ptx_for_target(revblock_ptx, revblock_text,
 	    sizeof(revblock_text));
-	if (saxpy.ptx == NULL || rev.ptx == NULL) {
+	priv.ptx = ptx_for_target(privarr_ptx, privarr_text,
+	    sizeof(privarr_text));
+	if (saxpy.ptx == NULL || rev.ptx == NULL || priv.ptx == NULL) {
 		fprintf(stderr, "cuda_launch_probe: the PTX has no target line\n");
 		return (2);
 	}
@@ -1067,6 +1165,7 @@ main(int argc, char **argv)
 	if (open_device(&ctx)) {
 		run_kernel(&saxpy, "saxpy", 1);
 		run_kernel(&rev, "revblock", 0);
+		run_kernel(&priv, "privarr", 0);
 		if (P.cudart)
 			cudart_run();
 		cuCtxDestroy(ctx);

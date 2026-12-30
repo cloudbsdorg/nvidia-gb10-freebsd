@@ -56,6 +56,9 @@ struct nvrm_bchan {
 	uint32_t	bound[8];	/* class bound on each subchannel */
 	uint64_t	pcas_qmd;	/* SEND_PCAS_A: the QMD address */
 	int		shared_win, local_win;	/* the compute windows are set */
+	/* the local memory area as the methods set it: its address and the
+	 * bytes of it for each TPC (0: none was set) */
+	uint64_t	lmem_va, lmem_tpc_bytes;
 	/* The engine's instruction cache, as the hardware has it: one program,
 	 * kept by its address.  A launch runs what the cache holds for the
 	 * address, which is not what the memory holds now unless the cache was
@@ -84,6 +87,10 @@ extern uint64_t nvrm_fake_chan_progress_count;
 
 void	nvrm_fake_chan_progress(void);
 void	nvrm_fake_chan_raise_fault(nvrm_bchan *b, uint32_t code);
+/* The local memory area the profile's own warps, SMs and TPCs need for a thread's
+ * bytes (0 when the profile gives one of them as 0). */
+int	nvrm_fake_chan_lmem_size(nvrm_bchan *b, uint32_t per_thread,
+	    nvrm_lmem_size *sz);
 int	nvrm_fake_chan_gpu_read(nvrm_bchan *b, uint64_t va, void *buf,
 	    size_t len);
 int	nvrm_fake_chan_gpu_write(nvrm_bchan *b, uint64_t va,

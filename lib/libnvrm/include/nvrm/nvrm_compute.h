@@ -37,6 +37,10 @@ typedef struct nvrm_compute_kernel nvrm_compute_kernel;
 #define NVRM_COMPUTE_CBUF_MAX	65536	/* and at most this */
 #define NVRM_COMPUTE_MAX_THREADS	1024	/* per block */
 #define NVRM_COMPUTE_MAX_SMEM	(99 * 1024)	/* shared memory per block */
+/* The local memory of a thread: at most 512 KiB (the CUDA C++ Programming
+ * Guide, Technical Specifications per Compute Capability: "Maximum amount of
+ * local memory per thread").  The fields of the QMD hold more. */
+#define NVRM_COMPUTE_MAX_LMEM	(512U * 1024)
 
 /* The local and shared windows for the 4 GiB shared-window layout.
  * With 16 MiB shared windows the excluded interval is [0xfe000000, 4 GiB).
@@ -63,9 +67,13 @@ typedef struct nvrm_compute_cbuf {
  * is, what the compiler said it needs, the shape of the grid and the
  * constant buffers it reads.  num_gprs, barriers and smem_bytes are the
  * values of the compiler's own shader info (NAK's nak_shader_info).
- * lmem_bytes is the shader's local memory per thread: this library does not
- * set the local memory area up yet, so a nonzero value is refused
- * (NVRM_E_NOTSUP).
+ * lmem_bytes is the shader's local memory per thread (the stack, the private
+ * arrays, the spills): the queue sets up its local memory area for it, one
+ * area for the queue sized by the most any launch of it has asked, from the
+ * device's own warps, SMs and TPCs, and grown (after the queue has run what it
+ * was given) when a kernel needs more.  More than NVRM_COMPUTE_MAX_LMEM is
+ * refused (NVRM_E_RANGE), and so is a device that reports no TPC count or an
+ * area the device's memory cannot hold (NVRM_E_NOMEM).
  */
 typedef struct nvrm_compute_desc {
 	uint32_t	size;		/* sizeof(nvrm_compute_desc); 0 means that */
@@ -74,7 +82,7 @@ typedef struct nvrm_compute_desc {
 	uint32_t	num_gprs;	/* registers per thread, 1 .. 255 */
 	uint32_t	barriers;	/* control barriers, 0 .. 16 */
 	uint32_t	smem_bytes;	/* shared memory per block, at most 99 KiB */
-	uint32_t	lmem_bytes;	/* must be 0 */
+	uint32_t	lmem_bytes;	/* per thread, at most NVRM_COMPUTE_MAX_LMEM */
 	uint32_t	block[3];	/* threads: x, y at most 1024, z at most 64,
 					   at most 1024 in all, none 0 */
 	uint32_t	grid[3];	/* blocks: x, y and z (y and z at most
@@ -99,7 +107,8 @@ typedef struct nvrm_compute_kernel_params {
 	size_t code_bytes;
 	uint32_t gprs;		/* registers per thread */
 	uint32_t shared_bytes;	/* static shared memory */
-	uint32_t local_bytes;	/* per-thread local memory */
+	uint32_t local_bytes;	/* per-thread local memory, at most
+				 * NVRM_COMPUTE_MAX_LMEM */
 	uint32_t param_bytes;	/* the size of the parameter buffer */
 	const void *const_data;	/* the constant data of the module, or NULL:
 				 * constant buffer 1 of every launch of the
@@ -121,7 +130,17 @@ typedef struct nvrm_compute_launch_params {
 				  * region, 0 when the module has none: the
 				  * library writes it at NVRM_CB0_MODDATA of
 				  * constant buffer 0 */
+	/* Local memory of each thread beyond the kernel's own (the stack
+	 * the caller asked for): added to the kernel's local_bytes, and the
+	 * sum is at most NVRM_COMPUTE_MAX_LMEM (NVRM_E_RANGE above).  An
+	 * older size of this structure (NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE)
+	 * has none. */
+	uint32_t stack_bytes;
+	uint32_t reserved;	/* zero */
 } nvrm_compute_launch_params;
+/* sizeof(nvrm_compute_launch_params) before stack_bytes. */
+#define NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE	\
+	offsetof(nvrm_compute_launch_params, stack_bytes)
 
 typedef struct nvrm_compute_info {
 	uint32_t	size;		/* sizeof(nvrm_compute_info); 0 means that */

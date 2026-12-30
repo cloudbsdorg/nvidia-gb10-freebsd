@@ -49,11 +49,10 @@ check_kernel_params(nvrm_compute *c, uint32_t kind,
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
 		    "shared_bytes %u is above %u",
 		    p->shared_bytes, NVRM_COMPUTE_MAX_SMEM));
-	if (p->local_bytes != 0)
-		return (nvrm_compute_cfail(c, NVRM_E_NOTSUP,
-		    "local_bytes %u: the library "
-		    "does not set up the local memory area yet",
-		    p->local_bytes));
+	if (p->local_bytes > NVRM_COMPUTE_MAX_LMEM)
+		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
+		    "local_bytes %u is above %u", p->local_bytes,
+		    NVRM_COMPUTE_MAX_LMEM));
 	if (p->param_bytes > NVRM_COMPUTE_PARAM_MAX)
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
 		    "param_bytes %u is above %u",
@@ -106,6 +105,7 @@ nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	    "");
 	k->gprs = p->gprs;
 	k->shared_bytes = p->shared_bytes;
+	k->local_bytes = p->local_bytes;
 	k->param_bytes = p->param_bytes;
 	/* the constant data follows the code and its padding, at the alignment
 	 * of a constant buffer; its size is padded to the buffer unit with

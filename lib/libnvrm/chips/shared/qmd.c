@@ -106,6 +106,10 @@ nvrm_cs_build(const nvrm_cs_class *row, uint32_t cls,
 	}
 	nvrm_qmd_set(q, l->registers, k->num_gprs);
 	nvrm_qmd_set(q, l->barriers, k->barriers);
+	/* the local memory of a thread, a multiple of 16 bytes (NAK qmd.rs
+	 * set_slm_size); the high size stays 0 */
+	nvrm_qmd_set(q, l->local_low, roundup2(k->lmem_bytes,
+	    NVRM_LMEM_ALIGN) >> l->local_shift);
 	set_shared(l, nvrm_cs_family(cls), k, q);
 	for (i = 0; i < k->ncbufs; i++)
 		set_cb(l, &k->cbufs[i], q);
@@ -117,7 +121,7 @@ nvrm_cs_build(const nvrm_cs_class *row, uint32_t cls,
  * of dwords. */
 unsigned
 nvrm_cs_launch_words(uint32_t cls, unsigned s, uint64_t qmd_va, unsigned flags,
-    uint32_t *w)
+    const nvrm_cs_lmem *lmem, uint32_t *w)
 {
 	const nvrm_cs_class *row = nvrm_cs_class_find(cls);
 	unsigned n = 0;
@@ -133,6 +137,22 @@ nvrm_cs_launch_words(uint32_t cls, unsigned s, uint64_t qmd_va, unsigned flags,
 	    NVRM_MTHD_OP_INC);
 	w[n++] = (uint32_t)(row->local_window >> NVRM_WORD_BITS);
 	w[n++] = (uint32_t)row->local_window;
+	/* the local memory area of the queue: where it is, and the bytes of it
+	 * for each TPC (NVK nvk_queue.c nvk_queue_slm_state_update; the
+	 * throttled pair of the classes before Volta is not here: the rows
+	 * start at Turing) */
+	if (lmem != NULL && lmem->va != 0) {
+		w[n++] = nvrm_method_header(s, NVRM_CMTHD_LOCAL_MEMORY_A, 2,
+		    NVRM_MTHD_OP_INC);
+		w[n++] = (uint32_t)(lmem->va >> NVRM_WORD_BITS);
+		w[n++] = (uint32_t)lmem->va;
+		w[n++] = nvrm_method_header(s,
+		    NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_A, 3,
+		    NVRM_MTHD_OP_INC);
+		w[n++] = (uint32_t)(lmem->bytes_per_tpc >> NVRM_WORD_BITS);
+		w[n++] = (uint32_t)lmem->bytes_per_tpc;
+		w[n++] = row->lmem_max_sm;
+	}
 	/* The caches of the shader cores are keyed by address, not by what the
 	 * memory holds.  Code written where other code ran (a kernel destroyed,
 	 * another made at its address) is not what they serve until the

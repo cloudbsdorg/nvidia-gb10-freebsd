@@ -75,7 +75,7 @@
 #define FAKE_KIB(n)	((uint64_t)(n) * 1024)
 #define FAKE_MIB(n)	(FAKE_KIB(n) * 1024)
 /* The longest part of an unknown profile name the refusal repeats. */
-#define PROFILE_NAME_ECHO_MAX	32
+#define PROFILE_NAME_ECHO_MAX	8
 /* A GPU id of the fake backend: the index is above, the profile below. */
 #define FAKE_GPU_ID_INDEX_SHIFT	8
 #define FAKE_GPU_ID_PROFILE_MASK	0xffU

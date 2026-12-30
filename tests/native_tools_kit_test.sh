@@ -877,7 +877,9 @@ PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads (0.2 ms)
 PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)
 PASS revblock launch: cuLaunchKernel accepted 4096 blocks of 256 threads (0.2 ms)
 PASS revblock verify: all 1048576 elements are their block reversed through shared memory
-SUMMARY: 6 passed, 0 failed, 0 not run (device NVIDIA GeForce RTX 5060 Ti)'
+PASS privarr launch: cuLaunchKernel accepted 4096 blocks of 256 threads (0.2 ms)
+PASS privarr verify: all 1048576 threads read back the 1024-byte private array they wrote
+SUMMARY: 8 passed, 0 failed, 0 not run (device NVIDIA GeForce RTX 5060 Ti)'
 	clcase() {	# clcase <name> <probe exit> <trace status> <delta status> <probe output> [execs]
 		rm -rf "$T/cl-$1"; mkdir -p "$T/cl-$1"
 		printf '%s\n' "$5" > "$T/cl-$1/cuda-native-launch.out"
@@ -918,6 +920,9 @@ NOTRUN revblock verify: this backend runs no kernel (--launch-only): the launch 
 	clcase noverify 0 0 0 'PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads
 PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)'
 	clwant noverify fail 'no PASS line for the check of the data of revblock' "a probe that never checked the second kernel is a fail"
+	clcase nopriv 0 0 0 'PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)
+PASS revblock verify: all 1048576 elements are their block reversed through shared memory'
+	clwant nopriv fail 'no PASS line for the check of the data of privarr' "a probe that never checked the local memory kernel is a fail"
 	clcase nopass 0 0 0 ''
 	clwant nopass fail 'no PASS line at all' "an empty probe output is a fail"
 	clcase trace 0 1 0 "$PROBE_OK"

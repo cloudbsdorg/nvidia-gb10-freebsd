@@ -110,5 +110,8 @@ int	nvrm_compute_cfail(nvrm_compute *c, int rc, const char *fmt, ...);
 int	nvrm_compute_cpass_locked(nvrm_compute *c, int rc);
 int	nvrm_compute_cpass(nvrm_compute *c, int rc);
 void	nvrm_compute_kernel_release(nvrm_compute_kernel *k);
+/* The local memory area of a queue (nvrm_compute_lmem.c). */
+int	nvrm_compute_lmem_ensure(nvrm_compute *c, uint32_t per_thread);
+void	nvrm_compute_lmem_free(nvrm_compute *c);
 
 #endif

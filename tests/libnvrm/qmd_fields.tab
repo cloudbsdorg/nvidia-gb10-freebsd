@@ -48,6 +48,8 @@ f tu threads2 CTA_THREAD_DIMENSION2 639 624 0
 f tu registers REGISTER_COUNT_V 656 648 0
 f tu barriers BARRIER_COUNT 959 955 0
 f tu shared SHARED_MEMORY_SIZE 561 544 0
+f tu local_low SHADER_LOCAL_MEMORY_LOW_SIZE 951 928 0
+f tu local_high SHADER_LOCAL_MEMORY_HIGH_SIZE 983 960 0
 f tu min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 568 562 0
 f tu max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 575 569 0
 f tu target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 663 657 0
@@ -74,6 +76,8 @@ f ga-ad threads2 CTA_THREAD_DIMENSION2 639 624 0
 f ga-ad registers REGISTER_COUNT_V 656 648 0
 f ga-ad barriers BARRIER_COUNT 767 763 0
 f ga-ad shared SHARED_MEMORY_SIZE 561 544 0
+f ga-ad local_low SHADER_LOCAL_MEMORY_LOW_SIZE 759 736 0
+f ga-ad local_high SHADER_LOCAL_MEMORY_HIGH_SIZE 1623 1600 0
 f ga-ad min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 567 562 0
 f ga-ad max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 574 569 0
 f ga-ad target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 662 657 0
@@ -97,6 +101,8 @@ f gh threads2 CTA_THREAD_DIMENSION2 1199 1184 0
 f gh registers REGISTER_COUNT 1208 1200 0
 f gh barriers BARRIER_COUNT 1215 1211 0
 f gh shared SHARED_MEMORY_SIZE 601 584 0
+f gh local_low SHADER_LOCAL_MEMORY_LOW_SIZE 535 512 0
+f gh local_high SHADER_LOCAL_MEMORY_HIGH_SIZE 567 544 0
 f gh min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 613 608 0
 f gh max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 619 614 0
 f gh target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 625 620 0
@@ -121,6 +127,8 @@ f bw threads2 CTA_THREAD_DIMENSION2 1127 1120 0
 f bw registers REGISTER_COUNT 1136 1128 0
 f bw barriers BARRIER_COUNT 1141 1137 0
 f bw shared SHARED_MEMORY_SIZE_SHIFTED7 1162 1152 0
+f bw local_low SHADER_LOCAL_MEMORY_LOW_SIZE_SHIFTED4 1199 1184 0
+f bw local_high SHADER_LOCAL_MEMORY_HIGH_SIZE_SHIFTED4 1215 1200 0
 f bw min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 1168 1163 0
 f bw max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 1174 1169 0
 f bw target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 1180 1175 0
@@ -152,4 +160,4 @@ unproven gh type group: the header of QMD 4.0 has QMD_TYPE (25:23, 0 is QUEUE, 2
 unproven bw group: QMD_GROUP_ID is written as 0x1f; the header names no value for it
 unproven all sm config: the value the library writes into MIN, MAX and TARGET_SM_CONFIG_SHARED_MEM_SIZE (the size in 4 KiB units plus one, and the choice of the target for the blocks that fit) is not in any header; the headers give the width of the fields only
 unproven all shared size: the unit of SHARED_MEMORY_SIZE (bytes in 2.2, 3.0 and 4.0, units of 128 bytes in 5.0 as the SHIFTED7 name says) is stated by the field name in 5.0 and by nothing in the others
-unproven all fields the library never writes: the SHADER_LOCAL_MEMORY sizes, QMD_GROUP_ID (2.2, 3.0), SHARED_ALLOCATION_ENABLE (3.0), the cache invalidate bits, DEPENDENT_QMD and RELEASE fields; a launch of a kernel that uses local memory is refused by the core, the others are left at zero
+unproven all fields the library never writes: QMD_GROUP_ID (2.2, 3.0), SHARED_ALLOCATION_ENABLE (3.0), the cache invalidate bits, DEPENDENT_QMD and RELEASE fields; the call-return stack size (2.2) is left at zero (the compiler makes no call that needs a stack), the others are left at zero

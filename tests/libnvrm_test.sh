@@ -652,7 +652,7 @@ expect_rc "RM memory backend and RM channel backend: 100% line and branch covera
 }
 part rm_memory_coverage
 channel_coverage() {
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw managed.*.profraw && llvm-cov export -object ./chip_test -object ./managed_test -object ./chan_test -object ./compute_test -instr-profile=chan.profdata 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_cs.c qmd.c "$L/chips/shared")
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw managed.*.profraw && llvm-cov export -object ./chip_test -object ./managed_test -object ./chan_test -object ./compute_test -instr-profile=chan.profdata 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_compute_lmem.c nvrm_cs.c qmd.c "$L/chips/shared")
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
 }

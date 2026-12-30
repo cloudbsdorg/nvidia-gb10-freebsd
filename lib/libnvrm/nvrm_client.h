@@ -129,6 +129,9 @@ struct nvrm_client {
 	nvrm_va		*low;		/* the low window (NULL: none) */
 	uint64_t	low_base, low_end;
 	uint32_t	va_class[NVRM_VA_CLASSES];	/* host, compute, copy */
+	/* what the local memory area is sized from (the device's own, 0 when it
+	 * reports none): the TPCs and the SMs of a TPC */
+	uint32_t	tpc_count, mp_per_tpc;
 	nvrm_reserve	*reserves;
 	nvrm_gmap	*gmaps;
 	nvrm_mem	*mems;

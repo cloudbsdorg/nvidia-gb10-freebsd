@@ -6,7 +6,7 @@
  * shaped like parts we have seen, with synthetic values; they are not
  * measurements.  They are test data: this file is linked into the test builds
  * of libnvrm and of its tools (make NVRM_FAKE_FIXTURES=<this file>) and into
- * no installed library.  The profiles are discrete, unified, untabled,
+ * no installed library.  The profiles are discrete, ga106m, unified, untabled,
  * unknown, gb100, sparse and altra; the altra profile is meant to run with
  * NVRM_FAKE_HOST=arm64.  The list is checked against the room of the
  * message about an unknown name (NVRM_FAKE_PROFILES_MAX) at build time.
@@ -15,6 +15,15 @@
 
 #include "nvrm_fake_priv.h"
 
+
+/* The classes of the RTX 3060 Laptop GPU (GA106M) the library and its tests ask
+ * for, taken from the 120 the card listed at the test boot of 2026-12-29
+ * (nvrm-info, RM 580.178.04): the device and the
+ * subdevice, the channel class, compute, 3D, copy, 2D and inline-to-memory
+ * classes of the family, and the usermode classes of it and the ones before. */
+static const uint32_t classes_ga106m[] = {
+    0x2080, 0xa140, 0x80, 0xc361, 0xc797, 0xc56f, 0xc7c0, 0xc7b5,
+    0xc561, 0x902d, 0xc461 };
 
 /* The classes of a GB20x part: the channel, the compute, the 3D and the
  * copy class, the 2D class, the inline-to-memory class and the video
@@ -136,6 +145,53 @@ static const fake_profile profiles[] = {
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
 		.mon = mon_full,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
+	},
+	{
+		/*
+		 * GA106M, the GeForce RTX 3060 Laptop GPU: MEASURED.  Every value
+		 * below is what nvrm-info printed on the card at the test boot of
+		 * 2026-12-29 (RM 580.178.04) unless it is said synthetic: PCI
+		 * 10de:2520, subsystem 1028:0a5d, revision a1; architecture 0x170,
+		 * implementation 6; 3 GPCs, 15 TPCs, 2 SMs for each TPC = 30 SMs;
+		 * 6 GiB of video memory (6442450944) of which 6086262784 free,
+		 * BAR1 8 GiB; the largest page the RM reports 512 MiB (the family row
+		 * offers 4 KiB, 64 KiB and 2 MiB); 48 warps; the zcull alignment and
+		 * header sizes; the vbios and the device name; the classes (the ones the
+		 * library asks for, of the 120 the card listed: classes_ga106m); the VA space 0x100000 to 0x1fffffff00000 (49 bits).
+		 * Synthetic: the UUID (the card's own is not kept), the monitor, the
+		 * heap/free pair other than the one measured, the tpc masks (counts
+		 * measured, bit positions made up).  No numa node and no wc report,
+		 * as the card said.
+		 */
+		.name = "ga106m",
+		.va_bits = 49,
+		.val = {
+			PCI(0, 1, 0, 0x10de, 0x2520, 0x1028, 0x0a5d, 0xa1),
+			[NVRM_P_ARCHITECTURE] = 0x170,
+			[NVRM_P_IMPLEMENTATION] = 6,
+			[NVRM_P_SM_VERSION] = 0x0806,
+			[NVRM_P_SM_PER_TPC] = 2,
+			[NVRM_P_GPC_MASK] = 0x7,
+			[NVRM_P_VRAM_KB] = 6442450944ULL / 1024,
+			[NVRM_P_BAR1_KB] = 8589934592ULL / 1024,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_MIB(512),
+			[NVRM_P_MAX_WARPS_PER_MP] = 48,
+			[NVRM_P_VRAM_HEAP] = 6086262784ULL / 1024,
+			[NVRM_P_VRAM_FREE] = 6086262784ULL / 1024,
+			[NVRM_P_CAP_DISPLAY] = 1,
+		},
+		.tpc_mask = { 0x1f, 0x1f, 0x1f },
+		.fail = { [NVRM_P_NUMA_NODE] = NVRM_R_NO_NUMA,
+		    [NVRM_P_CAP_OS_DEVICE_WC] = NVRM_R_OS_NOT_REPORTED },
+		.uuid = "GPU-00000000-0000-4000-8000-0000000000e4",
+		.vbios = "94.06.19.00.68",
+		.gsp_firmware = "580.178.04",
+		.device_name = "NVIDIA GeForce RTX 3060 Laptop GPU",
+		.classes = classes_ga106m,
+		.nclasses = sizeof(classes_ga106m) / sizeof(classes_ga106m[0]),
+		.mon = mon_full,
+		.zcull = { 240, 32, 5120, 96, 224, 1344 },
 		.atom_size = 64,
 	},
 	{

@@ -27,7 +27,7 @@ and launched through
 .Xr libcuda 3 ,
 and every element it wrote is checked.
 .Pp
-Two kernels run.
+Three kernels run.
 .Sy saxpy
 writes
 .Li out[i] = a * in[i] + b
@@ -37,6 +37,20 @@ over one million floats, and the result is compared bit for bit with
 reverses each block of 256 integers through shared memory, around a
 .Li bar.sync
 barrier, and every element is compared with the one it must hold.
+.Sy privarr
+gives every thread a private array of 1 KiB in local memory, fills it with a
+pattern of the thread's own (the value it read plus the index), waits at a
+.Li bar.sync
+barrier and sums the array back.
+The grid fills every SM, so two threads that share a local address read each
+other's words and the sum is wrong.
+The step
+.Sy local_size
+requires the function to report at least 1 KiB of local memory for each thread
+.Pq Dv CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES ;
+on a backend that runs no kernel
+.Pq Fl Fl launch-only
+a function that reports none is not run.
 .Pp
 Each kernel is compiled first by the compiler named by
 .Fl Fl compiler
