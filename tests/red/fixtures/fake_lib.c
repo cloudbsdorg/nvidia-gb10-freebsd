@@ -7,8 +7,6 @@
  * does it wrong (it reports success and reads back nothing) and one that
  * answers not-supported.
  */
-#include <stdarg.h>
-
 static long stored;
 
 int
@@ -67,20 +65,13 @@ fakeStrLen(const char *text, long *out)
 	return (0);
 }
 
-/* many arguments (twelve in all, the callee reads them as a variable list): the
- * eleven numbers after the output are summed */
-enum { SUM_REST = 10 };
+/* many arguments: the first eleven numbers after the output are summed */
+/* #lizard forgives -- this function exists to be called with twelve arguments: the engine's call of a wide entry point is what the fixture shows */
 int
-fakeSum12(long *out, long first, ...)
+fakeSum12(long *out, long a, long b, long c, long d, long e, long f, long g,
+    long h, long i, long j, long k)
 {
-	va_list rest;
-	long sum = first;
-
-	va_start(rest, first);
-	for (int n = 0; n < SUM_REST; n++)
-		sum += va_arg(rest, long);
-	va_end(rest);
-	*out = sum;
+	*out = a + b + c + d + e + f + g + h + i + j + k;
 	return (0);
 }
 

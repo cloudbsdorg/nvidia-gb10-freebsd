@@ -134,6 +134,15 @@ fi
 t=$(table many "m-1 | fakeSum12 | symbol-absent | s | twelve arguments reach the function | fakeSum12(&x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)==OK; x==66")
 check "a call with twelve arguments reaches the function" 1 "now-passes m-1" "$t"
 
+# the function of the fixture has its twelve fixed parameters, not a variable list: the engine's call of a wide entry
+# point and the call of a function with a variable list are two different paths
+if awk '/^fakeSum12\(/ { inside = 1 } inside { text = text $0 } /^}/ { inside = 0 }
+    END { n = gsub(/long /, "long ", text); exit !(n == 12 && text !~ /\.\.\./) }' "$HERE/fixtures/fake_lib.c"; then
+	ok "fakeSum12 of the fixture has twelve fixed parameters"
+else
+	bad "fakeSum12 of the fixture has twelve fixed parameters"
+fi
+
 t=$(table many2 "m-2 | fakeSum12 | symbol-absent | s | twenty-one arguments are refused | fakeSum12(&x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)==OK; x==66")
 check "a call with twenty-one arguments is an error" 2 "error" "$t"
 
