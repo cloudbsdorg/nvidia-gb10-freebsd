@@ -37,12 +37,24 @@ enum nvrm_class_slot {
 	NVRM_RM_CLS__COUNT
 };
 
-/* One row of the chip family table.  Rows are keyed by the pair (cls_gpfifo,
- * cls_compute); a zero class means the family has no such class. */
+struct nvrm_chip;
+
+/* One row of the chip family table.  A row belongs to one architecture (the
+ * chip directory it is in) and either names the implementations it is for
+ * (impls, ended by UINT64_MAX) or is the default row of the architecture, for
+ * every implementation no other row names.  The classes of a device are the
+ * ones of the row its (architecture, implementation) resolves to; a zero
+ * class means the family has no such class. */
 typedef struct nvrm_family {
 	const char	*name;
 	uint32_t	cls_gpfifo, cls_compute, cls_eng3d, cls_copy;
 	uint32_t	cls_eng2d, cls_m2mf, cls_vdec;
+	uint32_t	cls_i2m;	/* the inline-to-memory class */
+	uint32_t	cls_usermode;	/* the usermode object's class */
+	const uint64_t	*impls;		/* NULL: the default row */
+	/* Set by the registry in the rows it lists, never by a chip: */
+	uint64_t	architecture;
+	const struct nvrm_chip *chip;
 	/* The thread blocks a multiprocessor may hold, and the shared
 	 * memory a work group may use and a multiprocessor may be given
 	 * (in bytes). */
@@ -81,9 +93,6 @@ typedef struct nvrm_chip {
 	const nvrm_compute_row	*compute;
 	unsigned		ncompute;
 	nvrm_chipset_arch	chipset;	/* count 0: none */
-	/* The class this family binds in each slot of a channel, 0 for none. */
-	uint32_t		chan_class[NVRM_RM_CLS__COUNT];
-	uint32_t		usermode_class;	/* 0: none */
 	const struct nvrm_cs_class *cs;	/* the launch row of its compute
 					 * classes, or NULL */
 } nvrm_chip;
@@ -103,14 +112,26 @@ const char *nvrm_chipset_name_for(uint64_t architecture,
  * capability rows know, two numbers per pair (the test walks them). */
 unsigned nvrm_chipset_pairs(uint64_t *pairs, unsigned max);
 unsigned nvrm_compute_pairs(uint64_t *pairs, unsigned max);
-/* The class a channel binds in a slot: the first chip's class for it that
- * the device lists, or 0 when it lists none. */
-uint32_t nvrm_chip_chan_class(unsigned slot, const uint32_t *classes,
-	    unsigned nclasses);
-/* The class of the usermode object: the first chip's class for it that the
- * device lists (the one NVIDIA's own code allocates for the family), or 0
- * when it lists none.  Never a class of a chip the device is not. */
-uint32_t nvrm_chip_usermode_class(const uint32_t *classes, unsigned nclasses);
+/* The one row a device is: its architecture picks the chip, its
+ * implementation the row of that chip (the row that names it, else the
+ * default row of the architecture).  Nothing else decides: not the order of
+ * the registry, not the classes the device lists, not the board or the PCI
+ * subsystem.  NULL for an architecture no chip names. */
+const nvrm_family *nvrm_chip_find(uint64_t architecture,
+	    uint64_t implementation);
+/* The same row, checked against the class list the device reports: every
+ * class the row requires (the GPFIFO, compute and copy classes and the
+ * usermode class) must be named by the row and listed by the device.  NVRM_OK
+ * and a copy of the row (the caller keeps it: the registry's own rows may be
+ * rebuilt); or NVRM_E_NOTSUP with the reason in err, naming the architecture
+ * or the class and the chip. */
+int	nvrm_chip_resolve(uint64_t architecture, uint64_t implementation,
+	    const uint32_t *classes, unsigned nclasses,
+	    nvrm_family *row, char *err, size_t errlen);
+/* The class a channel binds in a slot of the row, or 0 when the row has none
+ * or the device does not list it (a slot the row does not require). */
+uint32_t nvrm_family_slot_class(const nvrm_family *row, unsigned slot,
+	    const uint32_t *classes, unsigned nclasses);
 /* The chips, newest first. */
 const nvrm_chip *const *nvrm_chip_list(unsigned *count);
 /* Add a made-up chip as the newest; refused (-1) when the registry is full. */

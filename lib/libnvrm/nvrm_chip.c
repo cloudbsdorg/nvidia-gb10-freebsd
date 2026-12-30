@@ -10,8 +10,11 @@
  * options and never decide support.  No decorator goes in without a real
  * board that needs it, so the table is empty today.
  */
+#include <sys/param.h>
+
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "nvrm_internal.h"
@@ -38,6 +41,18 @@ static nvrm_family family_rows[NVRM_CHIP_FAMILIES_MAX];
 static unsigned nfamily_rows;
 static bool dirty = true;
 
+/* The architecture a chip is: the one its chipset names group, else the one
+ * of its first compute row; 0 when it names none. */
+static uint64_t
+chip_architecture(const nvrm_chip *chip)
+{
+	if (chip->chipset.count != 0)
+		return (chip->chipset.architecture);
+	if (chip->ncompute != 0)
+		return (chip->compute[0].architecture);
+	return (0);
+}
+
 /* The list: the made-up chips (newest first), then the built-in ones.  Called
  * with the lock held. */
 static void
@@ -57,8 +72,13 @@ chips_build(void)
 	nfamily_rows = 0;
 	for (i = 0; i < nchips; i++)
 		for (f = 0; f < chips[i]->nfamilies &&
-		    nfamily_rows < NVRM_CHIP_FAMILIES_MAX; f++)
-			family_rows[nfamily_rows++] = chips[i]->families[f];
+		    nfamily_rows < NVRM_CHIP_FAMILIES_MAX; f++) {
+			family_rows[nfamily_rows] = chips[i]->families[f];
+			family_rows[nfamily_rows].chip = chips[i];
+			family_rows[nfamily_rows].architecture =
+			    chip_architecture(chips[i]);
+			nfamily_rows++;
+		}
 	dirty = false;
 }
 
@@ -72,6 +92,34 @@ nvrm_chip_list(unsigned *count)
 	return (chips);
 }
 
+/* Do the rows of the chip leave a choice?  A second default row, or an
+ * implementation two rows name. */
+static int
+rows_ambiguous(const nvrm_chip *chip)
+{
+	unsigned a, b, i, k;
+	int defaults = 0;
+
+	for (a = 0; a < chip->nfamilies; a++) {
+		if (chip->families[a].impls == NULL) {
+			if (++defaults > 1)
+				return (1);
+			continue;
+		}
+		for (b = a + 1; b < chip->nfamilies; b++) {
+			if (chip->families[b].impls == NULL)
+				continue;
+			for (i = 0; chip->families[a].impls[i] != UINT64_MAX; i++)
+				for (k = 0; chip->families[b].impls[k] !=
+				    UINT64_MAX; k++)
+					if (chip->families[a].impls[i] ==
+					    chip->families[b].impls[k])
+						return (1);
+		}
+	}
+	return (0);
+}
+
 /*
  * A chip is refused (-1) when it is NULL, when a row array is missing for its
  * count, when it names a chipset architecture another chip already names (the
@@ -79,10 +127,29 @@ nvrm_chip_list(unsigned *count)
  * not fit: the chips, or the family rows of all of them, are bounded.
  * Time: O(chips).  Space: O(1).
  */
+/* Does the registry, as it is, refuse the chip?  Called with the lock held.
+ * Full; a chip of an architecture one already is (the lookups take one chip
+ * for an architecture, and the registry order never decides); rows that leave
+ * a choice. */
+static int
+registration_refused(const nvrm_chip *chip)
+{
+	uint64_t arch = chip_architecture(chip);
+	unsigned i;
+
+	/* nfamily_rows is at most the bound, so the subtraction cannot wrap */
+	if (nchips >= NVRM_CHIP_MAX ||
+	    chip->nfamilies > NVRM_CHIP_FAMILIES_MAX - nfamily_rows)
+		return (1);
+	for (i = 0; arch != 0 && i < nchips; i++)
+		if (arch == chip_architecture(chips[i]))
+			return (1);
+	return (rows_ambiguous(chip));
+}
+
 int
 nvrm_chip_register(const nvrm_chip *chip)
 {
-	unsigned i;
 	int rc = 0;
 
 	if (chip == NULL || (chip->nfamilies != 0 && chip->families == NULL) ||
@@ -91,15 +158,9 @@ nvrm_chip_register(const nvrm_chip *chip)
 		return (-1);
 	(void)pthread_mutex_lock(&chip_lock);
 	chips_build();
-	/* nfamily_rows is at most the bound, so the subtraction cannot wrap */
-	if (nchips >= NVRM_CHIP_MAX ||
-	    chip->nfamilies > NVRM_CHIP_FAMILIES_MAX - nfamily_rows)
+	if (registration_refused(chip))
 		rc = -1;
-	for (i = 0; rc == 0 && i < nchips; i++)
-		if (chip->chipset.count != 0 && chips[i]->chipset.count != 0 &&
-		    chips[i]->chipset.architecture == chip->chipset.architecture)
-			rc = -1;
-	if (rc == 0) {
+	else {
 		extras[nextras++] = chip;
 		dirty = true;
 	}
@@ -233,42 +294,102 @@ nvrm_compute_pairs(uint64_t *pairs, unsigned max)
 	return (count);
 }
 
-uint32_t
-nvrm_chip_chan_class(unsigned slot, const uint32_t *classes, unsigned nclasses)
+const nvrm_family *
+nvrm_chip_find(uint64_t architecture, uint64_t implementation)
 {
-	const nvrm_chip *const *list;
-	unsigned c, j, n;
+	unsigned n;
+	const nvrm_family *rows = nvrm_family_rows(&n);
 
-	list = nvrm_chip_list(&n);
-	for (c = 0; c < n; c++) {
-		uint32_t cls = list[c]->chan_class[slot];
+	if (architecture == 0)
+		return (NULL);	/* zero is no architecture, not a matchable one */
+	return (nvrm_family_match(rows, n, architecture, implementation));
+}
 
-		if (cls == 0)
-			continue;
-		for (j = 0; j < nclasses; j++)
-			if (classes[j] == cls)
-				return (cls);
+/* The classes a row requires of a device, in the order they are checked:
+ * those the channel cannot be made without.  The other slots are bound when
+ * the device lists them. */
+static const unsigned required_slots[] = { NVRM_RM_CLS_GPFIFO,
+    NVRM_RM_CLS_COMPUTE, NVRM_RM_CLS_COPY };
+
+static uint32_t
+row_slot(const nvrm_family *row, unsigned slot)
+{
+	switch (slot) {
+	case NVRM_RM_CLS_3D:
+		return (row->cls_eng3d);
+	case NVRM_RM_CLS_COMPUTE:
+		return (row->cls_compute);
+	case NVRM_RM_CLS_I2M:
+		return (row->cls_i2m);
+	case NVRM_RM_CLS_2D:
+		return (row->cls_eng2d);
+	case NVRM_RM_CLS_COPY:
+		return (row->cls_copy);
+	case NVRM_RM_CLS_GPFIFO:
+		return (row->cls_gpfifo);
+	default:
+		return (0);
 	}
+}
+
+static int
+class_in(const uint32_t *classes, unsigned nclasses, uint32_t cls)
+{
+	unsigned j;
+
+	for (j = 0; j < nclasses; j++)
+		if (classes[j] == cls)
+			return (1);
 	return (0);
 }
 
 uint32_t
-nvrm_chip_usermode_class(const uint32_t *classes, unsigned nclasses)
+nvrm_family_slot_class(const nvrm_family *row, unsigned slot,
+    const uint32_t *classes, unsigned nclasses)
 {
-	const nvrm_chip *const *list;
-	unsigned c, j, n;
+	uint32_t cls = row_slot(row, slot);
 
-	list = nvrm_chip_list(&n);
-	for (c = 0; c < n; c++) {
-		uint32_t cls = list[c]->usermode_class;
+	return (cls != 0 && class_in(classes, nclasses, cls) ? cls : 0);
+}
 
-		if (cls == 0)
-			continue;
-		for (j = 0; j < nclasses; j++)
-			if (classes[j] == cls)
-				return (cls);
+int
+nvrm_chip_resolve(uint64_t architecture, uint64_t implementation,
+    const uint32_t *classes, unsigned nclasses, nvrm_family *row,
+    char *err, size_t errlen)
+{
+	const nvrm_family *f = nvrm_chip_find(architecture, implementation);
+	unsigned slot;
+	uint32_t cls;
+
+	if (f == NULL) {
+		snprintf(err, errlen, "architecture 0x%jx (implementation "
+		    "0x%jx) is one no chip of this library names",
+		    (uintmax_t)architecture, (uintmax_t)implementation);
+		return (NVRM_E_NOTSUP);
 	}
-	return (0);
+	/* a class the row requires and does not have is as much a refusal as
+	 * one the device does not list: nothing is bound with class 0 */
+	for (slot = 0; slot < nitems(required_slots) + 1; slot++) {
+		cls = slot < nitems(required_slots) ?
+		    row_slot(f, required_slots[slot]) : f->cls_usermode;
+		if (cls == 0)
+			goto none;
+		if (!class_in(classes, nclasses, cls))
+			goto missing;
+	}
+	*row = *f;
+	return (NVRM_OK);
+none:
+	snprintf(err, errlen, "the %s row of chip %s names no class for a "
+	    "slot a channel cannot be made without (architecture 0x%jx)",
+	    f->name, f->chip->dir, (uintmax_t)architecture);
+	return (NVRM_E_NOTSUP);
+missing:
+	snprintf(err, errlen, "the device does not list class 0x%04x, which "
+	    "the %s row of chip %s requires (architecture 0x%jx, "
+	    "implementation 0x%jx)", cls, f->name, f->chip->dir,
+	    (uintmax_t)architecture, (uintmax_t)implementation);
+	return (NVRM_E_NOTSUP);
 }
 
 /* No board needs a decorator yet; the terminator keeps the table non-empty. */

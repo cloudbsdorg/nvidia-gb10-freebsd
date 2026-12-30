@@ -5,6 +5,59 @@
  * core_test_model_cases.h - 5 test cases: model_ad10x, model_engine, model_injections, ... of core_test.  Included by core_test.c, in order; not a file of its own.
  */
 
+/* The device is its architecture and implementation, as the RM reports them:
+ * an AD10x one is made of the fake by saying so. */
+static void
+inject_ad10x_identity(void)
+{
+	nvrm_fake_inject_value(NVRM_P_ARCHITECTURE,
+	    NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_AD100);
+	nvrm_fake_inject_value(NVRM_P_IMPLEMENTATION,
+	    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_AD102);
+}
+
+/* The board maker and the PCI subsystem never decide support: two devices
+ * that differ only in them are the same family with the same classes and
+ * limits. */
+static void
+test_board_does_not_decide(void)
+{
+	nvrm_ctx *ctx;
+	const nvrm_device_info *i;
+	nvrm_device_info first;
+	static const struct { uint64_t vendor, device, revision; } boards[] = {
+		{ 0x1028, 0x0a5d, 0xa1 }, { 0x1462, 0x5351, 0x01 },
+		{ 0xffff, 0xffff, 0xff }, { 0, 0, 0 },
+	};
+	unsigned b;
+
+	reset_env();
+	ctx = must_enum("discrete");
+	first = *info_of(ctx, 0);
+	nvrm_close(ctx);
+	CHECK(NVRM_HAVE(first.family));
+	for (b = 0; b < sizeof(boards) / sizeof(boards[0]); b++) {
+		reset_env();
+		nvrm_fake_inject_value(NVRM_P_PCI_SUBSYSTEM_VENDOR,
+		    boards[b].vendor);
+		nvrm_fake_inject_value(NVRM_P_PCI_SUBSYSTEM_DEVICE,
+		    boards[b].device);
+		nvrm_fake_inject_value(NVRM_P_PCI_REVISION, boards[b].revision);
+		ctx = must_enum("discrete");
+		i = info_of(ctx, 0);
+		CHECK_STR(i->family.value, first.family.value);
+		CHECK_EQ(i->cls_gpfifo.value, first.cls_gpfifo.value);
+		CHECK_EQ(i->cls_compute.value, first.cls_compute.value);
+		CHECK_EQ(i->cls_copy.value, first.cls_copy.value);
+		CHECK_EQ(i->cls_eng3d.value, first.cls_eng3d.value);
+		CHECK_EQ(i->max_blocks_per_mp.value,
+		    first.max_blocks_per_mp.value);
+		CHECK_EQ(i->max_smem_per_wg.value, first.max_smem_per_wg.value);
+		CHECK_EQ(i->sm_smem_sizes.count, first.sm_smem_sizes.count);
+		nvrm_close(ctx);
+	}
+}
+
 /* The AD10x row and the families that have no class of a kind. */
 static void
 test_model_ad10x(void)
@@ -18,6 +71,7 @@ test_model_ad10x(void)
 	 * so the family reports it available, from the table */
 	reset_env();
 	nvrm_fake_inject_classes(ad10x, 4);
+	inject_ad10x_identity();
 	ctx = must_enum("discrete");
 	i = info_of(ctx, 0);
 	CHECK_STR(i->family.value, "AD10x");
@@ -30,6 +84,7 @@ test_model_ad10x(void)
 	 * "the family has none" (that statement would be false) */
 	reset_env();
 	nvrm_fake_inject_classes(ad10x_nocopy, 3);
+	inject_ad10x_identity();
 	ctx = must_enum("discrete");
 	i = info_of(ctx, 0);
 	CHECK_STR(i->family.value, "AD10x");
@@ -39,8 +94,8 @@ test_model_ad10x(void)
 	/* a table row with no class of a kind: the table says so */
 	{
 		static const nvrm_family row[] = {
-			{ .name = "row", .cls_gpfifo = 1, .cls_compute = 2,
-			    .cls_eng3d = 3 },
+			{ .name = "row", .architecture = 1, .cls_gpfifo = 1,
+			    .cls_compute = 2, .cls_eng3d = 3 },
 		};
 		nvrm_device_info info;
 
@@ -50,6 +105,9 @@ test_model_ad10x(void)
 		info.classes.value[0] = 1;
 		info.classes.value[1] = 2;
 		info.classes.value[2] = 3;
+		info.architecture.reason = NVRM_R_NONE;
+		info.architecture.value = 1;
+		info.implementation.reason = NVRM_R_NONE;
 		nvrm_apply_family(&info, row, 1);
 		CHECK(!NVRM_HAVE(info.cls_copy));
 		CHECK_EQ(info.cls_copy.reason, NVRM_R_FAMILY_NO_CLASS);
@@ -279,6 +337,7 @@ test_model_injections(void)
 	nvrm_close(ctx);
 
 	test_model_ad10x();
+	test_board_does_not_decide();
 	reset_env();
 }
 

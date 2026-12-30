@@ -112,6 +112,11 @@ struct nvrm_bclient {
 	uint32_t	classes[NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE];
 	unsigned	nclasses;
 	int		have_classes;	/* the list was asked for already */
+	/* The one row of the chip data the device is: its architecture and
+	 * implementation, as the RM reports them, resolved once with the class
+	 * list: a copy, as the registry's own rows may be rebuilt. */
+	nvrm_family	row;
+	int		have_row;
 	uint64_t	progress;	/* the progress count of the client */
 	uint64_t	poll_ns;	/* the next sleep of the polling wait (0: spin first) */
 	uint64_t	poll_gen;	/* the progress count of the last look of the polling wait */
@@ -170,8 +175,8 @@ int	nvrm_rmm_unmap_handle(nvrm_bclient *c, NvHandle h, NvP64 cookie,
 int	nvrm_rmm_status_fail(char *err, size_t errlen, const char *what,
 	    NvU32 st);
 
-/* The class of a slot: the first of the chips' classes for it that the device
- * lists, or 0 when the device lists none of them. */
+/* The class of a slot, from the row the device resolves to: 0 when the row
+ * has none or the device does not list it. */
 uint32_t nvrm_rm_chan_class(const nvrm_bclient *c, unsigned slot);
 
 /* The class of the channel group (one per channel). */
@@ -182,6 +187,12 @@ uint32_t nvrm_rm_usermode_class(const nvrm_bclient *c);
 /* The polling schedule of one wait (nvrm_rm_chan.c): given the progress count read before the look, the sleep to take in ns, or 0
  * for the short spin; the next call doubles it up to NVRM_RM_POLL_CEILING_NS, and a changed count starts again from the spin. */
 uint64_t nvrm_rm_poll_step(nvrm_bclient *bc, uint64_t gen);
+
+/* The subdevice of the client, made when it has none. */
+int nvrm_rm_subdevice_ensure(nvrm_bclient *c, char *err, size_t errlen);
+/* Ask the RM for the architecture and the implementation of the device and
+ * resolve them, with the class list, to the one row of the chip data. */
+int nvrm_rm_chip_resolve(nvrm_bclient *c, char *err, size_t errlen);
 
 /* The client's own objects for the channel backend: a subdevice and the
  * usermode object under it. */

@@ -25,6 +25,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <ctrl/ctrl2080/ctrl2080mc.h>
+
 #include "nvrm_internal.h"
 #include "nvrm_fake.h"
 #include "nvrm_rm_sys.h"

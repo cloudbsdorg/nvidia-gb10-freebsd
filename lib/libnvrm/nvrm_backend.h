@@ -229,7 +229,7 @@ extern const nvrm_decorator nvrm_decorator_table[];
 /* Core steps, split so the tests drive each one (nvrm.c). */
 void	nvrm_info_init(nvrm_device_info *info);
 const nvrm_family *nvrm_family_match(const nvrm_family *table, unsigned n,
-	    const uint64_t *classes, uint32_t nclasses);
+	    uint64_t architecture, uint64_t implementation);
 void	nvrm_apply_family(nvrm_device_info *info, const nvrm_family *table,
 	    unsigned n);
 void	nvrm_apply_decorators(nvrm_device_info *info,

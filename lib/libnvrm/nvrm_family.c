@@ -22,26 +22,29 @@ class_listed(const nvrm_list *classes, uint32_t cls)
 	return (0);
 }
 
+/* The row a device is: of the rows of its architecture, the one that names
+ * its implementation, else the default row (the first of the architecture
+ * that names none).  Only the architecture and the implementation decide. */
 const nvrm_family *
-nvrm_family_match(const nvrm_family *table, unsigned n,
-    const uint64_t *classes, uint32_t nclasses)
+nvrm_family_match(const nvrm_family *table, unsigned n, uint64_t architecture,
+    uint64_t implementation)
 {
-	unsigned i;
-	uint32_t j;
-	int gpfifo, compute;
+	const nvrm_family *dflt = NULL;
+	unsigned i, k;
 
 	for (i = 0; i < n; i++) {
-		gpfifo = compute = 0;
-		for (j = 0; j < nclasses; j++) {
-			if (classes[j] == table[i].cls_gpfifo)
-				gpfifo = 1;
-			if (classes[j] == table[i].cls_compute)
-				compute = 1;
+		if (architecture == 0 || table[i].architecture != architecture)
+			continue;
+		if (table[i].impls == NULL) {
+			if (dflt == NULL)
+				dflt = &table[i];
+			continue;
 		}
-		if (gpfifo && compute)
-			return (&table[i]);
+		for (k = 0; table[i].impls[k] != UINT64_MAX; k++)
+			if (table[i].impls[k] == implementation)
+				return (&table[i]);
 	}
-	return (NULL);
+	return (dflt);
 }
 
 static void
@@ -64,11 +67,11 @@ nvrm_apply_family(nvrm_device_info *info, const nvrm_family *table,
 	int reason;
 	unsigned i, k;
 
-	if (!NVRM_HAVE(info->classes))
+	if (!NVRM_HAVE(info->architecture) || !NVRM_HAVE(info->implementation))
 		reason = NVRM_R_INPUT_MISSING;
 	else {
-		fam = nvrm_family_match(table, n, info->classes.value,
-		    info->classes.count);
+		fam = nvrm_family_match(table, n, info->architecture.value,
+		    info->implementation.value);
 		reason = NVRM_R_FAMILY_UNKNOWN;
 	}
 

@@ -311,17 +311,19 @@ test_chan_class(void)
 	int fd, i;
 
 	up();
-	/* the device lists no usermode class of a chip of the library: refused by name, before any channel object */
+	/* the device lists none of the classes its chip requires: refused by
+	 * name, naming the class and the chip, before any channel object */
 	M.nclasses = 1;
 	M.classes[0] = 0x2080;
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
 	CHECK(ch == NULL);
-	CHECK(strstr(nvrm_client_errmsg(cl), "the device lists no usermode class") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not list class 0xca6f") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "gb20x") != NULL);
 	nvrm_client_close(cl);
 
-	/* the device lists a usermode class and no class of ours for the channel */
+	/* the usermode class is listed and the channel's class is not */
 	M.nclasses = 2;
 	M.classes[0] = 0x2080;
 	M.classes[1] = CLS_USERMODE;
@@ -329,15 +331,30 @@ test_chan_class(void)
 	fd = M.session_fd;
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
 	CHECK(ch == NULL);
-	CHECK(strstr(nvrm_client_errmsg(cl), "class for gpfifo not in the "
-	    "class list") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not list class 0xca6f") != NULL);
 	CHECK_EQ(live_in_session(fd), 2);
 	nvrm_client_close(cl);
 
-	/* the channel's class is there, the 3D engine's is not */
-	M.nclasses = 2;
+	/* the classes of another generation do not make a channel: the first
+	 * kind of GPFIFO class is not the class of this device */
+	M.nclasses = 4;
+	M.classes[0] = CLS_GPFIFO_A;
+	M.classes[1] = CLS_COMPUTE_A;
+	M.classes[2] = CLS_COPY;
+	M.classes[3] = CLS_USERMODE;
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not list class 0xca6f") != NULL);
+	nvrm_client_close(cl);
+
+	/* the classes the chip requires are there, the 3D engine's is not */
+	M.nclasses = 4;
 	M.classes[0] = CLS_GPFIFO_B;
-	M.classes[1] = CLS_USERMODE;
+	M.classes[1] = CLS_COMPUTE_B;
+	M.classes[2] = CLS_COPY;
+	M.classes[3] = CLS_USERMODE;
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
 	p.engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE;
@@ -348,21 +365,6 @@ test_chan_class(void)
 	CHECK_EQ(live_in_session(fd), 2);
 	nvrm_client_close(cl);
 
-	/* the second candidate of the channel's class is used when the
-	 * first is not listed */
-	M.nclasses = 3;
-	M.classes[0] = CLS_GPFIFO_A;
-	M.classes[1] = CLS_COMPUTE_B;
-	M.classes[2] = CLS_USERMODE;
-	cl = client(NVRM_OPEN_ALLOW_MAP);
-	fd = M.session_fd;
-	p.engines = NVRM_ENG_COMPUTE;
-	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
-	CHECK_EQ(M.chan_cls, CLS_GPFIFO_A);
-	nvrm_chan_destroy(ch);
-	CHECK_EQ(live_in_session(fd), 4);
-	nvrm_client_close(cl);
-
 	/* a device with more classes than the library keeps */
 	M.nclasses = CLS_MAX;
 	/* Time: O(the classes of the device).  Space: O(1). */
@@ -370,9 +372,11 @@ test_chan_class(void)
 		M.classes[i] = 0x2080;
 	M.classes[0] = CLS_GPFIFO_B;
 	M.classes[1] = CLS_COMPUTE_B;
-	M.classes[2] = CLS_USERMODE;
+	M.classes[2] = CLS_COPY;
+	M.classes[3] = CLS_USERMODE;
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
+	p.engines = NVRM_ENG_COMPUTE;
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
 	CHECK_EQ(M.chan_cls, CLS_GPFIFO_B);
 	nvrm_chan_destroy(ch);
@@ -397,7 +401,7 @@ test_chan_class_long(void)
 	fd = M.session_fd;
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
 	CHECK(ch != NULL);
-	/* the first of the two candidates the device lists */
+	/* the class of the device's own chip, though it lists the other kind too */
 	CHECK_EQ(M.chan_cls, CLS_GPFIFO_B);
 	nvrm_chan_destroy(ch);
 	CHECK_EQ(live_in_session(fd), 4);

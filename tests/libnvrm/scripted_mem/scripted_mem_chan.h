@@ -264,6 +264,16 @@ m_control(int fd, NVOS54_PARAMETERS *p)
 			a->classList[i] = M.classes[i];
 		return (1);
 	}
+	case NV2080_CTRL_CMD_MC_GET_ARCH_INFO: {
+		NV2080_CTRL_MC_GET_ARCH_INFO_PARAMS *a = NvP64_VALUE(p->params);
+
+		if (p->paramsSize != sizeof(*a))
+			bad("the architecture is not asked with its structure");
+		M.narch++;
+		a->architecture = M.arch;
+		a->implementation = M.impl;
+		return (1);
+	}
 	case NVC36F_CTRL_CMD_GPFIFO_GET_WORK_SUBMIT_TOKEN: {
 		NVC36F_CTRL_CMD_GPFIFO_GET_WORK_SUBMIT_TOKEN_PARAMS *a =
 		    NvP64_VALUE(p->params);

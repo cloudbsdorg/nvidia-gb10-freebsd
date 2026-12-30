@@ -59,9 +59,9 @@
 #include <ctrl/ctrl2080/ctrl2080bus.h>
 #include <ctrl/ctrl2080/ctrl2080fb.h>
 #include <ctrl/ctrl2080/ctrl2080gpu.h>
+#include <ctrl/ctrl2080/ctrl2080mc.h>
 #include <ctrl/ctrl2080/ctrl2080gr.h>
 #include <ctrl/ctrl2080/ctrl2080gsp.h>
-#include <ctrl/ctrl2080/ctrl2080mc.h>
 #include <ctrl/ctrlc36f.h>
 #include <ctrl/ctrla06c.h>
 

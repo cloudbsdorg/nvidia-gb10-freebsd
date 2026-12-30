@@ -756,7 +756,8 @@ mutant vram-scale nvrm_family.c 's/NVRM_P_VRAM_KB, 0, 1024)/NVRM_P_VRAM_KB, 0, 1
 mutant chip-id nvrm_query.c 's/info->architecture.value +/info->architecture.value |/' core_test
 mutant sm-count nvrm_query.c 's/tpcs \* per_tpc/tpcs + per_tpc/' core_test
 mutant tpc-popcount nvrm_query.c 's/tpcs += __builtin_popcountll(tpc_mask)/tpcs += 1/' core_test
-mutant family-order nvrm_family.c 's/if (gpfifo \&\& compute)/if (gpfifo || compute)/' core_test
+mutant family-arch nvrm_family.c 's/table\[i\].architecture != architecture/0/' core_test
+mutant family-impl nvrm_family.c 's/table\[i\].impls\[k\] == implementation/table[i].impls[k] != implementation/' core_test
 mutant page-cap nvrm_family.c 's/fam->page_sizes\[i\] <= info->max_page_size.value/fam->page_sizes[i] >= info->max_page_size.value/' core_test
 mutant decorator-source nvrm_family.c 's/d->caps\[i\].value != 0, NVRM_S_BOARD/d->caps[i].value != 0, NVRM_S_RM/' core_test
 mutant decorator-vendor nvrm_family.c 's/d->subsystem_vendor != info->pci_subsystem_vendor.value ||/0 ||/' core_test
@@ -765,9 +766,12 @@ mutant unavail-reason nvrm_query.c 's/f->reason = reason;/f->reason = 0;/' core_
 mutant issetugid nvrm.c 's/if (!tainted)/if (1)/' core_test
 mutant json-available nvrm_json.c 's/"available\\":true,\\"value\\":%ju/"available\\":false,\\"value\\":%ju/' core_test
 mutant chip-order nvrm_chip.c 's/chips\[nchips++\] = extras\[i - 1\];/chips[nchips++] = extras[nextras - i];/' chip_test
+mutant chip-required nvrm_chip.c 's/NVRM_RM_CLS_COMPUTE, NVRM_RM_CLS_COPY }/NVRM_RM_CLS_COMPUTE }/' chip_test
+mutant chip-usermode nvrm_chip.c 's/: f->cls_usermode;/: 0;/' chip_test
 mutant chip-empty-group nvrm_chip.c 's/if (a->count == 0 || a->architecture != architecture)/if (a->architecture != architecture)/' chip_test
 mutant chip-rows-overflow nvrm_chip.c 's/chip->nfamilies > NVRM_CHIP_FAMILIES_MAX - nfamily_rows/nfamily_rows + chip->nfamilies > NVRM_CHIP_FAMILIES_MAX/' chip_test
-mutant chip-same-arch nvrm_chip.c 's/chips\[i\]->chipset.count != 0 \&\&/0 \&\&/' chip_test
+mutant chip-same-arch nvrm_chip.c 's/if (arch == chip_architecture(chips\[i\]))/if (0)/' chip_test
+mutant chip-ambiguous nvrm_chip.c 's/return (rows_ambiguous(chip));/return (0);/' chip_test
 mutant chip-null nvrm_chip.c 's/if (chip == NULL || /if (/' chip_test
 mutant cap-rights nvrm_cap.c 's/CAP_IOCTL, CAP_EVENT/CAP_IOCTL, CAP_EVENT, CAP_MMAP_RW/' cap_test
 mutant rm-subsys nvrm_rm_prop.c 's/pci_id_low(b.pciSubSystemId)/pci_id_high(b.pciSubSystemId)/' rm_test

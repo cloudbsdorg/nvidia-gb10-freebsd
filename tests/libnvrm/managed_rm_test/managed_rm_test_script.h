@@ -318,6 +318,13 @@ script_reset(void)
 	memset(&S, 0, sizeof(S));
 	memset(&R, 0, sizeof(R));
 	bc.subdevice = 0;
+	/* the device is a GA10x part: its row is the one the library resolves
+	 * at the first channel client, so the script is not asked for it */
+	CHECK(nvrm_chip_find(NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GA100,
+	    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GA102) != NULL);
+	bc.row = *nvrm_chip_find(NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GA100,
+	    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GA102);
+	bc.have_row = 1;
 	R.gid = "GPU-01020304-0506-0708-090a-0b0c0d0e0f10";
 	nvrm_uvm_set_sys(&script_uvm);
 	nvrm_rm_set_sys(&script_rm);

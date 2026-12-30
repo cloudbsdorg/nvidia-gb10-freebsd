@@ -29,6 +29,8 @@ static const nvrm_family gb10x_families[] = {
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_m2mf = BLACKWELL_INLINE_TO_MEMORY_A,
 		.cls_vdec = NVCDB0_VIDEO_DECODER,
+		.cls_i2m = BLACKWELL_INLINE_TO_MEMORY_A,
+		.cls_usermode = HOPPER_USERMODE_A,
 		SM_LIMITS_227K,
 		.page_sizes = PAGE_SIZES_TO_512M,
 	},
@@ -47,10 +49,5 @@ static const nvrm_chipset_chip gb10x_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(gb10x, GB100,
-	.chan_class = {
-		[NVRM_RM_CLS_COMPUTE] = BLACKWELL_COMPUTE_A,
-		[NVRM_RM_CLS_GPFIFO] = BLACKWELL_CHANNEL_GPFIFO_A,
-	},
-	.usermode_class = HOPPER_USERMODE_A,
 	.cs = &nvrm_cs_qmd5,
 );

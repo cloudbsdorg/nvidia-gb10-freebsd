@@ -30,6 +30,7 @@
 #include <nv-unix-nvos-params-wrappers.h>
 #include <class/cl2080.h>
 #include <ctrl/ctrl2080/ctrl2080gpu.h>
+#include <ctrl/ctrl2080/ctrl2080mc.h>
 
 #include "nvrm_rm_priv.h"
 #include "nvrm_rm_chan_priv.h"

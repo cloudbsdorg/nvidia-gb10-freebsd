@@ -97,6 +97,8 @@ static struct {
 	int		nex;
 	/* the channel model */
 	uint32_t	classes[CLS_MAX];	/* the class list of the device */
+	uint64_t	arch, impl;	/* what the RM reports the device is */
+	unsigned	narch;	/* how often it was asked */
 	unsigned	nclasses;
 	uint32_t	want_entries;	/* the ring size the test asks for */
 	uint32_t	token;		/* the work submit token answered */
@@ -190,6 +192,8 @@ device_class_list(void)
 	M.classes[72] = CLS_2D;
 	M.classes[73] = CLS_USERMODE;	/* the library asks for the usermode class of the device's own list */
 	M.nclasses = 126;
+	M.arch = NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GB200;
+	M.impl = NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GB206;
 }
 
 /* A new session on a descriptor: its counters start again (a descriptor

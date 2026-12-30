@@ -41,18 +41,6 @@
 #define CHIPSET_NAMED(chip, shown) \
 	{ .implementation = IMPL(chip), .name = shown }
 
-/* The class each engine of a family is asked for, named by its slot: 3D,
- * compute, inline-to-memory, 2D, copy and the GPFIFO (host) class. */
-#define CHAN_CLASSES(c3d, compute, i2m, c2d, copy, gpfifo) \
-	.chan_class = { \
-		[NVRM_RM_CLS_3D] = (c3d), \
-		[NVRM_RM_CLS_COMPUTE] = (compute), \
-		[NVRM_RM_CLS_I2M] = (i2m), \
-		[NVRM_RM_CLS_2D] = (c2d), \
-		[NVRM_RM_CLS_COPY] = (copy), \
-		[NVRM_RM_CLS_GPFIFO] = (gpfifo), \
-	}
-
 /* One compute capability row: the capability of one implementation of an
  * architecture, or of every implementation. */
 #define COMPUTE(arch, chip, maj, min) \

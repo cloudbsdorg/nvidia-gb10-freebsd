@@ -25,6 +25,8 @@ static const nvrm_family gh100_families[] = {
 		.cls_eng3d = HOPPER_A,
 		.cls_copy = HOPPER_DMA_COPY_A,
 		.cls_eng2d = FERMI_TWOD_A,
+		.cls_i2m = KEPLER_INLINE_TO_MEMORY_B,
+		.cls_usermode = HOPPER_USERMODE_A,
 		SM_LIMITS_227K,
 		.page_sizes = PAGE_SIZES_TO_512M,
 	},
@@ -41,8 +43,5 @@ static const nvrm_chipset_chip gh100_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(gh100, GH100,
-	CHAN_CLASSES(HOPPER_A, HOPPER_COMPUTE_A, KEPLER_INLINE_TO_MEMORY_B,
-	    FERMI_TWOD_A, HOPPER_DMA_COPY_A, HOPPER_CHANNEL_GPFIFO_A),
-	.usermode_class = HOPPER_USERMODE_A,
 	.cs = &nvrm_cs_gh100,
 );

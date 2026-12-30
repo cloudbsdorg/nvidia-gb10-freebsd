@@ -27,6 +27,8 @@ static const nvrm_family gb20x_families[] = {
 		.cls_copy = BLACKWELL_DMA_COPY_B,
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_vdec = NVCEB0_VIDEO_DECODER,
+		.cls_i2m = BLACKWELL_INLINE_TO_MEMORY_A,
+		.cls_usermode = BLACKWELL_USERMODE_A,
 		SM_LIMITS_99K(48, 24),
 		.page_sizes = PAGE_SIZES_TO_512M,
 	},
@@ -53,9 +55,5 @@ static const nvrm_chipset_chip gb20x_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(gb20x, GB200,
-	CHAN_CLASSES(BLACKWELL_B, BLACKWELL_COMPUTE_B,
-	    BLACKWELL_INLINE_TO_MEMORY_A, FERMI_TWOD_A, BLACKWELL_DMA_COPY_B,
-	    BLACKWELL_CHANNEL_GPFIFO_B),
-	.usermode_class = BLACKWELL_USERMODE_A,
 	.cs = &nvrm_cs_qmd5,
 );

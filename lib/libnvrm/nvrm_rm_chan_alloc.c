@@ -39,12 +39,9 @@ nvrm_rm_chan_pick_class(nvrm_bchan *b, const nvrm_bchan_cfg *cfg,
 	unsigned i;
 	uint32_t cls;
 
-	cls = nvrm_rm_chan_class(b->c, NVRM_RM_CLS_GPFIFO);
-	if (cls == 0) {
-		snprintf(err, errlen, "class for gpfifo not in the class list");
-		return (NVRM_E_NOTSUP);
-	}
-	out->cls_gpfifo = cls;
+	/* the GPFIFO class is one the chip requires of the device: the device
+	 * was resolved with it listed */
+	out->cls_gpfifo = nvrm_rm_chan_class(b->c, NVRM_RM_CLS_GPFIFO);
 	/* Time: O(the engines the mask asks for).  Space: O(1). */
 	for (i = 0; i < nitems(engine_tab); i++) {
 		if ((cfg->engines & engine_tab[i].mask) == 0)

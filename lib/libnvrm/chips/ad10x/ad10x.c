@@ -27,6 +27,8 @@ static const nvrm_family ad10x_families[] = {
 		.cls_copy = AMPERE_DMA_COPY_B,
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_vdec = NVC9B0_VIDEO_DECODER,
+		.cls_i2m = KEPLER_INLINE_TO_MEMORY_B,
+		.cls_usermode = AMPERE_USERMODE_A,
 		SM_LIMITS_99K(48, 24),
 		.page_sizes = PAGE_SIZES_TO_2M,
 	},
@@ -48,8 +50,5 @@ static const nvrm_chipset_chip ad10x_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(ad10x, AD100,
-	CHAN_CLASSES(ADA_A, ADA_COMPUTE_A, KEPLER_INLINE_TO_MEMORY_B, FERMI_TWOD_A,
-	    AMPERE_DMA_COPY_B, AMPERE_CHANNEL_GPFIFO_A),
-	.usermode_class = AMPERE_USERMODE_A,
 	.cs = &nvrm_cs_ad10x,
 );

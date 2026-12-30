@@ -68,23 +68,27 @@ test_chipset_and_capability(void)
 static void
 test_family_match(void)
 {
+	static const uint64_t named[] = { 5, UINT64_MAX };
 	static const nvrm_family tab[] = {
-		{ .name = "new", .cls_gpfifo = 10, .cls_compute = 20 },
-		{ .name = "old", .cls_gpfifo = 1, .cls_compute = 2 },
+		{ .name = "named", .architecture = 7, .impls = named },
+		{ .name = "default", .architecture = 7 },
+		{ .name = "other", .architecture = 8 },
+		{ .name = "second-default", .architecture = 7 },
 	};
-	uint64_t both_old[] = { 2, 1 }, only_gpfifo[] = { 10 };
-	uint64_t only_compute[] = { 20 }, all[] = { 1, 2, 10, 20 };
 
-	CHECK(nvrm_family_match(tab, 2, both_old, 2) == &tab[1]);
-	CHECK(nvrm_family_match(tab, 2, only_gpfifo, 1) == NULL);
-	CHECK(nvrm_family_match(tab, 2, only_compute, 1) == NULL);
-	CHECK(nvrm_family_match(tab, 2, all, 4) == &tab[0]);	/* newest first */
-	CHECK(nvrm_family_match(tab, 2, all, 0) == NULL);
-	CHECK(nvrm_family_match(tab, 0, all, 4) == NULL);
+	/* the row that names the implementation, else the default row of the
+	 * architecture (the first, when there are two); nothing else decides */
+	CHECK(nvrm_family_match(tab, 4, 7, 5) == &tab[0]);
+	CHECK(nvrm_family_match(tab, 4, 7, 6) == &tab[1]);
+	CHECK(nvrm_family_match(tab, 4, 8, 0) == &tab[2]);
+	CHECK(nvrm_family_match(tab, 4, 9, 0) == NULL);
+	CHECK(nvrm_family_match(tab, 4, 0, 0) == NULL);	/* no architecture */
+	CHECK(nvrm_family_match(tab, 0, 7, 5) == NULL);
 	/* a row with every page-size slot used: the scan ends on the count */
 	{
 		static const nvrm_family wide[] = {
-			{ .name = "wide", .cls_gpfifo = 1, .cls_compute = 2,
+			{ .name = "wide", .architecture = 1,
+			    .cls_gpfifo = 1, .cls_compute = 2,
 			    .sm_smem_sizes = { 1, 2, 3, 4, 5, 6, 7, 8 },
 			    .page_sizes = { 1, 2, 3, 4, 5, 6, 7, 8 } },
 		};
@@ -95,6 +99,10 @@ test_family_match(void)
 		info.classes.count = 2;
 		info.classes.value[0] = 1;
 		info.classes.value[1] = 2;
+		info.architecture.reason = NVRM_R_NONE;
+		info.architecture.value = 1;
+		info.implementation.reason = NVRM_R_NONE;
+		info.implementation.value = 0;
 		info.max_page_size.reason = NVRM_R_NONE;
 		info.max_page_size.value = 6;
 		nvrm_apply_family(&info, wide, 1);
@@ -104,25 +112,30 @@ test_family_match(void)
 		info.max_page_size.value = 100;
 		nvrm_apply_family(&info, wide, 1);
 		CHECK_EQ(info.page_sizes.count, 8);
+		/* no architecture, no family: the input is missing */
+		info.architecture.reason = NVRM_R_NOT_QUERIED;
+		nvrm_apply_family(&info, wide, 1);
+		CHECK_EQ(info.family.reason, NVRM_R_INPUT_MISSING);
 	}
-	/* the production table: every row is reachable by its own key pair
-	 * (a duplicated row would be shadowed by first-match-wins) */
+	/* the production table: every row is reachable by its own
+	 * architecture and implementation (a duplicated row would be shadowed),
+	 * and an architecture has one default row */
 	CHECK(fam_count() >= 7);
 	{
 		unsigned a, b;
 
 		for (a = 0; a < fam_count(); a++) {
-			uint64_t key[2];
+			uint64_t impl = fam_table()[a].impls != NULL ?
+			    fam_table()[a].impls[0] : 0x7e;
 
-			key[0] = fam_table()[a].cls_gpfifo;
-			key[1] = fam_table()[a].cls_compute;
-			CHECK(nvrm_family_match(fam_table(),
-			    fam_count(), key, 2) == &fam_table()[a]);
+			CHECK(nvrm_family_match(fam_table(), fam_count(),
+			    fam_table()[a].architecture, impl) ==
+			    &fam_table()[a]);
 			for (b = a + 1; b < fam_count(); b++)
-				CHECK(fam_table()[a].cls_gpfifo !=
-				    fam_table()[b].cls_gpfifo ||
-				    fam_table()[a].cls_compute !=
-				    fam_table()[b].cls_compute);
+				CHECK(fam_table()[a].architecture !=
+				    fam_table()[b].architecture ||
+				    fam_table()[a].impls != NULL ||
+				    fam_table()[b].impls != NULL);
 		}
 	}
 }

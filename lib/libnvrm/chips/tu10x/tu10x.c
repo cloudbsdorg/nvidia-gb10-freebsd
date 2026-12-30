@@ -25,6 +25,8 @@ static const nvrm_family tu10x_families[] = {
 		.cls_eng3d = TURING_A,
 		.cls_copy = TURING_DMA_COPY_A,
 		.cls_eng2d = FERMI_TWOD_A,
+		.cls_i2m = KEPLER_INLINE_TO_MEMORY_B,
+		.cls_usermode = TURING_USERMODE_A,
 		SM_LIMITS_64K,
 		.page_sizes = PAGE_SIZES_TO_2M,
 	},
@@ -44,8 +46,5 @@ static const nvrm_chipset_chip tu10x_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(tu10x, TU100,
-	CHAN_CLASSES(TURING_A, TURING_COMPUTE_A, KEPLER_INLINE_TO_MEMORY_B,
-	    FERMI_TWOD_A, TURING_DMA_COPY_A, TURING_CHANNEL_GPFIFO_A),
-	.usermode_class = TURING_USERMODE_A,
 	.cs = &nvrm_cs_tu10x,
 );
