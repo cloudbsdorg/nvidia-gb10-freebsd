@@ -468,7 +468,7 @@ cc $CINC -Werror $coverage -o "$W/cov/va_limit_test" "$T/va_limit_test.c" @"$W/c
 rc=$?
 expect_rc "va_limit_test compiles" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/cc-va_limit_test.log"
-(cd "$W/cov" && HOME=$W TMPDIR=$W ./va_limit_test >"$W/va_limit_test.out" 2>&1)
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mem.vl.%m.profraw ./va_limit_test >"$W/va_limit_test.out" 2>&1)
 rc=$?
 expect_rc "va_limit_test (limits by class, the limit of a reservation, the window)" $rc 0
 [ $rc -eq 0 ] || grep -E '^(FAIL|profile)' "$W/va_limit_test.out" | head -20
@@ -637,10 +637,10 @@ rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 }
 part rm_coverage
-# the memory gate counts mem_test alone: channel tests must not hide a gap
+# the memory gate counts mem_test and va_limit_test (the tests of the address-space core): channel tests must not hide a gap
 (cd "$W/cov" && llvm-profdata merge -o mem.profdata mem.*.profraw && llvm-profdata merge -o rmmem.profdata rmmem.*.profraw)
 memory_coverage() {
-(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_client.c nvrm_fake_mem_va.c nvrm_fake_mem_obj.c nvrm_fake_mem_share.c nvrm_fake_mem_attr.c nvrm_fake_mem_gpu.c)
+(cd "$W/cov" && llvm-cov export -object ./mem_test -object ./va_limit_test -instr-profile=mem.profdata 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_client.c nvrm_fake_mem_va.c nvrm_fake_mem_obj.c nvrm_fake_mem_share.c nvrm_fake_mem_attr.c nvrm_fake_mem_gpu.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
 }

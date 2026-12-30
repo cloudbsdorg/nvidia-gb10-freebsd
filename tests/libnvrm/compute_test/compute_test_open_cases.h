@@ -72,6 +72,31 @@ test_open(void)
 	teardown();
 }
 
+/* The reservations with a limit that use the low window of a client up: more
+ * than the window holds (it is a few MiB), so the rest go to the backend. */
+enum { FILL_COUNT = 16, FILL_BYTES = 1 << 20 };
+static uint64_t fill_va[FILL_COUNT];
+
+static void
+fill_low_window(nvrm_client *cl)
+{
+	nvrm_va_params vp = { .size = sizeof(vp), .bytes = FILL_BYTES,
+	    .limit = 1ULL << 40 };
+	unsigned i;
+
+	for (i = 0; i < FILL_COUNT; i++)
+		CHECK_EQ(nvrm_va_reserve(cl, &vp, &fill_va[i]), NVRM_OK);
+}
+
+static void
+release_low_window(nvrm_client *cl)
+{
+	unsigned i;
+
+	for (i = 0; i < FILL_COUNT; i++)
+		CHECK_EQ(nvrm_va_release(cl, fill_va[i]), NVRM_OK);
+}
+
 static void
 test_open_refused(void)
 {
@@ -144,12 +169,16 @@ test_open_refused(void)
 	CHECK_EQ(st.live_gpu_maps, 0);
 	CHECK_EQ(st.live_cpu_maps, 0);
 	CHECK_EQ(st.live_channels, 0);
-	/* an area the RM placed in the windows is refused, with the way out */
+	/* an area the RM placed in the windows is refused, with the way out:
+	 * the low window of the client is full first (the area is placed in it
+	 * at an address of the library's choosing, which the RM keeps) */
+	fill_low_window(cl);
 	nvrm_fake_mem_va_place(0xfeffd000ULL);
 	CHECK_EQ(nvrm_compute_open(cl, NULL, &c), NVRM_E_RANGE);
 	CHECK(strstr(nvrm_client_errmsg(cl), "windows") != NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "open the queue again") != NULL);
 	nvrm_fake_mem_va_place(0);
+	release_low_window(cl);
 	CHECK_EQ(nvrm_client_stats_get(cl, &st), NVRM_OK);
 	CHECK_EQ(st.live_mem, 0);
 	CHECK_EQ(st.live_reservations, 0);

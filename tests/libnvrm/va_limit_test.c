@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * va_limit_test.c - the address limits of the classes and the limit of a VA
- * reservation (NVRM_2.5).
+ * va_limit_test.c - the address limits of the classes, the limit of a VA
+ * reservation and the low window of a client (NVRM_2.5).
  *
  * The widths are written here from the class headers of open-gpu-kernel-modules
  * (clc36f.h to clca6f.h for the host classes, clc7c0.h for the compute
@@ -19,6 +19,8 @@
 #include <unistd.h>
 
 #include <nvrm/nvrm.h>
+#include <nvrm/nvrm_chan.h>
+#include <nvrm/nvrm_compute.h>
 #include <nvrm/nvrm_sem.h>
 
 #include "nvrm_internal.h"
@@ -235,6 +237,226 @@ test_sem_pool_below_the_field(void)
 	unsetenv("NVRM_FAKE_VA_PLACEMENT");
 }
 
+/*
+ * The rest of the low range filled by general reservations (halving sizes
+ * until nothing fits): a channel, a compute queue and a semaphore pool still
+ * open, from the window the client kept.
+ */
+static void
+fill_general(nvrm_client *cl, uint64_t *held, unsigned *nheld)
+{
+	nvrm_va_params v = { .size = sizeof(v), .flags = NVRM_VA_SPARSE };
+	uint64_t size = TWO_TO(57);
+
+	while (size >= 4096 && *nheld < FILL_MAX) {
+		v.bytes = size;
+		if (nvrm_va_reserve(cl, &v, &held[*nheld]) == NVRM_OK)
+			(*nheld)++;
+		else
+			size >>= 1;
+	}
+}
+
+static void
+test_full_low_range(void)
+{
+	static const char *const profiles[] = { "unified", "gb100", "discrete" };
+	uint64_t held[FILL_MAX], va;
+	nvrm_chan_params cp = { .engines = NVRM_ENG_COMPUTE };
+	nvrm_sem_pool_params sp = { .slots = 64 };
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 4096 };
+	nvrm_sem_pool *pool = NULL;
+	nvrm_compute *cx = NULL;
+	nvrm_chan *ch = NULL;
+	nvrm_client *cl;
+	unsigned i, k, nheld;
+
+	for (i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
+		cl = open_profile(profiles[i]);
+		nheld = 0;
+		fill_general(cl, held, &nheld);
+		CHECK(nheld > 0);
+		/* nothing general is left, below 2^40 or above */
+		CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RANGE);
+		CHECK_EQ(nvrm_chan_create(cl, &cp, &ch), NVRM_OK);
+		CHECK_EQ(nvrm_compute_open(cl, nvrm_device_get(ctx, 0), &cx),
+		    NVRM_OK);
+		CHECK_EQ(nvrm_sem_pool_create(cl, &sp, &pool), NVRM_OK);
+		nvrm_sem_pool_destroy(pool);
+		nvrm_compute_close(cx);
+		nvrm_chan_destroy(ch);
+		for (k = 0; k < nheld; k++)
+			CHECK_EQ(nvrm_va_release(cl, held[k]), NVRM_OK);
+		close_profile(cl);
+	}
+}
+
+/* The window holds what it says (64 channels at the default ring), and the
+ * channel that does not fit is refused with the reason, nothing left. */
+static void
+test_window_is_full(void)
+{
+	nvrm_chan_params cp = { .engines = NVRM_ENG_COMPUTE };
+	nvrm_client_stats st = { .size = sizeof(st) };
+	nvrm_chan *ch[MAX_CHANNELS];
+	nvrm_client *cl = open_profile("discrete");
+	uint64_t held[FILL_MAX];
+	unsigned n = 0, nheld = 0, k;
+
+	fill_general(cl, held, &nheld);
+	while (n < MAX_CHANNELS && nvrm_chan_create(cl, &cp, &ch[n]) == NVRM_OK)
+		n++;
+	CHECK(n >= 64);
+	CHECK(n < MAX_CHANNELS);
+	CHECK(strstr(nvrm_client_errmsg(cl), "below") != NULL);
+	for (k = 0; k < n; k++)
+		nvrm_chan_destroy(ch[k]);
+	CHECK_EQ(nvrm_client_stats_get(cl, &st), NVRM_OK);
+	CHECK_EQ(st.live_channels, 0);
+	CHECK_EQ(st.live_reservations, nheld);
+	CHECK_EQ(st.failed_releases, 0);
+	for (k = 0; k < nheld; k++)
+		CHECK_EQ(nvrm_va_release(cl, held[k]), NVRM_OK);
+	close_profile(cl);
+}
+
+/* A fixed address inside the window is refused: the window is the library's. */
+static void
+test_fixed_in_window(void)
+{
+	nvrm_client *cl = open_profile("discrete");
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 4096,
+	    .fixed = TWO_TO(40) - 4096 };
+	uint64_t va;
+
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RANGE);
+	v.fixed = TWO_TO(40);
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	CHECK_EQ(va, TWO_TO(40));
+	CHECK_EQ(nvrm_va_release(cl, va), NVRM_OK);
+	close_profile(cl);
+}
+
+/* A backend that placed a reservation where it must not be (the placement is
+ * made by the function given, fixed requests included or not): the
+ * reservation is refused and the release the backend refuses is counted. */
+static void
+refused_release_counted(uint64_t limit, uint64_t placed,
+    void (*place)(uint64_t))
+{
+	nvrm_client_stats st = { .size = sizeof(st) };
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 4096,
+	    .limit = limit };
+	nvrm_client *cl = open_profile("discrete");
+	uint64_t va;
+
+	place(placed);
+	nvrm_fake_mem_fail(NVRM_FAKE_OP_VA_RELEASE, 1);
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RANGE);
+	nvrm_fake_mem_fail_clear();
+	CHECK_EQ(nvrm_client_stats_get(cl, &st), NVRM_OK);
+	CHECK_EQ(st.failed_releases, 1);
+	nvrm_fake_mem_va_place(0);
+	close_profile(cl);
+}
+
+/* Above its limit. */
+static void
+test_post_check_release_counted(void)
+{
+	refused_release_counted(TWO_TO(40), TWO_TO(41),
+	    nvrm_fake_mem_va_place_fixed);
+}
+
+/* A space too small to spare the window: the client has none, a limited
+ * reservation is served by the general allocator and the space counts whole. */
+static void
+test_space_too_small_for_the_window(void)
+{
+	nvrm_vaspace_info vi = { .size = sizeof(vi) };
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 4096,
+	    .limit = TWO_TO(40) };
+	nvrm_client *cl = open_profile("tinyva");
+	uint64_t va, free_before;
+
+	CHECK_EQ(nvrm_vaspace_info_get(cl, &vi), NVRM_OK);
+	free_before = vi.free_bytes;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	CHECK_EQ(nvrm_vaspace_info_get(cl, &vi), NVRM_OK);
+	CHECK_EQ(vi.free_bytes, free_before - v.bytes);
+	CHECK_EQ(nvrm_va_release(cl, va), NVRM_OK);
+	close_profile(cl);
+}
+
+/* A fixed request keeps its address when the fake is told to place the others
+ * somewhere else. */
+static void
+test_fixed_keeps_its_address(void)
+{
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 4096,
+	    .fixed = TWO_TO(40) };
+	nvrm_client *cl = open_profile("discrete");
+	uint64_t va;
+
+	nvrm_fake_mem_va_place(TWO_TO(41));
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	CHECK_EQ(va, TWO_TO(40));
+	nvrm_fake_mem_va_place(0);
+	CHECK_EQ(nvrm_va_release(cl, va), NVRM_OK);
+	close_profile(cl);
+}
+
+/* Outside the space. */
+static void
+test_backend_outside_the_space(void)
+{
+	refused_release_counted(0, TWO_TO(58), nvrm_fake_mem_va_place);
+}
+
+/* A backend that does not keep the window address it was told to take: the
+ * reservation is refused. */
+static void
+test_backend_leaves_the_window_address(void)
+{
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 4096,
+	    .limit = TWO_TO(40) };
+	nvrm_client *cl = open_profile("discrete");
+	uint64_t va;
+
+	nvrm_fake_mem_va_place_fixed(TWO_TO(30));
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RANGE);
+	CHECK(strstr(nvrm_client_errmsg(cl), "not at the window address") != NULL);
+	nvrm_fake_mem_va_place(0);
+	close_profile(cl);
+}
+
+/* A limit above the window's end does not use the window, and a fixed request
+ * with a limit does not either; a request no range can hold names the limit
+ * without the window. */
+static void
+test_limits_beyond_the_window(void)
+{
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 4096,
+	    .limit = TWO_TO(41) };
+	nvrm_client *cl = open_profile("discrete");
+	uint64_t va, low_va;
+
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	CHECK(va + v.bytes <= TWO_TO(41));
+	CHECK_EQ(nvrm_va_release(cl, va), NVRM_OK);
+	v.limit = TWO_TO(40);
+	v.fixed = TWO_TO(30);
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &low_va), NVRM_OK);
+	CHECK_EQ(low_va, TWO_TO(30));
+	CHECK_EQ(nvrm_va_release(cl, low_va), NVRM_OK);
+	v.fixed = 0;
+	v.limit = TWO_TO(41);
+	v.bytes = TWO_TO(58);
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RANGE);
+	CHECK(strstr(nvrm_client_errmsg(cl), "low window") == NULL);
+	close_profile(cl);
+}
+
 int
 main(void)
 {
@@ -242,5 +464,14 @@ main(void)
 	test_client_limits();
 	test_params_compat();
 	test_sem_pool_below_the_field();
+	test_full_low_range();
+	test_window_is_full();
+	test_fixed_in_window();
+	test_post_check_release_counted();
+	test_space_too_small_for_the_window();
+	test_fixed_keeps_its_address();
+	test_backend_outside_the_space();
+	test_backend_leaves_the_window_address();
+	test_limits_beyond_the_window();
 	return (t_done("va_limit"));
 }

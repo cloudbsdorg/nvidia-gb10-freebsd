@@ -23,6 +23,48 @@ class_of(const nvrm_u64 *f)
 	return (NVRM_HAVE(*f) ? (uint32_t)f->value : 0);
 }
 
+/* The bytes of the low window: what NVRM_VA_WINDOW_* name, in whole
+ * NVRM_VA_WINDOW_ALIGN. */
+static uint64_t
+low_window_bytes(void)
+{
+	uint64_t bytes = (uint64_t)NVRM_VA_WINDOW_CHANNELS *
+	    NVRM_CHAN_BYTES(NVRM_CHAN_ENTRIES_DEFAULT) +
+	    (uint64_t)NVRM_VA_WINDOW_COMPUTE_QUEUES * NVRM_VA_WINDOW_AREA_BYTES +
+	    (uint64_t)NVRM_VA_WINDOW_SEM_POOLS * NVRM_SEM_SLOTS_MAX *
+	    NVRM_SEM_SLOT_BYTES;
+
+	return ((bytes + NVRM_VA_WINDOW_ALIGN - 1) &
+	    ~((uint64_t)NVRM_VA_WINDOW_ALIGN - 1));
+}
+
+/*
+ * Keep the window just below 2^40 (or the end of a space that ends lower),
+ * taken out of the general allocator.  A space too small to spare it has none:
+ * the reservations with a limit are then served by the general allocator as
+ * they were.  An allocation that fails refuses the open.
+ */
+static int
+low_window_open(nvrm_client *cl)
+{
+	uint64_t top = cl->va_end < NVRM_VA_NARROW_END ? cl->va_end :
+	    NVRM_VA_NARROW_END;
+	uint64_t bytes = low_window_bytes();
+
+	if (top < cl->va_base + 2 * bytes)
+		return (NVRM_OK);
+	cl->low_end = top;
+	cl->low_base = top - bytes;
+	if (nvrm_va_take(cl->va, cl->low_base, bytes) != NVRM_OK)
+		return (NVRM_E_NOMEM);
+	cl->low = nvrm_va_new(cl->low_base, cl->low_end);
+	if (cl->low == NULL) {
+		(void)nvrm_va_free(cl->va, cl->low_base, bytes);
+		return (NVRM_E_NOMEM);
+	}
+	return (NVRM_OK);
+}
+
 int (*nvrm_capmode_hook)(void);
 void (*nvrm_mem_adopt_hook)(void);
 
@@ -318,6 +360,12 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	cl->va_class[NVRM_VA_CLASS_HOST] = class_of(&info->cls_gpfifo);
 	cl->va_class[NVRM_VA_CLASS_COMPUTE] = class_of(&info->cls_compute);
 	cl->va_class[NVRM_VA_CLASS_COPY] = class_of(&info->cls_copy);
+	rc = low_window_open(cl);
+	if (rc != NVRM_OK) {
+		set_err(err, errlen, "out of memory");
+		nvrm_client_close(cl);
+		return (rc);
+	}
 	rc = pool_fill(cl, NVRM_DESC_MAP, cfg.map_slots);
 	if (rc == NVRM_OK)
 		rc = pool_fill(cl, NVRM_DESC_MAP_CTL, cfg.map_slots);
@@ -386,6 +434,7 @@ nvrm_client_close(nvrm_client *cl)
 		free(r);
 	}
 	free_pools(cl);
+	nvrm_va_destroy(cl->low);
 	nvrm_va_destroy(cl->va);
 	(void)nvrm_live_del(&live_clients, cl);
 	cl->mops->client_close(cl->bc);
@@ -506,7 +555,8 @@ nvrm_vaspace_info_get(nvrm_client *cl, nvrm_vaspace_info *info)
 	info->size = sizeof(*info);
 	info->base = cl->va_base;
 	info->end = cl->va_end;
-	info->free_bytes = nvrm_va_free_bytes(cl->va);
+	info->free_bytes = nvrm_va_free_bytes(cl->va) +
+	    (cl->low != NULL ? nvrm_va_free_bytes(cl->low) : 0);
 	unlock_client(cl);
 	return (NVRM_OK);
 }

@@ -78,8 +78,8 @@ create_memory(nvrm_chan *ch)
 
 	/* the release segments of the ring are pushbuffers named by GP entries,
 	 * which hold 40 bits of address (GP_ENTRY0_GET 31:2, GP_ENTRY1_GET_HI
-	 * 7:0 in every host class): the memory goes below 2^40, wherever the RM
-	 * places the rest */
+	 * 7:0 in every host class header, cl506f to clca6f): the memory goes
+	 * below 2^40, wherever the RM places the rest */
 	rc = nvrm_va_reserve_below(cl, &vp, 1ULL << NVRM_GP_ENTRY_VA_BITS,
 	    &ch->ring_va);
 	if (rc == NVRM_OK)

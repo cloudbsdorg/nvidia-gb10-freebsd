@@ -271,7 +271,7 @@ test_launch_area_above_limit(void)
 
 	setup();
 	cl = open_client();
-	nvrm_fake_mem_va_place(1ULL << 41);
+	nvrm_fake_mem_va_place_fixed(1ULL << 41);
 	CHECK_EQ(nvrm_compute_open(cl, nvrm_device_get(ctx, 0), &cx), NVRM_E_RANGE);
 	/* the message names the limit, and the reservation is released */
 	(void)snprintf(limit, sizeof(limit), "0x%jx", (uintmax_t)1 << QMD_VA_BITS);

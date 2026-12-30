@@ -383,6 +383,31 @@ static const fake_profile profiles[] = {
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,
 	},
+	{
+		/* A GB20x part whose address space is 8 MiB: too small to spare
+		 * the low window of a client. */
+		.name = "tinyva",
+		.val = {
+			PCI(0, 17, 0, 0x10de, 0x2d04, 0x10de, 0x0002, 0x01),
+			[NVRM_P_ARCHITECTURE] = 0x1b0,
+			[NVRM_P_IMPLEMENTATION] = 6,
+			[NVRM_P_SM_VERSION] = 0x0d02,
+			[NVRM_P_SM_PER_TPC] = 1,
+			[NVRM_P_GPC_MASK] = 0x1,
+			[NVRM_P_VRAM_KB] = 1024,
+			[NVRM_P_BAR1_KB] = 256 * 1024,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_KIB(64),
+		},
+		.va_bits = 23,
+		.tpc_mask = { 0x1 },
+		.uuid = "GPU-00000000-0000-4000-8000-0000000000c6",
+		.device_name = "NVIDIA Test Tiny Space Adapter",
+		.classes = classes_b,
+		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
+	},
 };
 /* CPD-ON */
 

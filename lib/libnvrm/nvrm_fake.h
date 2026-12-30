@@ -103,6 +103,7 @@ void	nvrm_fake_mem_host_page(uint64_t bytes);
  * the core picked): the RM places the VA inside the VA space, so the core
  * has to take the address it is given. */
 void	nvrm_fake_mem_va_place(uint64_t addr);
+void	nvrm_fake_mem_va_place_fixed(uint64_t addr);
 void	nvrm_fake_mem_stats_get(nvrm_fake_mem_stats *st);
 
 /*

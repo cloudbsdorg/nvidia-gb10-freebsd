@@ -68,9 +68,12 @@ _Static_assert(SLOT_BYTES % NVRM_CS_QMD_ALIGN == 0,
 /* The addresses the QMD and the launch methods can name. */
 #define VA_BITS		49
 /* SEND_PCAS_A holds the address of the QMD shifted right by 8 in 32 bits
- * (QMD_ADDRESS_SHIFTED8, 31:0 in every compute class header): the launch
- * area, where the QMD lives, must lie below 2^40, or the address is cut and
- * the engine reads another place. */
+ * (QMD_ADDRESS_SHIFTED8, 31:0 in the headers of the compute classes cla0c0,
+ * cla1c0, clb0c0, clb1c0, clc0c0, clc1c0, clc3c0, clc5c0, clc6c0 and clc7c0;
+ * the headers of the later classes, clc9c0, clcbc0, clcdc0 and clcec0, hold
+ * the class number only, so 32 bits is carried over for them until a source
+ * says more): the launch area, where the QMD lives, must lie below 2^40, or
+ * the address is cut and the engine reads another place. */
 #define QMD_VA_BITS	40
 
 /* The most the hardware options allow (the numbers NAK's QMD code uses). */

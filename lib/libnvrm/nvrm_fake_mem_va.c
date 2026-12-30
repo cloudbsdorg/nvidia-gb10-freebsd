@@ -39,7 +39,9 @@ nvrm_fake_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
 		return (NVRM_E_NOMEM);
 	}
 	r->c = c;
-	r->r->va = nvrm_fake_mem_st.va_place_at != 0 ?
+	/* a fixed request keeps its address: the RM honours it */
+	r->r->va = nvrm_fake_mem_st.va_place_at != 0 &&
+	    (!req->fixed || nvrm_fake_mem_st.va_place_fixed) ?
 	    nvrm_fake_mem_st.va_place_at : req->va;
 	/* NVRM_FAKE_VA_PLACEMENT=high: top down, 2 MiB aligned, from the end of
 	 * the space: the address of an RM that places high in a 57-bit space
@@ -69,6 +71,7 @@ nvrm_fake_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
 	*rp = r;
 	*vap = r->r->va;
 	nvrm_fake_mem_st.va_place_at = 0;
+	nvrm_fake_mem_st.va_place_fixed = 0;
 	return (NVRM_OK);
 }
 

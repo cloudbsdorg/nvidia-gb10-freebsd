@@ -40,6 +40,16 @@ void
 nvrm_fake_mem_va_place(uint64_t addr)
 {
 	nvrm_fake_mem_st.va_place_at = addr;
+	nvrm_fake_mem_st.va_place_fixed = 0;
+}
+
+/* As nvrm_fake_mem_va_place, and the fake places a request for a fixed
+ * address there too: an RM that does not keep the address it was asked for. */
+void
+nvrm_fake_mem_va_place_fixed(uint64_t addr)
+{
+	nvrm_fake_mem_st.va_place_at = addr;
+	nvrm_fake_mem_st.va_place_fixed = addr != 0;
 }
 
 /* 1 when this call of the operation is to fail. */

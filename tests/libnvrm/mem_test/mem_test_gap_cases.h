@@ -11,7 +11,8 @@
  * mem_test.c, in order; not a file of its own.
  */
 
-enum { GAP_PUSH_BYTES = 4096, GAP_BIG = 1 << 20, GAP_LIMIT_SHIFT = 40 };
+enum { GAP_PUSH_BYTES = 4096, GAP_BIG = 1 << 20, GAP_LIMIT_SHIFT = 40,
+    GAP_WINDOW_FILL = 16 };
 
 /* A mapped page of memory with a reservation of its own. */
 static nvrm_mem *
@@ -164,12 +165,18 @@ test_fake_high_placement(void)
 {
 	nvrm_va_params p = { .bytes = GAP_BIG };
 	uint64_t limit = 1ULL << GAP_LIMIT_SHIFT, first = 0, second = 0, top = 0;
-	uint64_t small = 0;
+	uint64_t small = 0, fill = 0;
+	unsigned i;
 	nvrm_client *cl;
 
 	setenv("NVRM_FAKE_VA_PLACEMENT", "high", 1);
 	setup("discrete", "amd64");
 	cl = open_client(0, 0, 0);
+	/* the low window of the client takes the reservations of this limit
+	 * while it has room (at addresses the library chooses and the RM
+	 * keeps); the placement of the RM is shown once it is full */
+	for (i = 0; i < GAP_WINDOW_FILL; i++)
+		CHECK_EQ(nvrm_va_reserve_below(cl, &p, limit, &fill), NVRM_OK);
 	CHECK_EQ(nvrm_va_reserve_below(cl, &p, limit, &first), NVRM_OK);
 	CHECK_EQ(nvrm_va_reserve_below(cl, &p, limit, &second), NVRM_OK);
 	CHECK(first < limit && second < first);

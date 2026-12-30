@@ -154,6 +154,8 @@ nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 	c->cl = cl;
 	(void)pthread_mutex_init(&c->lock, NULL);
 	/* the QMD address goes into a 40-bit field: ask for the area below it */
+	_Static_assert(AREA_BYTES <= NVRM_VA_WINDOW_AREA_BYTES,
+	    "the launch area must fit the share of the low window");
 	rc = nvrm_va_reserve_below(cl, &vp, 1ULL << QMD_VA_BITS, &c->va);
 	if (rc != NVRM_OK)
 		goto bad;

@@ -155,6 +155,7 @@ struct fake_mem_state {
 	 * address the core picked).  The RM places the VA inside the VA space,
 	 * so the address the core picked is not the address the caller gets. */
 	uint64_t	va_place_at;
+	int		va_place_fixed;	/* a fixed request is placed there too */
 	uint64_t	n_traps, n_checked;
 	uint64_t	next_serial;	/* objects */
 	uint64_t	next_wrapper;	/* nvrm_bmem wrappers */

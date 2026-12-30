@@ -29,8 +29,9 @@ test_reserve_below_limit(void)
 	CHECK_EQ(M.last_alloc.rangeLo, M.va_base);
 	CHECK_EQ(M.last_alloc.rangeHi, limit - 1);
 	CHECK(va + p.bytes <= limit);
-	/* a limit at or above the end of the range is no limit for the RM */
-	CHECK_EQ(nvrm_va_reserve_below(cl, &p, full_hi + 1, &va), NVRM_OK);
+	/* a limit above the end of the range (the end is 2^40, the limit of the low
+	 * window) is no limit for the RM */
+	CHECK_EQ(nvrm_va_reserve_below(cl, &p, full_hi + 2, &va), NVRM_OK);
 	CHECK_EQ(M.last_alloc.rangeHi, full_hi);
 	nvrm_client_close(cl);
 	down("reserve below limit");
