@@ -27,6 +27,55 @@ class Lowering(unittest.TestCase):
             signal.alarm(0)
             signal.signal(signal.SIGALRM, previous)
 
+    # The test of a __shared__ array against NULL that clang 23 writes in cublas_matinv.cu (the pivots of the LU factorization): the
+    # conversion of the literal null to a shared address, compared with the address of the array.  No shared address leaves.
+    SHARED_NULL_TEST = (
+        ".visible .entry k()\n{\n"
+        "\tmov.b64 \t%rd130, 0;\n\tcvta.to.shared.u64 \t%rd131, %rd130;\n"
+        "\tmov.b64 \t%rd132, _ZZ1kvE6pivots;\n\tsetp.ne.b64 \t%p8, %rd132, %rd131;\n\tret;\n}\n")
+
+    def test_shared_array_null_test_is_no_escape(self):
+        lowered = scalarize(self.SHARED_NULL_TEST)
+        self.assertNotIn("cvta", lowered)
+        # the array is not null: the converted null is a value that no shared address has, not 0 (a valid offset)
+        self.assertIn("mov.b64 %rd131, 0xffffffffffffffff;", lowered)
+        self.assertIn("setp.ne.b64 \t%p8, %rd132, %rd131;", lowered)
+        eq = scalarize(self.SHARED_NULL_TEST.replace("setp.ne", "setp.eq"))
+        self.assertIn("setp.eq.b64", eq)
+
+    def test_matinv_ptx_of_clang_23(self):
+        # four kernels with the same register names: each is judged by its own text
+        self.assertEqual(scalarize(self.SHARED_NULL_TEST * 4).count("0xffffffffffffffff"), 4)
+
+    def test_shared_address_escape_is_refused(self):
+        refused = {
+            "a shared address made generic and stored":
+                ".visible .entry k()\n{\n\tmov.b64 %rd1, _ZZ1kvE6tile;\n\tcvta.shared.u64 %rd2, %rd1;\n"
+                "\tst.global.b64 [%rd3], %rd2;\n}\n",
+            "the converted null read through":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+                "\tld.shared.b32 %r1, [%rd131];\n}\n",
+            "a generic address converted to a shared one":
+                ".visible .entry k()\n{\n\tcvta.to.shared.u64 %rd131, %rd9;\n\tmov.b64 %rd132, _ZZ1kvE6tile;\n"
+                "\tsetp.ne.b64 %p8, %rd132, %rd131;\n}\n",
+            "the converted null compared by order":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+                "\tmov.b64 %rd132, _ZZ1kvE6tile;\n\tsetp.lt.u64 %p8, %rd132, %rd131;\n}\n",
+            "the converted null compared with a computed value":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+                "\tadd.s64 %rd132, %rd9, 8;\n\tsetp.ne.b64 %p8, %rd132, %rd131;\n}\n",
+            "the converted null also stored":
+                self.SHARED_NULL_TEST.replace("\tret;", "\tst.global.b64 [%rd4], %rd131;\n\tret;"),
+            "a harmless kernel does not clear the next one":
+                self.SHARED_NULL_TEST + ".visible .entry m()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+                "\tst.global.b64 [%rd4], %rd131;\n}\n",
+            "a local address": ".visible .entry k()\n{\n\tcvta.to.local.u64 %rd1, %rd2;\n}\n",
+        }
+        for name, text in refused.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(ValueError, "mixed address spaces"):
+                    scalarize(text)
+
     def test_pair_offset(self):
         self.assertEqual(scalarize("ld.param.v2.b32 {%a, %b}, [job+8];"),
                          "ld.param.b32 %a, [job+8];\n\tld.param.b32 %b, [job+12];")

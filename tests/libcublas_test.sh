@@ -469,7 +469,30 @@ FXEOF
 	rc=$?
 	expect_rc "libcublas builds with the device backend" "$rc" 0
 	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-dev.log"
-	if [ "$rc" -eq 0 ]; then
+	dev_rc=$rc
+	# The build that the test boot kit asks for is the scalar mode (CB_SCALAR_PTX=yes: device/scalar_ptx.py lowers every kernel before it
+	# is assembled).  This suite once built the plain mode only, and a tree whose scalar build stopped at one kernel (a guard of the
+	# lowering that refused cublas_matinv.cu) was green while it had no libcublas.so.  The scalar build is a plain make, with no -k, of
+	# both libraries, and every device object of the Makefile has to be there.
+	mkdir -p "$O/ltscalar" "$O/devscalar"
+	(cd "$L/lt" && MAKEOBJDIR="$O/ltscalar" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" \
+	    CB_SCALAR_PTX=yes make -j "$JOBS") >"$W/build-lt-scalar.log" 2>&1
+	rc=$?
+	expect_rc "libcublasLt builds in the scalar mode of the test boot kit" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-lt-scalar.log"
+	(cd "$L" && MAKEOBJDIR="$O/devscalar" LT_OBJ="$O/ltscalar" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" \
+	    CB_SCALAR_PTX=yes make -j "$JOBS") >"$W/build-dev-scalar.log" 2>&1
+	rc=$?
+	expect_rc "libcublas builds in the scalar mode of the test boot kit, with no -k" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-dev-scalar.log"
+	missing=
+	_device_objs=$(cd "$L" && make -V OBJS CUDA_NATIVE_SDK="$W/sdk" CB_SCALAR_PTX=yes SDKINC="$SDKINC")
+	for _o in $_device_objs; do
+		[ -f "$O/devscalar/$_o" ] || missing="$missing $_o"
+	done
+	[ -n "$_device_objs" ] && [ -z "$missing" ] && [ -f "$O/devscalar/libcublas.so.13" ]
+	expect_rc "every device object of the Makefile is in the scalar build, and the library is made (missing:$missing)" "$?" 0
+	if [ "$dev_rc" -eq 0 ]; then
 		DEVLIB=$O/dev/libcublas.so.13
 		readelf -d "$DEVLIB" 2>/dev/null | grep -q 'NEEDED.*libcudart.so.13'
 		expect_rc "the device library needs the runtime" "$?" 0

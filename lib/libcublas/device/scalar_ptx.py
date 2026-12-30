@@ -47,9 +47,49 @@ def absolute(match):
     return f"and.b{width} {dest}, {src}, {magnitude:#x};"
 
 
+# The conversion of the literal null to a shared address that clang writes for `array != NULL` where the array is a __shared__
+# array (cublas_matinv.cu: the pivots of cb_lu_factor_matrix are tested against NULL): `mov.b64 %n, 0; cvta.to.shared.u64 %c, %n;`
+# and %c used by `setp.eq` or `setp.ne` against `mov.b64 %a, <the name of the array>;`.  No address of shared memory leaves in it.
+SHARED_NULL = re.compile(r"cvta\.to\.shared\.u64\s+(%\w+), (%\w+);", re.ASCII)
+# The value that no shared address has: a comparison of the array with it says what the source says, that the array is not null (the
+# converted null of the PTX has no meaning of its own, and 0 is a valid offset of a shared array).
+NO_SHARED_ADDRESS = "0xffffffffffffffff"
+
+
+def use_is_null_test(text, register, statement):
+    """Is the use of the register in this statement an equality test against the address of a named variable?"""
+    test = re.fullmatch(r"setp\.(?:eq|ne)\.b64\s+%\w+, (%\w+), (%\w+)", statement.strip(), re.ASCII)
+    if not test or register not in test.groups():
+        return False
+    other = test[2] if test[1] == register else test[1]
+    return len(re.findall(rf"\bmov\.b64\s+{re.escape(other)}(?![\w]), [A-Za-z_$][\w$]*;", text, re.ASCII)) == 1
+
+
+def null_tests(text):
+    """The text with each conversion of a literal null that is only tested against the address of a named variable replaced by the value
+    that no shared address has; every other conversion is left for the guard to refuse.  A register is a name of one function: the
+    text is taken a function at a time."""
+    def convert(body, match):
+        dest, source = match.groups()
+        if len(re.findall(rf"\bmov\.b64\s+{re.escape(source)}(?![\w]), 0;", body, re.ASCII)) != 1:
+            return match[0]
+        for use in re.finditer(rf"{re.escape(dest)}(?![\w])", body, re.ASCII):
+            if use.start() == match.start(1):
+                continue
+            start = body.rfind(";", 0, use.start()) + 1
+            end = body.find(";", use.end())
+            if not use_is_null_test(body, dest, body[start:end].strip().splitlines()[-1].strip()):
+                return match[0]
+        return f"mov.b64 {dest}, {NO_SHARED_ADDRESS};"
+
+    parts = re.split(r"(?m)^(?=(?:\.visible |\.weak )?\.(?:entry|func)\b)", text)
+    return "".join(SHARED_NULL.sub(lambda m, body=body: convert(body, m), body) for body in parts)
+
+
 def scalarize(text):
     # Only the BLAS kernels are in scope. Their generic memory operands
-    # point into device allocations. Reject stack or shared pointer escapes.
+    # point into device allocations. Reject stack or shared pointer escapes; a shared array tested against NULL is no escape.
+    text = null_tests(text)
     if re.search(r"\bcvta\.(?:to\.)?(?:local|shared)\b|\b(ld|st)\.local\.|\.local\s",
                  text, re.ASCII):
         raise ValueError("mixed address spaces in BLAS kernel")
