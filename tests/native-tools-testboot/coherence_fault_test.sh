@@ -10,7 +10,7 @@
 # frame of a function that had returned) and with the thread sanitizer; a report of either is a failure.
 # usage: sh coherence_fault_test.sh   (TMPDIR names a scratch directory)
 # A sanitizer the compiler or the platform lacks is said so and counted as skipped, never as passed.
-# Exit 0: every check held and at least one ran; 1: one failed; 2: cannot run; 3: every build was skipped (nothing ran).
+# Exit 0: every check ran and held; 1: one failed; 2: cannot run; 3: nothing failed and some check was skipped (a sanitizer is missing).
 set -u
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -35,7 +35,7 @@ usable() { # usable SANITIZERS
 device=$here/device
 inc=$repo/lib/cuda-native/sdk/include
 # COHERENCE_SRC names another exercise source (the test of the old one, to see this test fail on it)
-sources="$device/coherence_fault_test.c ${COHERENCE_SRC:-$device/device_math_coherence.c}"
+sources="$device/coherence_fault_test.c $device/coherence_stand_in.c ${COHERENCE_SRC:-$device/device_math_coherence.c}"
 
 build() { # build NAME SANITIZERS
 	cc -std=gnu11 -g -Wall -Wextra -Werror -fsanitize="$2" -isystem "$inc" -I"$device" $sources -pthread -o "$work/$1" 2> "$work/$1.log"
@@ -64,7 +64,27 @@ for kind in asan:address,undefined tsan:thread; do
 	if [ "$cases" -ge 26 ]; then ok "the cases were run ($name: $cases)"; else bad "the cases were run ($name: only $cases)"; fi
 done
 
+# The overlap of sysatomic (device/coherence_overlap_test.c): the CPU side of the protocol against a thread that plays the GPU.  It needs
+# no sanitizer; the thread sanitizer is used when it is there.  The control: the same test against the old CPU side must fail.
+overlap="$device/coherence_overlap_test.c $device/coherence_stand_in.c"
+oflags=
+usable thread && oflags=-fsanitize=thread
+if cc -std=gnu11 -g -Wall -Wextra -Werror $oflags -isystem "$inc" -I"$device" $overlap -pthread -o "$work/overlap" 2> "$work/overlap.log"; then
+	if "$work/overlap" > "$work/overlap.out" 2>&1 && ! grep -q 'FAIL\|Sanitizer' "$work/overlap.out"; then
+		ok "sysatomic: the CPU adds nothing before the GPU is in its loop and the two sides meet at their midpoints"
+	else
+		bad "sysatomic overlap: $(grep -m1 'FAIL\|Sanitizer' "$work/overlap.out")"
+	fi
+	if "$work/overlap" old > "$work/overlap-old.out" 2>&1; then
+		bad "the overlap test accepts the old CPU side (it cannot fail)"
+	else
+		ok "the overlap test refuses the old CPU side, which added before the GPU arrived"
+	fi
+else
+	bad "the overlap test builds: $(head -1 "$work/overlap.log")"
+fi
+
 echo "coherence_fault_test: $passed passed, $failed failed, $skipped skipped"
 [ "$failed" -eq 0 ] || exit 1
-[ "$passed" -gt 0 ] || exit 3
+[ "$skipped" -eq 0 ] || exit 3
 exit 0

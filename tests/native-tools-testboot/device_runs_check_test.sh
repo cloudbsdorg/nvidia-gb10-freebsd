@@ -162,7 +162,7 @@ fi
 sh "$here/coherence_fault_test.sh" >"$work/coherence-fault.out" 2>&1
 case $? in
 0) ok "the failure paths of the coherence exercises hold nothing and leave no thread (coherence_fault_test.sh)" ;;
-3) printf 'skip %s\n' "coherence_fault_test.sh: no sanitizer is available here, so nothing was run" ;;
+3) printf 'skip %s\n' "coherence_fault_test.sh: a sanitizer is not available here, so its checks were not run (see the output of the script)" ;;
 *) bad "coherence_fault_test.sh failed: $(grep -m1 FAIL "$work/coherence-fault.out")" ;;
 esac
 

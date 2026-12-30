@@ -9,7 +9,14 @@
  *
  *   sysatomic  the CPU and the GPU add to one counter in pinned host memory,
  *              the GPU with atom.sys.global.add, the CPU with an atomic add;
- *              no update may be lost.
+ *              no update may be lost.  The two sides are made to overlap: the
+ *              CPU adds nothing until every GPU thread has arrived at its loop
+ *              (a start barrier), each side adds half of its updates and waits
+ *              for the other side to have done the same (a rendezvous, after
+ *              which both run their second halves together), and the GPU stays
+ *              until the CPU is done.  Without these a fast host could finish
+ *              its 256000 adds before the first GPU block ran, and the count
+ *              would be right with no system-scope atomic ever in contention.
  *   sysflag    a flag and its data in both directions, many rounds: the CPU
  *              writes the data and then the flag with release, the GPU reads
  *              the flag with ld.acquire.sys and then the data, and back.  A
@@ -38,10 +45,26 @@ enum {
 	GPU_SPIN_LIMIT = 1 << 26,	/* polls of the GPU before it gives up */
 	CPU_WAIT_SECONDS = 20,		/* the CPU waits this long for the GPU */
 	LINE = 128,			/* a cache line of its own for each word */
-	AREA_BYTES = 4 * LINE,
+	AREA_BYTES = 9 * LINE,
 	RESULT_WORDS = 2,
 	PTX_BYTES = 4096
 };
+
+/*
+ * The control words of sysatomic, a line each after the four of the exchange: the GPU threads that have arrived at their loop, the
+ * midpoint of the CPU, the GPU threads that have reached their midpoint, the end of the CPU, and the GPU waits that gave up.
+ */
+#define CTL_BYTES (4 * LINE)
+#define CTL_ARRIVED_BYTES 0
+#define CTL_CPU_HALF_BYTES LINE
+#define CTL_GPU_HALF_BYTES (2 * LINE)
+#define CTL_CPU_DONE_BYTES (3 * LINE)
+#define CTL_LATE_BYTES (4 * LINE)
+#define CTL_ARRIVED (CTL_BYTES / sizeof(uint32_t))
+#define CTL_CPU_HALF ((CTL_BYTES + CTL_CPU_HALF_BYTES) / sizeof(uint32_t))
+#define CTL_GPU_HALF ((CTL_BYTES + CTL_GPU_HALF_BYTES) / sizeof(uint32_t))
+#define CTL_CPU_DONE ((CTL_BYTES + CTL_CPU_DONE_BYTES) / sizeof(uint32_t))
+#define CTL_LATE ((CTL_BYTES + CTL_LATE_BYTES) / sizeof(uint32_t))
 
 /* The words of the exchange area: data and flag of each direction, a line each. */
 #define DATA_TO_GPU 0
@@ -51,12 +74,22 @@ enum {
 
 static const char ptx_text[] =
     ".version 8.8\n.target sm_120\n.address_size 64\n"
-    /* count: every thread adds one, n times, at the scope of the system */
-    ".visible .entry count(.param .u64 ctr, .param .u32 n) {\n"
-    ".reg .b64 %c; .reg .b32 %n; .reg .b32 %i; .reg .b32 %old; .reg .pred %p;\n"
-    "ld.param.u64 %c,[ctr]; ld.param.u32 %n,[n]; mov.u32 %i,0;\n"
-    "again: setp.ge.u32 %p,%i,%n; @%p bra done;\n"
-    "atom.sys.global.add.u32 %old,[%c],1; add.u32 %i,%i,1; bra again;\n"
+    /* count: every thread adds one, n times, at the scope of the system; it arrives, adds half, meets the CPU, adds the rest, and
+     * stays until the CPU is done (ctl: the control words, a line apart: arrived, cpu half, gpu half, cpu done, late) */
+    ".visible .entry count(.param .u64 ctr, .param .u32 n, .param .u64 ctl, .param .u32 limit) {\n"
+    ".reg .b64 %c; .reg .b64 %k; .reg .b32 %n; .reg .b32 %h; .reg .b32 %i; .reg .b32 %old; .reg .b32 %f; .reg .b32 %lim; .reg .b32 %s;\n"
+    ".reg .pred %p;\n"
+    "ld.param.u64 %c,[ctr]; ld.param.u32 %n,[n]; ld.param.u64 %k,[ctl]; ld.param.u32 %lim,[limit];\n"
+    "shr.u32 %h,%n,1; mov.u32 %i,0;\n"
+    "atom.sys.global.add.u32 %old,[%k],1;\n"
+    "first: setp.ge.u32 %p,%i,%h; @%p bra half; atom.sys.global.add.u32 %old,[%c],1; add.u32 %i,%i,1; bra first;\n"
+    "half: atom.sys.global.add.u32 %old,[%k+256],1; mov.u32 %s,0;\n"
+    "meet: ld.acquire.sys.global.u32 %f,[%k+128]; setp.eq.u32 %p,%f,1; @%p bra second;\n"
+    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra meet; atom.sys.global.add.u32 %old,[%k+512],1;\n"
+    "second: setp.ge.u32 %p,%i,%n; @%p bra stay; atom.sys.global.add.u32 %old,[%c],1; add.u32 %i,%i,1; bra second;\n"
+    "stay: mov.u32 %s,0;\n"
+    "until: ld.acquire.sys.global.u32 %f,[%k+384]; setp.eq.u32 %p,%f,1; @%p bra done;\n"
+    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra until; atom.sys.global.add.u32 %old,[%k+512],1;\n"
     "done: ret; }\n"
     /* exchange: one thread; waits for the flag of round i with an acquire load */
     ".visible .entry exchange(.param .u64 area, .param .u32 rounds, .param .u64 res, .param .u32 limit) {\n"
@@ -141,14 +174,37 @@ wait_for(struct shared_run *run, _Atomic uint32_t *word, uint32_t want)
 	return (1);
 }
 
+/* The CPU adds of count n, to the counter. */
+static void
+add_to_counter(struct shared_run *run, int n)
+{
+	for (int i = 0; i < n; i++)
+		atomic_fetch_add_explicit(run->counter, 1, memory_order_relaxed);
+}
+
+/*
+ * The CPU side of sysatomic: nothing is added before every GPU thread has arrived at its loop (the start barrier); the first half is
+ * added; the midpoint is announced and the GPU's is waited for (the rendezvous, after which the second halves of both sides run
+ * together); the second half is added.  The end is announced in every case, so that the GPU does not wait for a CPU that gave up.
+ * A wait that gives up (the GPU never came, or the exercise is ending) counts as late and skips what follows it.
+ */
 static void *
 cpu_adds(void *arg)
 {
 	struct shared_run *run = arg;
 
 	atomic_fetch_add(&workers_live, 1);
-	for (int i = 0; i < CPU_ADDS; i++)
-		atomic_fetch_add_explicit(run->counter, 1, memory_order_relaxed);
+	if (!wait_for(run, &run->area[CTL_ARRIVED], GPU_THREADS)) {
+		run->cpu_late++;
+	} else {
+		add_to_counter(run, CPU_ADDS / 2);
+		atomic_store_explicit(&run->area[CTL_CPU_HALF], 1, memory_order_release);
+		if (!wait_for(run, &run->area[CTL_GPU_HALF], GPU_THREADS))
+			run->cpu_late++;
+		else
+			add_to_counter(run, CPU_ADDS - CPU_ADDS / 2);
+	}
+	atomic_store_explicit(&run->area[CTL_CPU_DONE], 1, memory_order_release);
 	atomic_fetch_sub(&workers_live, 1);
 	return (NULL);
 }
@@ -257,12 +313,16 @@ static int
 run_atomic(struct session *s, int *got_out)
 {
 	CUfunction fn;
-	uint32_t n = GPU_ADDS;
-	void *params[] = { &s->dev, &n };
+	uint32_t n = GPU_ADDS, limit = GPU_SPIN_LIMIT;
+	CUdeviceptr ctl;
+	void *params[] = { &s->dev, &n, &ctl, &limit };
 
 	if (setup(s) || STEP(cuModuleGetFunction(&fn, s->module, "count")))
 		return (1);
+	ctl = s->dev + CTL_BYTES;
 	s->run.counter = s->host;
+	s->run.area = s->host;
+	s->run.cpu_late = 0;
 	if (start_worker(s, cpu_adds))
 		return (1);
 	/* the launch of this library returns when the grid has ended */
@@ -284,8 +344,12 @@ exercise_atomic(void)
 	memset(&s, 0, sizeof(s));
 	bad = run_atomic(&s, &got);
 	if (!bad) {
-		printf("sysatomic expected %u received %u (lost updates %d)\n", want, (uint32_t)got, (int)(want - (uint32_t)got));
-		bad = (uint32_t)got != want;
+		uint32_t gpu_late = atomic_load(&s.run.area[CTL_LATE]);
+
+		printf("sysatomic expected %u received %u (lost updates %d); the two sides met at their midpoints: "
+		    "%u GPU waits and %d CPU waits gave up\n", want, (uint32_t)got, (int)(want - (uint32_t)got), gpu_late,
+		    s.run.cpu_late);
+		bad = (uint32_t)got != want || gpu_late != 0 || s.run.cpu_late != 0;
 	}
 	return (finish(&s) || bad);
 }
