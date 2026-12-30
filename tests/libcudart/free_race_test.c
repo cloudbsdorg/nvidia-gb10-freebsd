@@ -22,7 +22,7 @@ extern void cudart_test_record(uintptr_t base, size_t size, int device);
 extern int cudart_test_unrecord(uintptr_t base);
 extern size_t cudart_test_size(uintptr_t base);
 
-enum { BYTES = 256, OTHER = 0x1000 };
+enum { BYTES = 256, OTHER = 0x1000, UNKNOWN = 0x2000 };
 
 static uintptr_t reused;
 static int hook_runs;
@@ -105,11 +105,38 @@ check_invalid(void)
 	CHECK_EQ(cudart_allocation_count(), before);
 }
 
+/* The driver answers the free with an error of its own (it does not know the
+ * address): nothing was freed, so the record taken out goes back, with its
+ * size, and the caller gets the error of the driver.  A record is planted at
+ * an address the driver never made. */
+static void
+check_refused(void)
+{
+	size_t before = cudart_allocation_count();
+
+	cudart_test_record(UNKNOWN, BYTES, 0);
+	CHECK_EQ(cudart_allocation_count(), before + 1);
+	/* the refusal is the driver's: only it answers invalid-value for an
+	 * address it did not make (the runtime has no such check) */
+	CHECK_EQ(cudaFree((void *)UNKNOWN), cudaErrorInvalidValue);
+	CHECK_EQ(cudart_allocation_count(), before + 1);
+	CHECK_EQ(cudart_test_size(UNKNOWN), BYTES);
+	CHECK_EQ(cudart_test_unrecord(UNKNOWN), 1);
+	CHECK_EQ(cudart_allocation_count(), before);
+	/* the pinned memory path: a host address the driver does not know has
+	 * no alias, so no record is taken and the planted one stays */
+	cudart_test_record(UNKNOWN, BYTES, 0);
+	CHECK(cudaFreeHost((void *)UNKNOWN) != cudaSuccess);
+	CHECK_EQ(cudart_test_unrecord(UNKNOWN), 1);
+	CHECK_EQ(cudart_allocation_count(), before);
+}
+
 int
 main(void)
 {
 	check_device();
 	check_host();
 	check_invalid();
+	check_refused();
 	return (t_done("Free records: the record goes before the memory"));
 }

@@ -304,6 +304,19 @@ cuMemGetInfo(size_t *free, size_t *total)
 	return (ops->info(context->provider_context, free, total));
 }
 
+/* The contract of the frees (cuMemFree, cuMemFreeHost), two rules:
+ *   CUDA_SUCCESS  the memory was released for the caller.  A provider whose
+ *                 unmap for the GPU was refused keeps the object on its
+ *                 pending list and the call still succeeds: the caller has
+ *                 nothing to retry.
+ *   an error      nothing was released.  A pointer the library made is
+ *                 still its caller's and can be freed again; a pointer it
+ *                 never made (an address in the middle of an allocation, a
+ *                 foreign one) was never the caller's to free.
+ * Every check that can refuse (no current context, an unknown address, a
+ * sticky error of the context, say) stands before the release.  The runtime
+ * (cudaFree, cudaFreeHost) relies on it: it puts the record of the memory it
+ * took out back on an error. */
 CUresult
 cuMemFree(CUdeviceptr dptr)
 {
@@ -316,6 +329,7 @@ cuMemFree(CUdeviceptr dptr)
 	return (result);
 }
 
+/* The contract of cuMemFree holds for this call too. */
 CUresult
 cuMemFreeHost(void *p)
 {

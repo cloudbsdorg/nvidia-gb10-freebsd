@@ -32,6 +32,39 @@ check_unavailable(CUresult want)
 	CHECK_EQ(cuMemsetD16Async(0, PATTERN, 1, NULL), want);
 }
 
+/* The contract of the frees: an error means nothing was released, the
+ * pointer is still valid and can be freed again; success means released. */
+static void
+check_free_contract(CUcontext owner)
+{
+	CUdeviceptr pointer = 0;
+	void *host = NULL;
+	unsigned char byte = 0;
+
+	CHECK_EQ(cuMemAlloc(&pointer, WORD_COUNT), CUDA_SUCCESS);
+	/* a pointer into the middle of the allocation is no pointer to free */
+	CHECK_EQ(cuMemFree(pointer + 1), CUDA_ERROR_INVALID_VALUE);
+	/* no current context: refused, the allocation is untouched */
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
+	CHECK_EQ(cuMemFree(pointer), CUDA_ERROR_INVALID_CONTEXT);
+	CHECK_EQ(cuCtxSetCurrent(owner), CUDA_SUCCESS);
+	CHECK_EQ(cuMemsetD8(pointer, 7, WORD_COUNT), CUDA_SUCCESS);
+	CHECK_EQ(cuMemcpyDtoH(&byte, pointer, 1), CUDA_SUCCESS);
+	CHECK_EQ(byte, 7);
+	/* the refusals did not release it: it frees once, and then it is gone */
+	CHECK_EQ(cuMemFree(pointer), CUDA_SUCCESS);
+	CHECK(cuMemFree(pointer) != CUDA_SUCCESS);
+	CHECK_EQ(cuMemHostAlloc(&host, WORD_COUNT, 0), CUDA_SUCCESS);
+	if (host == NULL)
+		return;
+	CHECK_EQ(cuMemFreeHost((char *)host + 1), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
+	CHECK_EQ(cuMemFreeHost(host), CUDA_ERROR_INVALID_CONTEXT);
+	CHECK_EQ(cuCtxSetCurrent(owner), CUDA_SUCCESS);
+	CHECK_EQ(cuMemFreeHost(host), CUDA_SUCCESS);
+	CHECK(cuMemFreeHost(host) != CUDA_SUCCESS);
+}
+
 static void
 check_host(CUcontext owner, CUcontext other)
 {
@@ -300,6 +333,7 @@ main(void)
 	CHECK_EQ(cuCtxCreate(&other, CU_CTX_SCHED_AUTO, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxCreate(&owner, CU_CTX_SCHED_AUTO, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxSetCurrent(owner), CUDA_SUCCESS);
+	check_free_contract(owner);
 	check_host(owner, other);
 	check_device(owner, other);
 	check_volume_lifetime(owner);

@@ -87,6 +87,21 @@ allocation_take(uintptr_t base, struct allocation *entry)
 	return (found);
 }
 
+/* The driver answered the free with an error: by its contract (cuMemFree)
+ * nothing was released, the address is still taken and nobody can be given
+ * it, so the record goes back.  The caller gets the error of the driver
+ * either way; the reason says when the record could not be put back (the
+ * table could not grow). */
+static cudaError_t
+allocation_restore(int taken, const struct allocation *entry, CUresult result,
+    const char *what, const char *what_lost)
+{
+	if (taken && allocation_add(entry->base, entry->size,
+	    entry->device) != 0)
+		return (cudart_driver_fail(result, what_lost));
+	return (cudart_driver_fail(result, what));
+}
+
 #ifdef CUDA_NATIVE_TESTING
 /* Test seams: a call run right after the driver freed the memory, the number
  * of records in the table, and a record made or taken by the test. */
@@ -351,8 +366,9 @@ cudaError_t
 cudaFree(void *ptr)
 {
 	cudaError_t ready;
-	struct allocation held;
+	struct allocation held = { 0 };
 	CUresult result;
+	int taken;
 
 	if (ptr == NULL)
 		return (cudaSuccess);
@@ -362,14 +378,17 @@ cudaFree(void *ptr)
 	ready = cudart_context_ensure(NULL);
 	if (ready != cudaSuccess)
 		return (ready);
-	/* The record goes first and is not put back: whatever the driver says
-	 * of the free, the memory is gone for the caller, and a record kept
-	 * for it would name an address another thread may be given. */
-	(void)allocation_take((uintptr_t)ptr, &held);
+	/* The record goes first: once the driver has freed the memory another
+	 * thread can be given the address, and its record must not be the one
+	 * this call forgets.  When the driver refuses, nothing was freed and
+	 * the record goes back. */
+	taken = allocation_take((uintptr_t)ptr, &held);
 	result = cuMemFree((CUdeviceptr)(uintptr_t)ptr);
 	if (result != CUDA_SUCCESS)
-		return (cudart_driver_fail(result,
-		    "the driver did not release the memory on the device"));
+		return (allocation_restore(taken, &held, result,
+		    "the driver did not release the memory on the device",
+		    "the driver did not release the memory on the device, and "
+		    "the record of it could not be put back"));
 	AFTER_DRIVER_FREE();
 	return (cudaSuccess);
 }
@@ -434,8 +453,9 @@ cudaFreeHost(void *ptr)
 {
 	cudaError_t ready;
 	CUdeviceptr alias = 0;
-	struct allocation held;
+	struct allocation held = { 0 };
 	CUresult result;
+	int taken;
 
 	if (ptr == NULL)
 		return (cudaSuccess);
@@ -447,12 +467,13 @@ cudaFreeHost(void *ptr)
 		return (ready);
 	if (host_device_address(&alias, ptr) != CUDA_SUCCESS)
 		alias = 0;
-	if (alias != 0)
-		(void)allocation_take((uintptr_t)alias, &held);
+	taken = alias != 0 && allocation_take((uintptr_t)alias, &held);
 	result = cuMemFreeHost(ptr);
 	if (result != CUDA_SUCCESS)
-		return (cudart_driver_fail(result,
-		    "the driver did not release the pinned host memory"));
+		return (allocation_restore(taken, &held, result,
+		    "the driver did not release the pinned host memory",
+		    "the driver did not release the pinned host memory, and "
+		    "the record of its device address could not be put back"));
 	AFTER_DRIVER_FREE();
 	return (cudaSuccess);
 }
