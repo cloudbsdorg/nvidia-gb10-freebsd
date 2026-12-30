@@ -982,26 +982,81 @@ guard_undef()
 	return 0
 }
 
-# guard_kld_fragment <file>: an rc.conf.d/kld file of the base may stay when it only appends modules to the kld_list
-# the kit wrote into rc.conf (kld_list="${kld_list} nmdm") and none of them is a module the kit refuses.  Prints "pass ..."
-# or "fail ..." and returns 0 or 1.  A line that sets kld_list without the ${kld_list} prefix replaces the kit's list, with
-# or without export in front of it.  The modules appended are read as written: a $ or a backquote in them is an expansion
-# the guard cannot read, and a ; & or | after an assignment starts another command the guard cannot read, as unset does:
-# all are refused.  An empty assignment (kld_list=, kld_list="") replaces the list by nothing and an unset clears it: both
-# are refused, also when they are the only line of the file.
+# guard_kld_eval <list before> <file>...: what the kld_list is after the files are sourced, in this order, the way rc
+# sources them: a fresh sh with an empty environment, no input, an empty directory of its own, a time limit
+# (GUARD_KLD_TIMEOUT seconds, 5 by default) and, when this runs as root, the user nobody.  Prints the list and returns 0;
+# returns 1 and prints why when a fragment prints anything, ends with an error, leaves the shell early or is stopped.
+# What this does and does not stop, exactly: PATH is /nonexistent, so a program named without a directory is not found
+# (the shell's own commands only, status 127).  A program named by its absolute path (/usr/bin/touch ...) IS found and
+# runs, and so does a redirection to an absolute path: nothing here stops it.  What limits it is the user: as root the
+# evaluation runs as nobody, in a directory nobody cannot write (the scratch directory belongs to root, mode 755), so it
+# can write only what every user can write (/tmp and /var/tmp), read what every user can read and use the network as
+# nobody does.  Run unprivileged (the test's case, never a boot) it is the caller who runs it, with the caller's rights.
+guard_kld_eval()
+{
+	_ge_before=$1; shift
+	_ge_dir=$(mktemp -d /var/tmp/guard-kld.XXXXXXXX) || { echo "cannot make a scratch directory to read the kld files in"; return 1; }
+	chmod 755 "$_ge_dir"
+	_ge_who=
+	[ "$(id -u)" != 0 ] || _ge_who="/usr/sbin/chroot -u nobody -g nobody /"
+	: > "$_ge_dir/res"; : > "$_ge_dir/out"; chmod 666 "$_ge_dir/res" "$_ge_dir/out"
+	mkdir "$_ge_dir/cwd"; chmod 755 "$_ge_dir/cwd"
+	# the program the fresh shell runs: every fragment, then the list on descriptor 3
+	_ge_prog='kld_list=$1; shift; for _f in "$@"; do . "$_f" || exit 70; done; printf "%s" "$kld_list" >&3'
+	_ge_rc=0
+	( cd "$_ge_dir/cwd" && /usr/bin/timeout "${GUARD_KLD_TIMEOUT:-5}" $_ge_who /usr/bin/env -i PATH=/nonexistent \
+	    /bin/sh -c "$_ge_prog" kld-eval "$_ge_before" "$@" < /dev/null > "$_ge_dir/out" 2>&1 3> "$_ge_dir/res" ) || _ge_rc=$?
+	if [ "$_ge_rc" = 124 ]; then rm -rf "$_ge_dir"; echo "does not end within ${GUARD_KLD_TIMEOUT:-5} seconds"; return 1; fi
+	if [ "$_ge_rc" != 0 ]; then rm -rf "$_ge_dir"; echo "ends with an error (status $_ge_rc)"; return 1; fi
+	if [ -s "$_ge_dir/out" ]; then _ge_o=$(head -c 200 "$_ge_dir/out" | tr '\n' ' '); rm -rf "$_ge_dir"; echo "prints something ($_ge_o)"; return 1; fi
+	if [ ! -s "$_ge_dir/res" ] && [ -n "$_ge_before" ]; then rm -rf "$_ge_dir"; echo "leaves an empty list or leaves the shell before it ends"; return 1; fi
+	cat "$_ge_dir/res"; rm -rf "$_ge_dir"
+	return 0
+}
+
+# guard_kld_compare <list before> <list after> <file>: nothing of the list before is missing after (a module the kit
+# strips on purpose may be), and nothing added is a module the kit refuses.  Prints "fail ..." and returns 1 if not.
+guard_kld_compare()
+{
+	_gk_before=$1; _gk_after=$2
+	for _gk_w in $_gk_before; do
+		case " $_gk_after " in *" $_gk_w "*) continue ;; esac
+		printf '%s\n' "${_gk_w##*/}" | grep -Eiq "$GUARD_FORBID_RE" && continue
+		echo "fail $3 drops $_gk_w from the kit's list: the file replaces the list"
+		return 1
+	done
+	_gk_bad=
+	for _gk_w in $_gk_after; do
+		case " $_gk_before " in *" $_gk_w "*) continue ;; esac
+		_gk_b=${_gk_w##*/}; _gk_b=${_gk_b%.ko}
+		printf '%s\n' "$_gk_b" | grep -Eiq "$GUARD_FORBID_RE" && _gk_bad="$_gk_bad$_gk_w "
+	done
+	[ -z "$_gk_bad" ] || { echo "fail $3 appends a module the kit refuses: $_gk_bad"; return 1; }
+	return 0
+}
+
+# guard_kld_fragment <file> [list before]: an rc.conf.d/kld file of the base may stay when, sourced by a shell the way rc
+# sources it (guard_kld_eval), it keeps every module of the list before it and adds only modules the kit does not refuse.
+# The list before is two names the guard makes up, so a replacement or a clearing is seen whatever way the file does it
+# (an assignment with a prefix, unset in any spelling, eval, a function), plus the list given as the second argument (the
+# kit's own); a module the kit strips on purpose (GUARD_FORBID_RE) may be missing from it.  The file must print nothing and
+# end without an error, in time.  Prints "pass ..." or "fail ..." and returns 0 or 1.  The lines are read first, cheaply,
+# for the message that says what is wrong: unset, an assignment that does not begin with the kit's list, an expansion, a
+# ; & or | after an assignment; they only refuse, they never pass a file.
 guard_kld_fragment()
 {
+	_gk_file=$1; _gk_real=${2:-}
 	_gk_unset='^[[:space:]]*unset([[:space:]].*)?kld_list'
 	_gk_set='^[[:space:]]*(export[[:space:]]+)?kld_list='
 	if grep -Eq "$_gk_unset" "$1"; then
-		echo "fail $1 runs unset: the guard cannot read what it clears"
+		echo "fail $1 runs unset: it clears the list"
 		return 1
 	fi
-	grep -Eq "$_gk_set" "$1" || { echo "pass $1 sets no kld_list"; return 0; }
 	_gk_lines=$(sed -n -E "s/$_gk_set//p" "$1")
 	# one assignment per line is judged on its own: an empty value (or one that is empty once the quotes are gone) is a
 	# replacement by nothing, which a $(...) of the lines would swallow
-	while IFS= read -r _gk_line; do
+	[ -z "$_gk_lines" ] && ! grep -Eq "$_gk_set" "$1" || while IFS= read -r _gk_line; do
+		[ -n "$_gk_line" ] || { echo "fail $1 sets kld_list to nothing"; return 1; }
 		_gk_plain=$(printf '%s' "$_gk_line" | tr -d "\"'")
 		case $_gk_plain in
 		*[\;\&\|]*) echo "fail $1 runs more than one command around kld_list (a ; & | or an unset): the guard cannot read it"; return 1 ;;
@@ -1011,11 +1066,13 @@ guard_kld_fragment()
 	done <<GK_EOF
 $_gk_lines
 GK_EOF
-	_gk_exp=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | sed 's/^\$[{]*kld_list[}]*//' | grep -F -e '$' -e '`' || :)
-	[ -z "$_gk_exp" ] || { echo "fail $1 appends text the guard cannot read (an expansion): $_gk_exp"; return 1; }
-	_gk_bad=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | sed 's/^\$[{]*kld_list[}]*//' | tr -s ' \t' '\n\n' | sed 's|^.*/||; s|\.ko$||' | grep -Ei "$GUARD_FORBID_RE" | tr '\n' ' ' || :)
-	[ -z "$_gk_bad" ] || { echo "fail $1 appends a module the kit refuses: $_gk_bad"; return 1; }
-	echo "pass $1 only appends modules the kit allows"
+	_gk_before="kit_module_a kit_module_b${_gk_real:+ $_gk_real}"
+	if ! _gk_after=$(guard_kld_eval "$_gk_before" "$_gk_file"); then
+		echo "fail $1 $_gk_after: the guard reads a kld file by running it, and it must print nothing and end well"
+		return 1
+	fi
+	guard_kld_compare "$_gk_before" "$_gk_after" "$1" || return 1
+	if [ "$_gk_after" = "$_gk_before" ]; then echo "pass $1 sets no kld_list"; else echo "pass $1 only appends modules the kit allows"; fi
 	return 0
 }
 

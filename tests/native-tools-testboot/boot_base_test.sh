@@ -34,6 +34,21 @@ frag exp_empty 'export kld_list='
 frag unset_only 'unset kld_list'
 frag unset_v "$(printf '# the base clears it\nunset -v kld_list')"
 frag append_plain 'kld_list=${kld_list}\ nmdm'
+frag prefix_empty 'KEEP=1 kld_list='
+frag and_unset 'true && unset kld_list'
+frag unset_quoted "unset kld'_list'"
+frag by_name "$(printf 'n=kld\neval "${n}_list=nmdm"')"
+frag by_var "$(printf 'v=kld_list\neval "$v="')"
+frag by_indirect "$(printf 'v=kld_list\nread_it() { eval "$1=amdgpu"; }\nread_it $v')"
+frag fn_clear "$(printf 'f() { kld_list=; }\nf')"
+frag prints "$(printf 'kld_list="${kld_list} nmdm"\necho hello')"
+frag errs "$(printf 'kld_list="${kld_list} nmdm"\nfalse')"
+frag exits "$(printf 'kld_list=\nexit 0')"
+frag external "$(printf 'kld_list="${kld_list} nmdm"\nfetch http://invalid.example/x')"
+frag abs_print "$(printf 'kld_list="${kld_list} nmdm"\n/bin/echo hello')"
+frag abs_touch "$(printf 'kld_list="${kld_list} nmdm"\n/usr/bin/touch %s/abs-marker' "$T")"
+frag hangs "$(printf 'kld_list="${kld_list} nmdm"\nwhile :; do :; done')"
+frag sub_keep 'kld_list="${kld_list} nmdm"'
 G=$kit/guard.sh
 check "a kld file that appends nmdm stays" "$(verdict "$G" "$T/append")" pass
 check "a kld file without kld_list stays" "$(verdict "$G" "$T/none")" pass
@@ -56,6 +71,29 @@ check "an unset alone is refused" "$(verdict "$G" "$T/unset_only")" fail
 check "an unset with an option after a comment is refused" "$(verdict "$G" "$T/unset_v")" fail
 check "an append through a variable is refused: the guard cannot read it" "$(verdict "$G" "$T/expand")" fail
 check "an append through a command substitution is refused" "$(verdict "$G" "$T/backquote")" fail
+check "KEEP=1 kld_list= (a prefix before the assignment) is refused" "$(verdict "$G" "$T/prefix_empty")" fail
+check "true && unset kld_list is refused" "$(verdict "$G" "$T/and_unset")" fail
+check "unset with a quoted name is refused" "$(verdict "$G" "$T/unset_quoted")" fail
+check "a list set through another variable's name (eval) is refused" "$(verdict "$G" "$T/by_name")" fail
+check "a list emptied through a variable that holds its name is refused" "$(verdict "$G" "$T/by_var")" fail
+check "a list replaced through a function and a variable is refused" "$(verdict "$G" "$T/by_indirect")" fail
+check "a list emptied in a function is refused" "$(verdict "$G" "$T/fn_clear")" fail
+check "a fragment that prints something is refused" "$(verdict "$G" "$T/prints")" fail
+check "a fragment that ends with an error is refused" "$(verdict "$G" "$T/errs")" fail
+check "a fragment that leaves the shell early is refused" "$(verdict "$G" "$T/exits")" fail
+check "a fragment that runs a program is refused (no tool is on its path)" "$(verdict "$G" "$T/external")" fail
+# PATH is /nonexistent, so only a program named without a directory is stopped.  One named by its absolute path is
+# found: what it prints is refused like any print, what it does quietly is not seen (guard_kld_eval says what limits it:
+# the user, nobody under root; here the unprivileged caller, which is only the test's case).
+check "a fragment that runs a program by its absolute path and prints is refused" "$(verdict "$G" "$T/abs_print")" fail
+rm -f "$T/abs-marker"
+check "a fragment that runs a program by its absolute path quietly is not stopped by the path" "$(verdict "$G" "$T/abs_touch")" pass
+if [ "$(id -u)" != 0 ]; then
+	check "that program ran, as the user of the test" "$([ -f "$T/abs-marker" ] && echo ran || echo not)" ran
+fi
+rm -f "$T/abs-marker"
+check "a file that is named relative to the directory of the caller is refused (the evaluation starts elsewhere)" "$(GA=$(cd "$kit" && pwd)/guard.sh; cd "$T" && verdict "$GA" append)" fail
+check "a fragment that never ends is refused at the time limit" "$(GUARD_KLD_TIMEOUT=1 verdict "$G" "$T/hangs")" fail
 
 options() { # boot-safety.sh: the options of a kernel configuration, on one line
 	printf '%s\n' "$2" > "$T/kernel.conf"
