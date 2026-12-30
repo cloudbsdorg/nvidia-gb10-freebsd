@@ -133,5 +133,58 @@ sh "$guard" record "$repo" "$work/empty" "$out" > /dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 1 ] && [ ! -e "$out" ]; then ok "a payload with no device program is refused and nothing is written"; else bad "no program: status $rc"; fi
 
+# the compiler: a staged nvptx-compile needs the record of its build and the commit of the pin
+recorder=$here/device/compiler-record.sh
+pin=$work/compiler-pin.tsv
+pinned=1111111111111111111111111111111111111111
+other=2222222222222222222222222222222222222222
+printf 'openmesa\t%s\n' "$pinned" > "$pin"
+printf '\177ELF compiler\n' > "$work/payload/nvptx-compile"
+rm -f "$out" "$work/payload/compiler-build.tsv"
+BUILD_GUARD_PIN=$pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'no compiler-build.tsv' "$work/msg"; then
+	ok "a compiler with no record of its build is refused and nothing is written"
+else
+	bad "a compiler with no record: status $rc"
+fi
+sh "$recorder" "$work/payload/nvptx-compile" "$other" > /dev/null 2>&1
+BUILD_GUARD_PIN=$pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q "the pin is $pinned" "$work/msg"; then
+	ok "a compiler built from another commit than the pin is refused"
+else
+	bad "a compiler of another commit: status $rc"
+fi
+sh "$recorder" "$work/payload/nvptx-compile" "$pinned" > /dev/null 2>&1
+printf '\177ELF changed\n' > "$work/payload/nvptx-compile"
+BUILD_GUARD_PIN=$pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'its hash differs' "$work/msg"; then
+	ok "a compiler binary that is not the one the record names is refused"
+else
+	bad "a compiler with another hash: status $rc"
+fi
+printf '\177ELF compiler\n' > "$work/payload/nvptx-compile"
+BUILD_GUARD_PIN=$work/no-such-pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'no pin of the compiler' "$work/msg"; then
+	ok "a compiler is refused when there is no pin to compare with"
+else
+	bad "a compiler with no pin: status $rc"
+fi
+if sh "$recorder" "$work/payload/nvptx-compile" abc123 "$work/short.tsv" > /dev/null 2>&1; then
+	bad "compiler-record.sh accepts a short commit"
+else
+	ok "compiler-record.sh refuses a commit that is not 40 hex digits"
+fi
+BUILD_GUARD_PIN=$pin sh "$guard" record "$repo" "$work/payload" "$out" > /dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$(sed -n 2p "$out")" = "openmesa	$pinned" ] && grep -q '	nvptx-compile$' "$out"; then
+	ok "the compiler of the pin, with its record, is accepted: the record names the openmesa commit and the hash of the binary"
+else
+	bad "the compiler of the pin is refused: status $rc"
+fi
+
 echo "build_guard_test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

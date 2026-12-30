@@ -12,7 +12,11 @@
 #       Writes OUTFILE: the line "commit<TAB>FULL-COMMIT" and one line "SHA256<TAB>NAME" for each device program (device_*), the
 #       manifest (device-cuda-rows.txt) and the libraries that the programs link, found in PAYLOAD, in the order of their names.  It
 #       runs the check first and writes nothing when the check does not pass.  build.sh calls both; the kit stages OUTFILE
-#       (device-build.tsv) and its row device-cuda-rows copies it into the results of the run.
+#       (device-build.tsv) and its row device-cuda-rows copies it into the results of the run.  When PAYLOAD has nvptx-compile, it also
+#       needs compiler-build.tsv (device/compiler-record.sh) with the full openmesa commit and the hash of that binary, and the commit must
+#       be the one of the pin (tests/native-tools-testboot/compiler-pin.tsv of REPO, or the file BUILD_GUARD_PIN names); the commit is
+#       the second line of OUTFILE: "openmesa<TAB>FULL-COMMIT".  A compiler with no record, with another hash or with another commit
+#       than the pin is refused and nothing is written.
 #
 # Exit 0 done; 1 refused (a dirty tree, a missing file); 2 git does not answer; 64 a wrong use.
 set -u
@@ -67,15 +71,49 @@ EOF
 	return 0
 }
 
+# the openmesa commit of the staged compiler, when the record is valid, the binary is the recorded one and the commit is the pin's
+compiler_commit() {
+	_cpayload=$1
+	_cpin=$2
+	[ -f "$_cpayload/nvptx-compile" ] || return 0
+	_crec=$_cpayload/compiler-build.tsv
+	if [ ! -f "$_crec" ] || [ -L "$_crec" ]; then
+		echo "build-guard.sh: nvptx-compile has no compiler-build.tsv, so the commit of the compiler it was built from is not recorded" >&2
+		return 1
+	fi
+	_ccommit=$(awk -F'\t' 'NR == 1 && $1 == "openmesa" && NF == 2 && $2 ~ /^[0-9a-f]{40}$/ { print $2 }' "$_crec")
+	_chash=$(awk -F'\t' 'NR == 2 && NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == "nvptx-compile" { print $1 }' "$_crec")
+	if [ -z "$_ccommit" ] || [ -z "$_chash" ] || [ "$(wc -l < "$_crec" | tr -d ' ')" != 2 ]; then
+		echo "build-guard.sh: compiler-build.tsv does not hold the full openmesa commit and the hash of nvptx-compile" >&2
+		return 1
+	fi
+	if [ "$(sha256_of "$_cpayload/nvptx-compile")" != "$_chash" ]; then
+		echo "build-guard.sh: nvptx-compile is not the binary that compiler-build.tsv records (its hash differs)" >&2
+		return 1
+	fi
+	_cpinned=$(awk -F'\t' 'NR == 1 && $1 == "openmesa" && NF == 2 && $2 ~ /^[0-9a-f]{40}$/ { print $2 }' "$_cpin" 2> /dev/null)
+	if [ -z "$_cpinned" ]; then
+		echo "build-guard.sh: there is no pin of the compiler to compare with ($_cpin)" >&2
+		return 1
+	fi
+	if [ "$_ccommit" != "$_cpinned" ]; then
+		echo "build-guard.sh: the compiler was built from openmesa $_ccommit, the pin is $_cpinned" >&2
+		return 1
+	fi
+	printf '%s\n' "$_ccommit"
+}
+
 record() {
 	_repo=$1
 	_payload=$2
 	_out=$3
 	check "$_repo" || return $?
 	_commit=$(head_commit "$_repo")
+	_compiler=$(compiler_commit "$_payload" "${BUILD_GUARD_PIN:-$_repo/tests/native-tools-testboot/compiler-pin.tsv}") || return 1
 	_tmp=$_out.new.$$
 	{
 		printf 'commit\t%s\n' "$_commit"
+		[ -z "$_compiler" ] || printf 'openmesa\t%s\n' "$_compiler"
 		for _name in $(ls "$_payload" | grep -E '^(device_[a-z0-9_]+|device-cuda-rows\.txt)$' | sort) $RECORDED_LIBRARIES; do
 			[ -f "$_payload/$_name" ] || continue
 			printf '%s\t%s\n' "$(sha256_of "$_payload/$_name")" "$_name"

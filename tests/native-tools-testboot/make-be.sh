@@ -183,7 +183,7 @@ FORBID_RE=$GUARD_FORBID_RE
 # not-available, and a stage that carries it without the other three (libcuda.so.1, cuda_launch_probe and
 # nvptx-compile) is refused: the four go together or the stream probe is left out.
 # gb10smmu.ko is staged for a GB10 (the rc one-shot loads it before nvidia.ko when the PCI ids say the machine is one).
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile gb10smmu.ko device_driver device_runtime device_ptx device_startup device_math device_occupancy device_occupancy_blocks device_directives device_sgemm device_dgemm device_cgemm device_hgemm device_grouped device_fast device_fp4 device_fp8 device_gemv device_gemv_batch device_vector_ex device_update_s device_update_d device_reduce_s device_reduce_d device_dot_s device_dot_d device_getrf_s device_getrf_d device_getrf_c device_getrs_s device_getrs_d device_getrs_c device_trsm_s device_trsm_d device_trsm_c device_trsm_batch_d device_trsm_batch_c device-cuda-rows.txt device-build.tsv libcudart.so.13 libcublas.so.13 libcublasLt.so.13 nvptx_card_runner ptx-card.tar build-manifest.json skip-reasons.json compiler-manifest.json"
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile gb10smmu.ko device_driver device_runtime device_ptx device_startup device_math device_occupancy device_occupancy_blocks device_directives device_sgemm device_dgemm device_cgemm device_hgemm device_grouped device_fast device_fp4 device_fp8 device_gemv device_gemv_batch device_vector_ex device_update_s device_update_d device_reduce_s device_reduce_d device_dot_s device_dot_d device_getrf_s device_getrf_d device_getrf_c device_getrs_s device_getrs_d device_getrs_c device_trsm_s device_trsm_d device_trsm_c device_trsm_batch_d device_trsm_batch_c device-cuda-rows.txt device-build.tsv compiler-build.tsv libcudart.so.13 libcublas.so.13 libcublasLt.so.13 nvptx_card_runner ptx-card.tar build-manifest.json skip-reasons.json compiler-manifest.json"
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
@@ -449,8 +449,12 @@ for _f in $OPTIONAL; do
 		_l=$(guard_device_manifest "$STAGE" "$OPTIONAL") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 		continue
 	fi
+	if [ "$_f" = compiler-build.tsv ]; then
+		echo "native $_f: the record of the compiler's build, checked by its hash and with nvptx-compile (guard_compiler_record)"
+		continue
+	fi
 	if [ "$_f" = device-build.tsv ]; then
-		_l=$(guard_device_build "$STAGE") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+		_l=$(guard_device_build "$STAGE" "$KITDIR/compiler-pin.tsv") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 		echo "native $_f: ${_l#* }"
 		continue
 	fi

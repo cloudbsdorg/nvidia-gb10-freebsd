@@ -577,15 +577,27 @@ cuda_launch_eval()
 # names has that hash.  The file itself is one of the staged files whose hash the kit checks.
 device_build_ok()
 {
-	local record=$MODS/device-build.tsv want name got
+	local record=$MODS/device-build.tsv want name got build
 	[ -f "$record" ] && [ ! -L "$record" ] && hash_ok device-build.tsv || return 1
+	# a staged compiler comes with the record of its build (compiler-build.tsv: its openmesa commit and the hash of the binary), and the
+	# record of the device programs names the same commit; the pin of the card tip was checked when the stage was made
+	if [ -f "$MODS/nvptx-compile" ]; then
+		build=$MODS/compiler-build.tsv
+		[ -f "$build" ] && [ ! -L "$build" ] && hash_ok compiler-build.tsv || return 1
+		want=$(awk -F'\t' 'NR == 1 && $1 == "openmesa" && NF == 2 && $2 ~ /^[0-9a-f]{40}$/ { print $2 }' "$build")
+		[ -n "$want" ] && grep -q "^openmesa	$want\$" "$record" || return 1
+		got=$(awk -F'\t' 'NR == 2 && NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == "nvptx-compile" { print $1 }' "$build")
+		[ -n "$got" ] && [ "$(sha256 -q "$MODS/nvptx-compile" 2> /dev/null)" = "$got" ] || return 1
+	fi
 	awk -F'\t' '
 	    NR == 1 { if ($1 != "commit" || NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
+	    NR == 2 && $1 == "openmesa" { if (NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
 	    NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || $2 !~ /^[A-Za-z0-9_.-]+$/ || seen[$2]++ { exit 1 }
 	    $2 ~ /^device_/ { programs++ }
 	    END { if (NR < 2 || !programs) exit 1 }' "$record" || return 1
 	while IFS='	' read -r want name; do
 		[ "$want" = commit ] && continue
+		[ "$want" = openmesa ] && continue
 		[ -f "$MODS/$name" ] || continue
 		got=$(sha256 -q "$MODS/$name" 2> /dev/null) || return 1
 		[ "$got" = "$want" ] || return 1
@@ -622,6 +634,7 @@ device_cuda_rows()
 		return 1
 	fi
 	cp "$MODS/device-build.tsv" "$OUT/device-build.tsv" || return 1
+	[ ! -f "$MODS/compiler-build.tsv" ] || cp "$MODS/compiler-build.tsv" "$OUT/compiler-build.tsv" || return 1
 	: > "$table" || return 1
 	failed=0
 	count=0

@@ -130,3 +130,43 @@ for script in make-be.sh check-be.sh; do
     grep -q 'guard_device_manifest ' "$kit/$script"
 done
 echo 'ok stage and clone validate the checked text manifest separately from ELF probes'
+# a staged compiler: the record of its build (compiler-build.tsv) and the pin
+pinned=1111111111111111111111111111111111111111
+printf 'openmesa\t%s\n' "$pinned" > "$work/compiler-pin.tsv"
+printf '\177ELF compiler\n' > "$MODS/nvptx-compile"
+chmod +x "$MODS/nvptx-compile"
+write_compiler_record() { # write_compiler_record COMMIT
+    sh "$kit/device/compiler-record.sh" "$MODS/nvptx-compile" "$1"
+    write_build_record "$FULL_COMMIT"
+    { sed -n 1p "$MODS/device-build.tsv"; printf 'openmesa\t%s\n' "$1"; sed -n '2,$p' "$MODS/device-build.tsv"
+      printf '%s\tnvptx-compile\n' "$(sha256 -q "$MODS/nvptx-compile")"; } > "$work/rec"
+    cp "$work/rec" "$MODS/device-build.tsv"
+}
+write_compiler_record "$pinned"
+guard_device_build "$MODS" "$work/compiler-pin.tsv" > /dev/null
+rm -f "$MODS/compiler-build.tsv"
+if guard_device_build "$MODS" "$work/compiler-pin.tsv" > /dev/null; then echo 'FAIL guard_device_build accepts a compiler with no record of its build'; exit 1; fi
+write_compiler_record 2222222222222222222222222222222222222222
+if guard_device_build "$MODS" "$work/compiler-pin.tsv" > /dev/null; then echo 'FAIL guard_device_build accepts a compiler of another commit than the pin'; exit 1; fi
+write_compiler_record "$pinned"
+if guard_device_build "$MODS" "$work/no-pin.tsv" > /dev/null; then echo 'FAIL guard_device_build accepts a compiler when there is no pin'; exit 1; fi
+sed '2d' "$MODS/device-build.tsv" > "$work/rec" && cp "$work/rec" "$MODS/device-build.tsv"
+if guard_device_build "$MODS" "$work/compiler-pin.tsv" > /dev/null; then echo 'FAIL guard_device_build accepts a build record that does not name the compiler commit'; exit 1; fi
+# the row: it runs only with a record that names the compiler and ties it to the binary
+write_compiler_record "$pinned"
+rm -f "$OUT/status"
+printf 'ptx-0043 device_math add\n' > "$MODS/device-cuda-rows.txt"
+hash_ok() { return 0; }
+device_cuda_rows
+test -f "$OUT/compiler-build.tsv"
+printf '\177ELF changed\n' > "$MODS/nvptx-compile"
+rm -f "$OUT/status"
+if device_build_ok; then echo 'FAIL device_build_ok accepts a compiler that is not the recorded binary'; exit 1; fi
+write_compiler_record "$pinned"
+rm -f "$MODS/compiler-build.tsv"
+if device_build_ok; then echo 'FAIL device_build_ok accepts a compiler with no record of its build'; exit 1; fi
+for script in make-be.sh check-be.sh; do
+    grep '^OPTIONAL=' "$kit/$script" | grep -q 'compiler-build.tsv'
+    grep -q 'compiler-pin.tsv' "$kit/$script"
+done
+echo 'ok a staged compiler needs the record of its build and the commit of the pin: stage, clone and row refuse the others'

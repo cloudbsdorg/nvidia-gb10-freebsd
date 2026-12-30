@@ -248,6 +248,15 @@ program, of the manifest and of the libraries. The stage and the clone check tha
 `coverage_test.py` counts a row as proven by a run of committed code only for a run that has it.
 
 Include the resulting programs, manifest and `device-build.tsv` in the stage checksum list.
+
+The compiler is part of the build.  A stage that carries `nvptx-compile` carries `compiler-build.tsv` beside it, written by the step
+that builds the compiler with `device/compiler-record.sh BINARY COMMIT` (the line `openmesa<TAB>` and the full openmesa commit, then
+the SHA-256 and `nvptx-compile`), and `tests/native-tools-testboot/compiler-pin.tsv` (the line `openmesa<TAB>` and the full commit)
+names the commit the card tip is run with.  `device/build.sh` (build-guard.sh), the stage check of `make-be.sh`, the clone check of
+`check-be.sh` and the row device-cuda-rows refuse a compiler with no record, with a hash that is not the binary's, or whose commit is not
+the pin; `device-build.tsv` then has the second line `openmesa<TAB>COMMIT`, and the results carry `compiler-build.tsv`.  Add
+`compiler-build.tsv` to the stage checksum list.  The record is the word of the step that built the compiler: the kit checks that it
+is whole, that it fits the binary and that it names the pin, and cannot see inside the binary.
 A pass means the indicated case passed on this boot. It covers the
 specific inputs in the probe and does not certify every instruction form,
 other SM versions or the architecture and application feature matrices.

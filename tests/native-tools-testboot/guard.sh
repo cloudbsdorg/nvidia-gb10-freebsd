@@ -1206,21 +1206,67 @@ guard_device_manifest()
 	echo "pass device coverage manifest names staged native probes"
 }
 
-# guard_device_build DIR: the record of the build of the device programs (device-build.tsv, written by device/build-guard.sh from a
+# guard_compiler_record DIR PIN: the staged nvptx-compile comes with compiler-build.tsv (device/compiler-record.sh: the line
+# "openmesa<TAB>40 hex digits" and the line "SHA-256<TAB>nvptx-compile"), the hash is the binary's, and the commit is the one of the pin
+# (compiler-pin.tsv: the line "openmesa<TAB>40 hex digits").  Prints "pass ... COMMIT" or "fail ...".
+guard_compiler_record()
+{
+	local directory pin record commit want got pinned
+	directory=$1
+	pin=$2
+	record=$directory/compiler-build.tsv
+	if [ ! -f "$record" ] || [ -L "$record" ]; then
+		echo "fail nvptx-compile has no compiler-build.tsv: the commit of the compiler it was built from is not recorded"
+		return 1
+	fi
+	commit=$(awk -F'\t' 'NR == 1 && $1 == "openmesa" && NF == 2 && $2 ~ /^[0-9a-f]{40}$/ { print $2 }' "$record")
+	want=$(awk -F'\t' 'NR == 2 && NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == "nvptx-compile" { print $1 }' "$record")
+	if [ -z "$commit" ] || [ -z "$want" ] || [ "$(wc -l < "$record" | tr -d ' ')" != 2 ]; then
+		echo "fail compiler-build.tsv does not hold the full openmesa commit and the hash of nvptx-compile"
+		return 1
+	fi
+	got=$(sha256 -q "$directory/nvptx-compile" 2> /dev/null) || got=$(sha256sum "$directory/nvptx-compile" | cut -d' ' -f1)
+	if [ "$got" != "$want" ]; then
+		echo "fail nvptx-compile is not the binary that compiler-build.tsv records (its hash differs)"
+		return 1
+	fi
+	pinned=
+	[ -z "$pin" ] || pinned=$(awk -F'\t' 'NR == 1 && $1 == "openmesa" && NF == 2 && $2 ~ /^[0-9a-f]{40}$/ { print $2 }' "$pin" 2> /dev/null)
+	if [ -z "$pinned" ]; then
+		echo "fail there is no pin of the compiler to compare with (compiler-pin.tsv)"
+		return 1
+	fi
+	if [ "$commit" != "$pinned" ]; then
+		echo "fail the compiler was built from openmesa $commit, the pin is $pinned"
+		return 1
+	fi
+	echo "pass the compiler is the build of the commit of the pin, openmesa $commit"
+}
+
+# guard_device_build DIR [PIN]: the record of the build of the device programs (device-build.tsv, written by device/build-guard.sh from a
 # tree with nothing uncommitted): the first line "commit<TAB>" and the full commit (40 hex digits), then "SHA256<TAB>NAME" lines, at least
 # one for a device program, and every named file that is staged must have the recorded hash.  A run on a card is evidence only for
 # programs this record ties to a commit.
 guard_device_build()
 {
-	local directory record name want got
+	local directory pin record name want got line
 	directory=$1
+	pin=${2:-}
 	record=$directory/device-build.tsv
 	if [ ! -f "$record" ] || [ -L "$record" ]; then
 		echo "fail missing or linked device-build.tsv"
 		return 1
 	fi
+	if [ -f "$directory/nvptx-compile" ]; then
+		line=$(guard_compiler_record "$directory" "$pin") || { echo "$line"; return 1; }
+		if ! grep -q "^openmesa	${line##* }\$" "$record"; then
+			echo "fail device-build.tsv does not name the openmesa commit of the staged compiler (${line##* })"
+			return 1
+		fi
+	fi
 	if ! awk -F'\t' '
 	    NR == 1 { if ($1 != "commit" || NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
+	    NR == 2 && $1 == "openmesa" { if (NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
 	    NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || $2 !~ /^[A-Za-z0-9_.-]+$/ || seen[$2]++ { exit 1 }
 	    $2 ~ /^device_/ { programs++ }
 	    END { if (NR < 2 || !programs) exit 1 }
@@ -1230,6 +1276,7 @@ guard_device_build()
 	fi
 	while IFS="	" read -r want name; do
 		[ "$want" = commit ] && continue
+		[ "$want" = openmesa ] && continue
 		[ -f "$directory/$name" ] || continue
 		got=$(sha256 -q "$directory/$name" 2> /dev/null) || got=$(sha256sum "$directory/$name" | cut -d' ' -f1)
 		if [ "$got" != "$want" ]; then
