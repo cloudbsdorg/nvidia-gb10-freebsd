@@ -150,5 +150,13 @@ else
 	bad "device/record_run_test.py failed: $(grep FAIL "$work/record-run.out" | head -1)"
 fi
 
+# the verdict of trap_reference.cu, the program that is to settle the error code of trap and brkpt under NVIDIA's CUDA
+if cc -std=gnu11 -Wall -Wextra -Werror -I"$here/device" "$here/device/trap_reference_test.c" -o "$work/trap_reference_test" 2>"$work/trap-reference.log" &&
+    "$work/trap_reference_test" >"$work/trap-reference.out" 2>&1; then
+	ok "trap_reference.cu judges a refused launch, a control that completes and a trap that fires as it should (device/trap_reference_test.c)"
+else
+	bad "device/trap_reference_test.c: $(grep -m1 'FAIL\|error' "$work/trap-reference.out" "$work/trap-reference.log")"
+fi
+
 echo "device_runs_check_test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

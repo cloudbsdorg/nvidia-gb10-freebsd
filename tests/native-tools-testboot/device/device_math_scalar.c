@@ -492,8 +492,8 @@ static const struct scalar_case cases[] = {
 	{ "scalar_trap", "setp.eq.u32 %p,%t,0; @%p trap;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
 	{ "scalar_brkpt", "brkpt;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
 	/* The controls of the two above: the same kernel without the instruction must complete, so a failure of the other two is the
-	 * instruction and not the launch. */
-	{ "scalar_trap_control", "mov.b32 %d,0;", ref_none, 0, CUDA_SUCCESS },
+	 * instruction and not the launch.  The trap control keeps the predicated path of lane 0 and puts a move where the trap is. */
+	{ "scalar_trap_control", "setp.eq.u32 %p,%t,0; @%p mov.b32 %d,0;", ref_none, 0, CUDA_SUCCESS },
 	{ "scalar_brkpt_control", "mov.b32 %d,0;", ref_none, 0, CUDA_SUCCESS },
 };
 
@@ -577,7 +577,7 @@ selftest_check(const char *what, uint32_t got, uint32_t want)
  * instructions: cuda_nvrm_launch.c reports EVERY device exception as that error.  A run of this exercise on a card of ours thus cannot
  * settle which error the instruction gives; it can only show that the trap raised an exception and the control kernel did not.
  * OPEN QUESTION: the error code is settled by the same two kernels run under NVIDIA's own CUDA, which is what trap_reference.cu in this
- * directory is for (nvcc trap_reference.cu -o trap_reference; run it as "trap_reference control|trap|brkpt", one process for each,
+ * directory is for (nvcc trap_reference.cu -o trap_reference; run it three times, as "trap_reference control", "trap_reference trap" and "trap_reference brkpt",
  * because the context does not survive an exception).  trap and brkpt are separate cases on purpose: they need not end the same way,
  * and when that run is made the expectation of each is set from its output.  The printed line names the error each one gave here;
  * a different error fails the case.
