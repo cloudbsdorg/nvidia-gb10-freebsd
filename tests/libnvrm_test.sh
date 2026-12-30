@@ -449,6 +449,19 @@ expect_rc "adversary_test (copies into unmapped pages, classes of other generati
 }
 part adversary_test
 
+sem_pool_limit_test() {
+# The pool of semaphores is below the narrowest semaphore field of the device, wherever the RM places high.
+cc $CINC -Werror $coverage -o "$W/cov/sem_pool_limit_test" "$T/sem_pool_limit_test.c" @"$W/covered/objects" >"$W/cc-sem_pool_limit_test.log" 2>&1
+rc=$?
+expect_rc "sem_pool_limit_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-sem_pool_limit_test.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W ./sem_pool_limit_test >"$W/sem_pool_limit_test.out" 2>&1)
+rc=$?
+expect_rc "sem_pool_limit_test (a pool below 2^40 under high placement)" $rc 0
+[ $rc -eq 0 ] || grep -E '^(FAIL|profile)' "$W/sem_pool_limit_test.out" | head -20
+}
+part sem_pool_limit_test
+
 semaphore_test() {
 cc $CINC -Werror $coverage -o "$W/cov/sem_test" "$T/sem_test.c" @"$W/covered/objects" >"$W/cc8.log" 2>&1
 rc=$?

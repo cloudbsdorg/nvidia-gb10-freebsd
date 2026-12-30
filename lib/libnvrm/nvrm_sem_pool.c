@@ -67,20 +67,50 @@ nvrm_sem_pool_release_one(nvrm_sem_pool *pool)
 	free(pool);
 }
 
-int
-nvrm_sem_pool_create(nvrm_client *cl, const nvrm_sem_pool_params *p,
-    nvrm_sem_pool **poolp)
+/* The pool's memory: its VA below the narrowest semaphore field, the system
+ * memory, the mappings for the GPU and the CPU, zeroed. */
+static int
+nvrm_sem_pool_memory(nvrm_client *cl, nvrm_sem_pool *pool, uint64_t mapbytes)
 {
-	nvrm_sem_pool *pool;
 	nvrm_va_params vp;
 	nvrm_mem_params mp;
 	nvrm_gpu_map_params gp;
-	uint64_t bytes, mapbytes;
-	unsigned slots;
 	int rc;
 
-	if (!nvrm_client_is_live(cl))
-		return (NVRM_E_INVAL);
+	/*
+	 * The address goes into the semaphore address of the host class, which
+	 * holds 40 bits in the classes clc36f to clc56f (SEM_ADDR_HI_OFFSET 7:0
+	 * in clc36f.h, clc46f.h and clc56f.h), and into the report semaphore of a
+	 * compute launch (SET_REPORT_SEMAPHORE_A_OFFSET_UPPER 7:0, cla0c0.h to
+	 * clc7c0.h).  A pool the RM places above 2^40 would release to a cut
+	 * address: a wait that never ends, or a write into foreign memory.
+	 */
+	vp = (nvrm_va_params){ .bytes = mapbytes };
+	rc = nvrm_va_reserve_below(cl, &vp, 1ULL << NVRM_SEM_ADDRESS_BITS,
+	    &pool->va);
+	if (rc != NVRM_OK)
+		return (rc);
+	mp = (nvrm_mem_params){ .kind = NVRM_MEM_SYSMEM, .bytes = mapbytes };
+	rc = nvrm_mem_alloc(cl, &mp, &pool->mem);
+	if (rc != NVRM_OK)
+		return (rc);
+	gp = (nvrm_gpu_map_params){ .va = pool->va, .length = mapbytes };
+	rc = nvrm_mem_map_gpu(pool->mem, &gp);
+	if (rc != NVRM_OK)
+		return (rc);
+	rc = nvrm_mem_map_cpu(pool->mem, NVRM_CPU_READ | NVRM_CPU_WRITE,
+	    &pool->cpu);
+	if (rc != NVRM_OK)
+		return (rc);
+	memset(pool->cpu, 0, mapbytes);
+	return (NVRM_OK);
+}
+
+/* The call's arguments: the refusals, and the slots of the pool. */
+static int
+nvrm_sem_pool_check(nvrm_client *cl, const nvrm_sem_pool_params *p,
+    nvrm_sem_pool **poolp, unsigned *slots)
+{
 	if (p == NULL || poolp == NULL)
 		return (nvrm_client_fail(cl, NVRM_E_INVAL, "a semaphore pool "
 		    "needs its parameters and somewhere to be returned"));
@@ -97,10 +127,27 @@ nvrm_sem_pool_create(nvrm_client *cl, const nvrm_sem_pool_params *p,
 	if (!cl->allow_map)
 		return (nvrm_client_fail(cl, NVRM_E_DENIED, "open the client "
 		    "with NVRM_OPEN_ALLOW_MAP to make a semaphore pool"));
-	slots = p->slots != 0 ? p->slots : NVRM_SEM_SLOTS_DEFAULT;
-	if (slots > NVRM_SEM_SLOTS_MAX)
+	*slots = p->slots != 0 ? p->slots : NVRM_SEM_SLOTS_DEFAULT;
+	if (*slots > NVRM_SEM_SLOTS_MAX)
 		return (nvrm_client_fail(cl, NVRM_E_INVAL, "a semaphore pool "
 		    "holds at most %u slots", NVRM_SEM_SLOTS_MAX));
+	return (NVRM_OK);
+}
+
+int
+nvrm_sem_pool_create(nvrm_client *cl, const nvrm_sem_pool_params *p,
+    nvrm_sem_pool **poolp)
+{
+	nvrm_sem_pool *pool;
+	uint64_t bytes, mapbytes;
+	unsigned slots;
+	int rc;
+
+	if (!nvrm_client_is_live(cl))
+		return (NVRM_E_INVAL);
+	rc = nvrm_sem_pool_check(cl, p, poolp, &slots);
+	if (rc != NVRM_OK)
+		return (rc);
 	bytes = (uint64_t)slots * NVRM_SEM_SLOT_BYTES;
 	/* The reservation and the mapping are in whole pages; the slots
 	 * that are left over are not used. */
@@ -116,23 +163,9 @@ nvrm_sem_pool_create(nvrm_client *cl, const nvrm_sem_pool_params *p,
 		free(pool);
 		return (nvrm_client_fail(cl, NVRM_E_NOMEM, "out of memory"));
 	}
-	vp = (nvrm_va_params){ .bytes = mapbytes };
-	rc = nvrm_va_reserve(cl, &vp, &pool->va);
+	rc = nvrm_sem_pool_memory(cl, pool, mapbytes);
 	if (rc != NVRM_OK)
 		goto bad;
-	mp = (nvrm_mem_params){ .kind = NVRM_MEM_SYSMEM, .bytes = mapbytes };
-	rc = nvrm_mem_alloc(cl, &mp, &pool->mem);
-	if (rc != NVRM_OK)
-		goto bad;
-	gp = (nvrm_gpu_map_params){ .va = pool->va, .length = mapbytes };
-	rc = nvrm_mem_map_gpu(pool->mem, &gp);
-	if (rc != NVRM_OK)
-		goto bad;
-	rc = nvrm_mem_map_cpu(pool->mem, NVRM_CPU_READ | NVRM_CPU_WRITE,
-	    &pool->cpu);
-	if (rc != NVRM_OK)
-		goto bad;
-	memset(pool->cpu, 0, mapbytes);
 	if (cl->ops->event != NULL) {
 		rc = nvrm_event_open(cl, &pool->event);
 		if (rc != NVRM_OK)
