@@ -16,7 +16,13 @@
 #       needs compiler-build.tsv (device/compiler-record.sh) with the full openmesa commit and the hash of that binary, and the commit must
 #       be the one of the pin (tests/native-tools-testboot/compiler-pin.tsv of REPO, or the file BUILD_GUARD_PIN names); the commit is
 #       the second line of OUTFILE: "openmesa<TAB>FULL-COMMIT".  A compiler with no record, with another hash or with another commit
-#       than the pin is refused and nothing is written.
+#       than the pin is refused and nothing is written.  With COMMIT as a fifth word the record is written only when HEAD is still that
+#       commit: the commit the build started from is the one the record names.
+#   build-guard.sh export REPO DESTDIR
+#       Runs the check, then writes the committed files of the watched paths (the sources of the programs, tests/libcublas, lib/libcublas and the headers
+#       in lib/cuda-native/sdk/include) of HEAD into DESTDIR and prints the full commit: build.sh compiles from DESTDIR, so what is built is
+#       the commit, whatever happens to the working tree during the build.  The watched paths are also checked again by record, after the
+#       build.
 #
 # Exit 0 done; 1 refused (a dirty tree, a missing file); 2 git does not answer; 64 a wrong use.
 set -u
@@ -24,7 +30,9 @@ set -u
 # the paths of the repository that the programs are built from, one to a line (a path may hold a space); BUILD_GUARD_PATHS names others
 # (the test of this guard uses it for a path with a space)
 DEVICE_PATHS=${BUILD_GUARD_PATHS:-"tests/native-tools-testboot/device
-tests/libcublas"}
+tests/libcublas
+lib/libcublas
+lib/cuda-native/sdk/include"}
 RECORDED_LIBRARIES="libcuda.so.1 libcudart.so.13 libcublas.so.13 libcublasLt.so.13 libnvrm.so.1 nvptx-compile"
 
 sha256_of() {
@@ -103,12 +111,36 @@ compiler_commit() {
 	printf '%s\n' "$_ccommit"
 }
 
+# the committed files of the watched paths of HEAD, written into a directory; the full commit on the standard output
+export_tree() {
+	_repo=$1
+	_dest=$2
+	check "$_repo" || return $?
+	_commit=$(head_commit "$_repo")
+	mkdir -p "$_dest" || return 1
+	while IFS= read -r _path; do
+		[ -n "$_path" ] || continue
+		git -C "$_repo" archive "$_commit" -- "$_path" | tar -xf - -C "$_dest" || {
+			echo "build-guard.sh: cannot export $_path of $_commit" >&2
+			return 1
+		}
+	done <<EOF
+$DEVICE_PATHS
+EOF
+	printf '%s\n' "$_commit"
+}
+
 record() {
 	_repo=$1
 	_payload=$2
 	_out=$3
+	_expected=${4:-}
 	check "$_repo" || return $?
 	_commit=$(head_commit "$_repo")
+	if [ -n "$_expected" ] && [ "$_expected" != "$_commit" ]; then
+		echo "build-guard.sh: HEAD is $_commit, and the build started from $_expected: the programs are not those of one commit" >&2
+		return 1
+	fi
 	_compiler=$(compiler_commit "$_payload" "${BUILD_GUARD_PIN:-$_repo/tests/native-tools-testboot/compiler-pin.tsv}") || return 1
 	_tmp=$_out.new.$$
 	{
@@ -129,6 +161,7 @@ record() {
 
 case ${1:-} in
 check) [ $# -eq 2 ] || exit 64; check "$2"; exit $? ;;
-record) [ $# -eq 4 ] || exit 64; record "$2" "$3" "$4"; exit $? ;;
-*) echo "usage: build-guard.sh check REPO | record REPO PAYLOAD OUTFILE" >&2; exit 64 ;;
+record) [ $# -eq 4 ] || [ $# -eq 5 ] || exit 64; record "$2" "$3" "$4" "${5:-}"; exit $? ;;
+export) [ $# -eq 3 ] || exit 64; export_tree "$2" "$3"; exit $? ;;
+*) echo "usage: build-guard.sh check REPO | record REPO PAYLOAD OUTFILE [COMMIT] | export REPO DESTDIR" >&2; exit 64 ;;
 esac

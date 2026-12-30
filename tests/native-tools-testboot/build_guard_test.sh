@@ -39,10 +39,12 @@ export GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM
 vcs() { git -C "$repo" -c user.name=t -c user.email=t@example.org "$@"; }
 
 repo=$work/repo
-mkdir -p "$repo/tests/native-tools-testboot/device" "$repo/tests/libcublas" "$work/payload"
+mkdir -p "$repo/tests/native-tools-testboot/device" "$repo/tests/libcublas" "$repo/lib/libcublas/device" "$repo/lib/cuda-native/sdk/include" "$work/payload"
 vcs init -q --template= . > /dev/null 2>&1 || { echo "FAIL cannot make the scratch repository"; exit 2; }
 echo one > "$repo/tests/native-tools-testboot/device/device_math.c"
 echo two > "$repo/tests/libcublas/gemm_test.c"
+echo lib > "$repo/lib/libcublas/device/cublas_x.cu"
+echo header > "$repo/lib/cuda-native/sdk/include/cuda.h"
 echo other > "$repo/README"
 vcs add -A > /dev/null && vcs commit -q -m first || { echo "FAIL cannot make the first commit of the scratch repository"; exit 2; }
 full=$(vcs rev-parse HEAD)
@@ -119,6 +121,84 @@ BUILD_GUARD_PATHS=$spaced sh "$guard" check "$repo" > "$work/msg" 2>&1
 rc=$?
 if [ "$rc" -eq 1 ] && grep -q 'gemm_test.c' "$work/msg"; then ok "with two watched paths a change in the second is still refused"; else bad "the second watched path: status $rc"; fi
 vcs checkout -q -- tests/libcublas/gemm_test.c
+
+# the headers of the SDK and the sources of the library that the programs include are watched too: a change in them is a change in the programs
+for watched in lib/cuda-native/sdk/include/cuda.h lib/libcublas/device/cublas_x.cu; do
+	echo changed >> "$repo/$watched"
+	sh "$guard" check "$repo" > "$work/msg" 2>&1
+	rc=$?
+	if [ "$rc" -eq 1 ] && grep -q "${watched##*/}" "$work/msg"; then ok "a change in $watched is refused and named"; else bad "a change in $watched: status $rc"; fi
+	vcs checkout -q -- "$watched"
+done
+echo new > "$repo/lib/cuda-native/sdk/include/extra.h"
+sh "$guard" check "$repo" > "$work/msg" 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'extra.h' "$work/msg"; then ok "a header that is not tracked under sdk/include is refused and named"; else bad "an untracked header: status $rc"; fi
+rm -f "$repo/lib/cuda-native/sdk/include/extra.h"
+
+# export: the committed files of the watched paths, and the full commit; a dirty tree exports nothing
+full=$(vcs rev-parse HEAD)
+rm -rf "$work/exported"
+got=$(sh "$guard" export "$repo" "$work/exported" 2> /dev/null)
+if [ "$got" = "$full" ] && [ "$(cat "$work/exported/tests/native-tools-testboot/device/device_math.c")" = one ] &&
+    [ -f "$work/exported/lib/cuda-native/sdk/include/cuda.h" ] && [ -f "$work/exported/lib/libcublas/device/cublas_x.cu" ] && [ ! -e "$work/exported/README" ]; then
+	ok "export writes the committed files of the watched paths and prints the full commit"
+else
+	bad "export: printed '$got'"
+fi
+echo changed >> "$repo/tests/native-tools-testboot/device/device_math.c"
+rm -rf "$work/exported2"
+sh "$guard" export "$repo" "$work/exported2" > /dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$work/exported2" ]; then ok "export refuses a tree with a change that is not committed and writes nothing"; else bad "export of a dirty tree: status $rc"; fi
+vcs checkout -q -- tests/native-tools-testboot/device/device_math.c
+# the file that changes after the export is not in what was built: the exported copy keeps the committed text
+echo later >> "$repo/tests/native-tools-testboot/device/device_math.c"
+if [ "$(cat "$work/exported/tests/native-tools-testboot/device/device_math.c")" = one ]; then ok "the exported copy keeps the committed text when the working tree changes afterwards"; else bad "the exported copy follows the working tree"; fi
+vcs checkout -q -- tests/native-tools-testboot/device/device_math.c
+
+# record with the commit the build started from: HEAD that moved in the meantime is refused
+rm -f "$out"
+if sh "$guard" record "$repo" "$work/payload" "$out" "$full" > /dev/null 2>&1 && [ "$(sed -n 1p "$out")" = "commit	$full" ]; then ok "a record with the commit the build started from is written"; else bad "a record with the commit the build started from is refused"; fi
+rm -f "$out"
+echo more > "$repo/tests/native-tools-testboot/device/device_other.c"
+vcs add -A > /dev/null && vcs commit -q -m moved
+sh "$guard" record "$repo" "$work/payload" "$out" "$full" > "$work/msg" 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'started from' "$work/msg"; then ok "a record is refused when HEAD is no longer the commit the build started from"; else bad "HEAD moved: status $rc"; fi
+full=$(vcs rev-parse HEAD)
+
+# build.sh compiles from the exported copy of the committed files, never from the working tree, and records the commit it started from
+# (a stand-in compiler records the sources it was asked for)
+cp "$here/device/build.sh" "$repo/tests/native-tools-testboot/device/build.sh"
+cp "$guard" "$repo/tests/native-tools-testboot/device/build-guard.sh"
+printf 'row device_driver\n' > "$repo/tests/native-tools-testboot/device/device-cuda-rows.txt"
+for f in device_driver.c device_runtime.c device_startup.c device_sgemm.c device_ptx.c device_math.c device_math_warp.c device_math_scalar.c device_math_coherence.c occupancy_blocks.c device_directives.c; do echo "$f" > "$repo/tests/native-tools-testboot/device/$f"; done
+echo 'x' > "$repo/tests/native-tools-testboot/device/device_occupancy.cc"
+vcs add -A > /dev/null && vcs commit -q -m "build files"
+cat > "$work/fake-cc" <<'CC'
+#!/bin/sh
+out=
+src=
+while [ $# -gt 0 ]; do
+	case $1 in -o) out=$2; shift ;; *.c | *.cc) src=$1 ;; esac
+	shift
+done
+echo "$src" >> "$FAKE_CC_LOG"
+printf 'program\n' > "$out"
+CC
+chmod +x "$work/fake-cc"
+mkdir -p "$work/bpayload" "$work/btmp"
+for lib in libcublas.so.13 libcublasLt.so.13 libcudart.so.13 libcuda.so.1; do echo lib > "$work/bpayload/$lib"; done
+: > "$work/cc.log"
+( cd "$repo" && PAYLOAD=$work/bpayload TMPDIR=$work/btmp DEVICE_CC=$work/fake-cc DEVICE_CXX=$work/fake-cc FAKE_CC_LOG=$work/cc.log sh tests/native-tools-testboot/device/build.sh ) > "$work/build.out" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] && [ -s "$work/cc.log" ] && ! grep -q "^$repo" "$work/cc.log" && [ "$(sed -n 1p "$work/bpayload/device-build.tsv")" = "commit	$(vcs rev-parse HEAD)" ]; then
+	ok "build.sh compiles from the exported copy, not from the working tree, and records the commit"
+else
+	bad "build.sh: status $rc, sources: $(head -2 "$work/cc.log" | tr '\n' ' '), $(head -2 "$work/build.out")"
+fi
+[ -z "$(ls "$work/btmp")" ] && ok "build.sh removes its exported copy" || bad "build.sh leaves its exported copy in $work/btmp"
 
 # no repository
 mkdir -p "$work/plain"

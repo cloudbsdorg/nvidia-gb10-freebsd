@@ -6,19 +6,27 @@
 # (build-guard.sh): a run of programs that the repository cannot show is no evidence.  The full commit and the SHA-256 of every
 # program, of the manifest and of the libraries go to $PAYLOAD/device-build.tsv, which the kit stages and its row device-cuda-rows
 # copies into the results of the run.
+# DEVICE_CC and DEVICE_CXX name other compilers (the test of this script uses a stand-in that records what it was asked to compile).
+# The programs are compiled from a copy of the committed files (build-guard.sh export), never from the working tree: the commit is what
+# was built, a file that changes during the build changes nothing, and the record is written only when HEAD is still that commit and
+# the tree is still clean (build-guard.sh record).
 set -eu
 p=${PAYLOAD:?set PAYLOAD to the absolute staging directory}
-source_dir=$PWD/tests/native-tools-testboot/device
-sh "$source_dir/build-guard.sh" check "$PWD"
-inc=$PWD/lib/cuda-native/sdk/include
-fixtures=$PWD/tests/libcublas
+root=$PWD
+guard=$root/tests/native-tools-testboot/device/build-guard.sh
+exported=$(mktemp -d "${TMPDIR:-/tmp}/device-build.XXXXXXXX")
+trap 'rm -rf "$exported"' EXIT
+commit=$(sh "$guard" export "$root" "$exported")
+source_dir=$exported/tests/native-tools-testboot/device
+inc=$exported/lib/cuda-native/sdk/include
+fixtures=$exported/tests/libcublas
 build() {
     name=$1
     src=$2
     shift 2
     case $src in
-    *.cc) set -- /usr/bin/c++ -std=c++20 "$@" ;;
-    *) set -- /usr/bin/cc -std=gnu11 "$@" ;;
+    *.cc) set -- "${DEVICE_CXX:-/usr/bin/c++}" -std=c++20 "$@" ;;
+    *) set -- "${DEVICE_CC:-/usr/bin/cc}" -std=gnu11 "$@" ;;
     esac
     "$@" -Wall -Wextra -Werror -isystem "$inc" "$src" "$p/libcublas.so.13" "$p/libcublasLt.so.13" "$p/libcudart.so.13" "$p/libcuda.so.1" -lm -o "$p/device_$name"
 }
@@ -53,4 +61,4 @@ build occupancy "$source_dir/device_occupancy.cc"
 build occupancy_blocks "$source_dir/occupancy_blocks.c"
 build directives "$source_dir/device_directives.c"
 cp "$source_dir/device-cuda-rows.txt" "$p/"
-sh "$source_dir/build-guard.sh" record "$PWD" "$p" "$p/device-build.tsv"
+sh "$guard" record "$root" "$p" "$p/device-build.tsv" "$commit"
