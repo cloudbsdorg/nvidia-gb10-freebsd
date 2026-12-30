@@ -169,6 +169,7 @@ static void
 run_queue_tests(const char *only)
 {
 	RUN(test_create_smoke);
+	RUN(test_no_completion_event);
 	RUN(test_golden_words);
 	RUN(test_incomplete_waits);
 	RUN(test_one_batch);

@@ -781,7 +781,11 @@ Make a step of the fake backend fail:
 .Dq nocopygraphics
 (a channel with the copy engine and a graphics engine is refused with
 .Dv NVRM_E_NOTSUP ,
-as the RM backend does today).
+as the RM backend does today),
+.Dq noevent
+(the work is done and the semaphore is written, and no event wakes a waiter:
+every wait ends by its slice, as on a card whose completion event never
+arrives).
 .El
 .Sh FILES
 .Bl -tag -width ".Pa /dev/nvidiactl"

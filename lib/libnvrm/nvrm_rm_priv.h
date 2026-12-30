@@ -113,6 +113,9 @@ struct nvrm_bclient {
 	unsigned	nclasses;
 	int		have_classes;	/* the list was asked for already */
 	uint64_t	progress;	/* the progress count of the client */
+	uint64_t	poll_ns;	/* the next sleep of the polling wait (0: spin first) */
+	uint64_t	poll_gen;	/* the progress count of the last look of the polling wait */
+	uint64_t	poll_sum;	/* the sleeping done in the current wait (ns), for the hold */
 	/* The parameters of the last channel allocation this client
 	 * submitted to the RM, whether the RM took them or refused them:
 	 * the caller prints them when the RM refused. */
@@ -176,6 +179,9 @@ uint32_t nvrm_rm_chan_group_class(void);
 
 /* The class of the usermode object: the doorbell page of the client. */
 uint32_t nvrm_rm_usermode_class(const nvrm_bclient *c);
+/* The polling schedule of one wait (nvrm_rm_chan.c): given the progress count read before the look, the sleep to take in ns, or 0
+ * for the short spin; the next call doubles it up to NVRM_RM_POLL_CEILING_NS, and a changed count starts again from the spin. */
+uint64_t nvrm_rm_poll_step(nvrm_bclient *bc, uint64_t gen);
 
 /* The client's own objects for the channel backend: a subdevice and the
  * usermode object under it. */

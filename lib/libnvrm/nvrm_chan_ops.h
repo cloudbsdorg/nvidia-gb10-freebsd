@@ -30,6 +30,16 @@
 
 /* The default sleep slice of a waiter, in nanoseconds. */
 #define NVRM_CHAN_SLICE_DEFAULT_NS	100000000ULL
+/* The RM backend has no wakeup for a channel's progress (no RM event is registered for it, and the pushbuffer asks for no
+ * interrupt): its wait polls.  The schedule of one wait: a short spin first (a launch that is quick stays quick), then sleeps that
+ * start at NVRM_RM_POLL_FIRST_NS, hold there for NVRM_RM_POLL_HOLD_NS of sleeping and then double up to NVRM_RM_POLL_CEILING_NS (a thread that waits a second for a long kernel wakes about a
+ * thousand times, not twenty thousand); it starts again from the spin when the client made progress since the last look. */
+#define NVRM_RM_SPIN_NS			20000ULL
+#define NVRM_RM_POLL_FIRST_NS		50000ULL
+/* The sleeps stay at NVRM_RM_POLL_FIRST_NS until this much sleeping has been done in one wait (NVK waits for every submit that signals
+ * something and many of basalt's submits are far below 1 ms), and only then double up to the ceiling. */
+#define NVRM_RM_POLL_HOLD_NS		2000000ULL
+#define NVRM_RM_POLL_CEILING_NS		1000000ULL
 
 /* Trace and barrier event codes: the barrier hook reports the first two, the
  * fake backend the others (tests). */

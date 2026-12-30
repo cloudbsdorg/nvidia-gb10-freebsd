@@ -103,6 +103,8 @@ static void test_extended_mem(void);
 	X("chan", test_chan_token) \
 	X("chan", test_chan_wait) \
 	X("chan", test_chan_error) \
+	X("chan info32", test_chan_error_info32) \
+	X("chan poll", test_poll_schedule) \
 	X("chan", test_chan_class) \
 	X("chan", test_chan_class_long) \
 	X("chan", test_chan_class_over) \

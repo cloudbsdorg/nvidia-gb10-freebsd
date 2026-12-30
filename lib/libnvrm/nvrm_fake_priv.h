@@ -46,7 +46,11 @@
  *                      its accepted count already recorded;
  *                      stall: the second doorbell of each channel does not
  *                      start the engine, so the work published for it is
- *                      not answered (a wait for it runs into its deadline).
+ *                      not answered (a wait for it runs into its deadline);
+ *                      noevent: the work is done and the semaphore written,
+ *                      and no event wakes anything: every wait ends by its
+ *                      slice, as on a card whose completion event never
+ *                      arrives.
  *
  * Every query makes one real ioctl round trip on a descriptor the backend
  * owns, so the Capsicum limits (rights and the ioctl allow list) are

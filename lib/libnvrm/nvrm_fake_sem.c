@@ -20,6 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "nvrm_fake_priv.h"
 #include "nvrm_internal.h"
 
 struct nvrm_bevent {
@@ -156,6 +157,12 @@ void
 nvrm_fake_event_raise(nvrm_bclient *bc)
 {
 	nvrm_bevent *b;
+
+	/* NVRM_FAKE_FAIL=noevent: a card whose completion event never arrives.
+	 * The work is done and the semaphore is written; nothing wakes, so every
+	 * wait ends by its slice (the polling of the library). */
+	if (nvrm_fake_fail("noevent"))
+		return;
 
 	(void)pthread_mutex_lock(&event_lock);
 	for (b = events; b != NULL; b = b->next) {

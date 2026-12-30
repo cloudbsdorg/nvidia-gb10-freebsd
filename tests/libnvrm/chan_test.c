@@ -64,5 +64,7 @@
 
 #include "chan_test/chan_test_gap_cases.h"
 
+#include "chan_test/chan_test_event_cases.h"
+
 #include "chan_test/chan_test_errmsg_cases.h"
 

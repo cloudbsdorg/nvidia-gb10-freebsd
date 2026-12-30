@@ -282,6 +282,17 @@ test_pool_equal_fields(void)
 	teardown(cl);
 }
 
+/* NVRM_FAKE_FAIL=noevent: the raise of an event wakes nothing. */
+static void
+test_event_lost(void)
+{
+	setenv("NVRM_FAKE_FAIL", "noevent", 1);
+	setup();
+	nvrm_fake_event_raise(NULL);
+	teardown(NULL);
+	unsetenv("NVRM_FAKE_FAIL");
+}
+
 static void
 test_pool_arguments(void)
 {

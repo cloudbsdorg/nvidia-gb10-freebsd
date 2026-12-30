@@ -17,7 +17,7 @@
 static const char *const known[] = {
 	"open", "version", "list", "nogpu", "gpu_open", "limit", "processes",
 	"monitor", "chancreate", "nocopygraphics", "stall", "submit",
-	"freebusy",
+	"freebusy", "noevent",
 };
 enum { KNOWN = sizeof(known) / sizeof(known[0]), NAME_MAX_BYTES = 32 };
 
