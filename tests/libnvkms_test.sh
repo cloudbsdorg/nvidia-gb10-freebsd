@@ -513,7 +513,7 @@ fi
 static_libs="$O/shipped/libnvkms.a"
 cc "$@" -Wno-unused-parameter -fsanitize=shift -fno-sanitize-recover=shift \
     -Wl,--wrap=calloc,--wrap=free,--wrap=ioctl "$L/nvkms_query.c" "$L/nvkms_fake.c" \
-    "$T/nvkms_query_test.c" "$T/fixtures/nvkms_fake_profiles.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
+    "$T/nvkms_query_test.c" "$T/nvkms_query_stub.c" "$T/fixtures/nvkms_fake_profiles.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
     -o "$W/nvkms_query_test" >"$W/build-query-test.log" 2>&1 && \
     "$W/nvkms_query_test" >"$W/query-test.out" 2>&1
 rc=$?

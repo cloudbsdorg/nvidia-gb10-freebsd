@@ -229,7 +229,7 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.
-cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" \
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/extras_pointer_cases.h" \
     "$T/pci_device_test.c" "$T/choose_test.c" "$T/device_order_test.c" \
     "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/memcpy3d_test.c" \
     "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" \

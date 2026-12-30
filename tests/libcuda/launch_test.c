@@ -100,6 +100,7 @@ executor(const cuda_launch_request *r, void *user)
 #include "launch_scan.h"
 #include "launch_compiler.h"
 #include "launch_nvrm.h"
+#include "launch_nvrm_checks.h"
 #include "launch_initializers.h"
 #include "launch_module.h"
 #include "launch_refusals.h"
