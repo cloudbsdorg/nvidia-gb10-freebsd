@@ -39,6 +39,7 @@ unset NVRM_BACKEND NVRM_FAKE_PROFILE NVRM_FAKE_FAIL NVRM_TEST_SKIP NVRM_TEST_ONL
 PASS=0
 FAIL=0
 SKIPPED=0
+NOT_RUN=
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 # covgate FILE...: the coverage gate over an llvm-cov export on stdin.  An empty
@@ -290,6 +291,32 @@ expect_rc "chan_test (GPFIFO core, tickets, fake semaphores, copies and faults)"
 rc=$?
 expect_rc "compute_test (QMD against NAK's, kernel validation, compute context, launches on the fake GPU, the fake compute engine's refusals)" $rc 0
 [ $rc -eq 0 ] || grep '^FAIL' "$W/compute_test.out" | head -20
+# the launch layouts, field by field against the table of the public class
+# headers (qmd_fields.tab); the table itself is proved against the headers
+# when QMD_HEADERS names a directory that holds them (the revision and the
+# files are named in the table)
+cc $CINC -Werror -I"$L/chips/shared" -o "$W/cov/qmd_fields_test" "$T/qmd_fields_test.c" @"$W/covered/objects" >"$W/cc-qmdf.log" 2>&1
+rc=$?
+expect_rc "qmd_fields_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n '1,20p' "$W/cc-qmdf.log"
+(cd "$W/cov" && ./qmd_fields_test "$T/qmd_fields.tab" >"$W/qmd_fields_test.out" 2>&1)
+rc=$?
+expect_rc "qmd_fields_test (every field of every launch layout against the class headers' table)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/qmd_fields_test.out" | head -20
+# The headers are the ones scripts/fetch-qmd-headers.sh wrote (revision and
+# sums are pinned in SOURCES); QMD_HEADERS names another directory.
+QMD_REV=$(awk '$1 == "ogdoc_commit" { print $2 }' "$REPO/SOURCES")
+QMD_DIR=${QMD_HEADERS:-$GB10/sources/open-gpu-doc-qmd-$QMD_REV}
+if [ -d "$QMD_DIR" ]; then
+	TMPDIR=$W sh "$T/qmd_fields_check.sh" "$T/qmd_fields.tab" "$QMD_DIR" >"$W/qmd_fields_check.out" 2>&1
+	rc=$?
+	expect_rc "qmd_fields_check (the table against the pinned class headers: hashes, notices, positions)" $rc 0
+	[ $rc -eq 0 ] || head -20 "$W/qmd_fields_check.out"
+else
+	SKIPPED=$((SKIPPED + 1))
+	NOT_RUN="$NOT_RUN qmd_fields_check"
+	printf 'skip qmd_fields_check: the class headers are not in %s (run scripts/fetch-qmd-headers.sh): the table is not tied to its source\n' "$QMD_DIR"
+fi
 # the managed session: the fake UVM transport (managed_test) and the native
 # transport against a scripted UVM node and RM (managed_rm_test)
 cc $CINC -Werror $coverage -Wl,--wrap=pthread_mutex_lock -o "$W/cov/managed_test" "$T/managed_test.c" @"$W/covered/objects" >"$W/cc-managed.log" 2>&1
@@ -2713,7 +2740,7 @@ done
 cmp -s "$D/usr/share/nvrm/schema/nvrm-info-2.schema.json" "$SCHEMA"; rc=$?
 expect_rc "installed schema is the checked-in schema" $rc 0
 
-printf '\nlibnvrm_test: %d ok, %d FAILED, %d skipped\n' "$PASS" "$FAIL" "$SKIPPED"
+printf '\nlibnvrm_test: %d ok, %d FAILED, %d skipped%s\n' "$PASS" "$FAIL" "$SKIPPED" "${NOT_RUN:+ (did not run:$NOT_RUN)}"
 # A failure count wider than the exit status must not wrap to success.
 [ "$FAIL" -le 255 ] || exit 1
 exit "$FAIL"

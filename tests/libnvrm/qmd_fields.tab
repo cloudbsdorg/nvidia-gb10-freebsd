@@ -1,0 +1,155 @@
+# qmd_fields.tab - what the public class headers say of the launch layouts.
+#
+# Source: github.com/NVIDIA/open-gpu-doc, revision
+# 9fdf5c4062007929d9f4e6cbad9c9771fe61b880, directory classes/compute.  Every
+# file below carries the MIT notice (the text "Permission is hereby granted,
+# free of charge" in its first lines, no other licence); a file whose notice
+# is not that one is not read.  qmd_fields_check.sh proves this table against
+# the files, which it finds by name in the directory it is given, and checks
+# their SHA-256 against the lines below.  qmd_fields_test.c proves the
+# library against this table.
+#
+# sha256  FILE  HASH
+# layout  ID  MAJOR  MINOR  CLASS...      the version the library writes and
+#                                         the classes its rows serve
+# src     ID  FILE  PREFIX                a header that defines the layout:
+#                                         every f line is checked against it
+# pos     ID  FILE  PREFIX                a header of a version the library
+#                                         does not write: positions only
+# f       ID  ROLE  NAME  HI  LO  STRIDE  a field: the header's name and bit
+#                                         range; STRIDE is the distance of
+#                                         the indexed constant buffer fields
+# value   ID  ROLE  ENUM  VALUE           an enumerated value the encoder
+#                                         writes (ENUM - : the layout line)
+# unproven ...                            what no header says
+sha256 clc3c0qmd.h 761286640c931b8cea41e414dc8be5170bc60c50294b2b7b46ec1ed6c3db482b
+sha256 clc5c0qmd.h 542956ce8e7570d8f671cbae8e4dfdb885aaee240e4644818d47cec1cbc7f149
+sha256 clc6c0qmd.h 9427646887d0620e5dbf0957b04d979413319c7dc37839267c05d7c6408cb004
+sha256 clc7c0qmd.h e5057d62981b0ecba3c6774244ba531c78f1d6ded529339081ec84e77c0c4e36
+sha256 clc9c0qmd.h 12f61b40ca721248de170469c2673ba7f9f1ac5ea24e42e42b102e8c84d7f43b
+sha256 clcbc0qmd.h ff8d1dc4a5e6b37914e5e6ed5e3d728bc003dfb7e12202feb08ba71c27074d38
+sha256 clcdc0qmd.h dac26460204ec90bf4736914dbeb507409957cda9168ce84a62a05b31883d85f
+sha256 clcec0qmd.h 6ba3a6d4742a722346c725a1c95114a62738c9a165fe18ec1cdd84c2511b4cfc
+layout tu 2 2 C5C0
+src tu clc3c0qmd.h NVC3C0_QMDV02_02
+pos tu clc5c0qmd.h NVC5C0_QMDV02_03
+f tu major QMD_MAJOR_VERSION 583 580 0
+f tu minor QMD_VERSION 579 576 0
+f tu call_limit API_VISIBLE_CALL_LIMIT 378 378 0
+f tu global_cache SM_GLOBAL_CACHING_ENABLE 134 134 0
+f tu program_lo PROGRAM_ADDRESS_LOWER 1567 1536 0
+f tu program_hi PROGRAM_ADDRESS_UPPER 1584 1568 0
+f tu grid0 CTA_RASTER_WIDTH 415 384 0
+f tu grid1 CTA_RASTER_HEIGHT 431 416 0
+f tu grid2 CTA_RASTER_DEPTH 463 448 0
+f tu threads0 CTA_THREAD_DIMENSION0 607 592 0
+f tu threads1 CTA_THREAD_DIMENSION1 623 608 0
+f tu threads2 CTA_THREAD_DIMENSION2 639 624 0
+f tu registers REGISTER_COUNT_V 656 648 0
+f tu barriers BARRIER_COUNT 959 955 0
+f tu shared SHARED_MEMORY_SIZE 561 544 0
+f tu min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 568 562 0
+f tu max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 575 569 0
+f tu target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 663 657 0
+f tu cb_lo CONSTANT_BUFFER_ADDR_LOWER 1055 1024 64
+f tu cb_hi CONSTANT_BUFFER_ADDR_UPPER 1072 1056 64
+f tu cb_size CONSTANT_BUFFER_SIZE_SHIFTED4 1087 1075 64
+f tu cb_valid CONSTANT_BUFFER_VALID 640 640 1
+layout ga-ad 3 0 C6C0 C7C0 C9C0
+src ga-ad clc6c0qmd.h NVC6C0_QMDV03_00
+src ga-ad clc7c0qmd.h NVC7C0_QMDV03_00
+src ga-ad clc9c0qmd.h NVC9C0_QMDV03_00
+f ga-ad major QMD_MAJOR_VERSION 583 580 0
+f ga-ad minor QMD_VERSION 579 576 0
+f ga-ad call_limit API_VISIBLE_CALL_LIMIT 378 378 0
+f ga-ad global_cache SM_GLOBAL_CACHING_ENABLE 134 134 0
+f ga-ad program_lo PROGRAM_ADDRESS_LOWER 1567 1536 0
+f ga-ad program_hi PROGRAM_ADDRESS_UPPER 1584 1568 0
+f ga-ad grid0 CTA_RASTER_WIDTH 415 384 0
+f ga-ad grid1 CTA_RASTER_HEIGHT 431 416 0
+f ga-ad grid2 CTA_RASTER_DEPTH 463 448 0
+f ga-ad threads0 CTA_THREAD_DIMENSION0 607 592 0
+f ga-ad threads1 CTA_THREAD_DIMENSION1 623 608 0
+f ga-ad threads2 CTA_THREAD_DIMENSION2 639 624 0
+f ga-ad registers REGISTER_COUNT_V 656 648 0
+f ga-ad barriers BARRIER_COUNT 767 763 0
+f ga-ad shared SHARED_MEMORY_SIZE 561 544 0
+f ga-ad min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 567 562 0
+f ga-ad max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 574 569 0
+f ga-ad target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 662 657 0
+f ga-ad cb_lo CONSTANT_BUFFER_ADDR_LOWER 1055 1024 64
+f ga-ad cb_hi CONSTANT_BUFFER_ADDR_UPPER 1072 1056 64
+f ga-ad cb_size CONSTANT_BUFFER_SIZE_SHIFTED4 1087 1075 64
+f ga-ad cb_valid CONSTANT_BUFFER_VALID 640 640 1
+layout gh 4 0 CBC0
+src gh clcbc0qmd.h NVCBC0_QMDV04_00
+f gh major QMD_MAJOR_VERSION 583 580 0
+f gh minor QMD_MINOR_VERSION 579 576 0
+f gh call_limit API_VISIBLE_CALL_LIMIT 568 568 0
+f gh program_lo PROGRAM_ADDRESS_LOWER 1247 1216 0
+f gh program_hi PROGRAM_ADDRESS_UPPER 1272 1248 0
+f gh grid0 GRID_WIDTH 1055 1024 0
+f gh grid1 GRID_HEIGHT 1071 1056 0
+f gh grid2 GRID_DEPTH 1103 1088 0
+f gh threads0 CTA_THREAD_DIMENSION0 1167 1152 0
+f gh threads1 CTA_THREAD_DIMENSION1 1183 1168 0
+f gh threads2 CTA_THREAD_DIMENSION2 1199 1184 0
+f gh registers REGISTER_COUNT 1208 1200 0
+f gh barriers BARRIER_COUNT 1215 1211 0
+f gh shared SHARED_MEMORY_SIZE 601 584 0
+f gh min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 613 608 0
+f gh max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 619 614 0
+f gh target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 625 620 0
+f gh cb_lo CONSTANT_BUFFER_ADDR_LOWER_SHIFTED6 1567 1536 64
+f gh cb_hi CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6 1586 1568 64
+f gh cb_size CONSTANT_BUFFER_SIZE_SHIFTED4 1599 1587 64
+f gh cb_valid CONSTANT_BUFFER_VALID 416 416 4
+layout bw 5 0 CDC0 CEC0
+src bw clcdc0qmd.h NVCDC0_QMDV05_00
+src bw clcec0qmd.h NVCEC0_QMDV05_00
+f bw major QMD_MAJOR_VERSION 471 468 0
+f bw minor QMD_MINOR_VERSION 467 464 0
+f bw call_limit API_VISIBLE_CALL_LIMIT 456 456 0
+f bw program_lo PROGRAM_ADDRESS_LOWER_SHIFTED4 1055 1024 0
+f bw program_hi PROGRAM_ADDRESS_UPPER_SHIFTED4 1076 1056 0
+f bw grid0 GRID_WIDTH 1279 1248 0
+f bw grid1 GRID_HEIGHT 1295 1280 0
+f bw grid2 GRID_DEPTH 1327 1312 0
+f bw threads0 CTA_THREAD_DIMENSION0 1103 1088 0
+f bw threads1 CTA_THREAD_DIMENSION1 1119 1104 0
+f bw threads2 CTA_THREAD_DIMENSION2 1127 1120 0
+f bw registers REGISTER_COUNT 1136 1128 0
+f bw barriers BARRIER_COUNT 1141 1137 0
+f bw shared SHARED_MEMORY_SIZE_SHIFTED7 1162 1152 0
+f bw min_sm MIN_SM_CONFIG_SHARED_MEM_SIZE 1168 1163 0
+f bw max_sm MAX_SM_CONFIG_SHARED_MEM_SIZE 1174 1169 0
+f bw target_sm TARGET_SM_CONFIG_SHARED_MEM_SIZE 1180 1175 0
+f bw cb_lo CONSTANT_BUFFER_ADDR_LOWER_SHIFTED6 1375 1344 64
+f bw cb_hi CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6 1394 1376 64
+f bw cb_size CONSTANT_BUFFER_SIZE_SHIFTED4 1407 1395 64
+f bw cb_valid CONSTANT_BUFFER_VALID 1856 1856 4
+f bw type QMD_TYPE 153 151 0
+f bw group QMD_GROUP_ID 149 144 0
+value tu major - 2
+value tu minor - 2
+value ga-ad major - 3
+value ga-ad minor - 0
+value gh major - 4
+value gh minor - 0
+value bw major - 5
+value bw minor - 0
+value tu call_limit NO_CHECK 1
+value ga-ad call_limit NO_CHECK 1
+value gh call_limit NO_CHECK 1
+value bw call_limit NO_CHECK 1
+value tu cb_valid TRUE 1
+value ga-ad cb_valid TRUE 1
+value gh cb_valid TRUE 1
+value bw cb_valid TRUE 1
+value bw type GRID_CTA 2
+unproven tu version: the class header of TURING_COMPUTE_A (clc5c0qmd.h) defines QMD 2.3 only, the library writes 2.2 (the version of clc3c0qmd.h, what NAK writes for Volta and Turing); the positions are the same in both, which of the two versions the Turing hardware requires no header says
+unproven gh type group: the header of QMD 4.0 has QMD_TYPE (25:23, 0 is QUEUE, 2 is GRID_CTA) and QMD_GROUP_ID (21:16); the library writes neither, so a grid launch carries type 0, as NAK does; no header says that zero is right
+unproven bw group: QMD_GROUP_ID is written as 0x1f; the header names no value for it
+unproven all sm config: the value the library writes into MIN, MAX and TARGET_SM_CONFIG_SHARED_MEM_SIZE (the size in 4 KiB units plus one, and the choice of the target for the blocks that fit) is not in any header; the headers give the width of the fields only
+unproven all shared size: the unit of SHARED_MEMORY_SIZE (bytes in 2.2, 3.0 and 4.0, units of 128 bytes in 5.0 as the SHIFTED7 name says) is stated by the field name in 5.0 and by nothing in the others
+unproven all fields the library never writes: the SHADER_LOCAL_MEMORY sizes, QMD_GROUP_ID (2.2, 3.0), SHARED_ALLOCATION_ENABLE (3.0), the cache invalidate bits, DEPENDENT_QMD and RELEASE fields; a launch of a kernel that uses local memory is refused by the core, the others are left at zero
