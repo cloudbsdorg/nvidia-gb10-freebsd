@@ -383,7 +383,16 @@ elif [ -z "$api" ]; then
 	rec "not run: the SDK's cuda.h has no CUDA_VERSION, so the stand-in nvcc would have no version to answer with."
 else
 	cp -R "$SDK" "$PROBE_SDK" || die2 "cannot copy the SDK to $PROBE_SDK"
+	# The copy keeps the links of the SDK.  The stand-in must be a file of its own in a directory of
+	# its own: written through a link it would replace the compiler the link names.
+	if [ -L "$PROBE_SDK/bin" ]; then
+		mv "$PROBE_SDK/bin" "$PROBE_SDK/bin.link" || die2 "cannot move the link $PROBE_SDK/bin away"
+		mkdir "$PROBE_SDK/bin" || die2 "cannot create $PROBE_SDK/bin"
+		cp -RL "$PROBE_SDK/bin.link/." "$PROBE_SDK/bin/" || die2 "cannot copy the tools of $PROBE_SDK/bin"
+		rm "$PROBE_SDK/bin.link" || die2 "cannot remove the link $PROBE_SDK/bin.link"
+	fi
 	mkdir -p "$PROBE_SDK/bin" || die2 "cannot create $PROBE_SDK/bin"
+	rm -f "$PROBE_SDK/bin/nvcc" || die2 "cannot remove $PROBE_SDK/bin/nvcc"
 	api_major=$((api / 1000))
 	api_minor=$((api % 1000 / 10))
 	{

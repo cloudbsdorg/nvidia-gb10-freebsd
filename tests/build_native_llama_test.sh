@@ -348,6 +348,47 @@ rc=0
 [ "$rc" -ne 0 ]
 expect_rc "the stand-in refuses a -v that is not CMake's probe" $? 0
 
+# ---- (e2) an SDK that holds links ----------------------------------------
+# A reused SDK whose bin/nvcc is a link to a real compiler: the stand-in is written
+# into the scratch copy as a file of its own, and the compiler it pointed at is not touched.
+REALNVCC=$W/real-nvcc
+printf '#!/bin/sh\necho the real compiler\n' > "$REALNVCC"
+chmod 750 "$REALNVCC"
+cp "$REALNVCC" "$W/real-nvcc.orig"
+SDKL=$W/sdk-links
+rm -rf "$SDKL"
+cp -R "$SDK" "$SDKL"
+ln -s "$REALNVCC" "$SDKL/bin/nvcc"
+driver_env
+LLAMA_NATIVE_SDK=$SDKL
+export LLAMA_NATIVE_SDK
+OUT=$W/out-links
+run links "$SRC" "$OUT"
+cmp -s "$REALNVCC" "$W/real-nvcc.orig"
+expect_rc "the compiler an SDK link pointed at is not overwritten" $? 0
+[ "$(stat -f %Lp "$REALNVCC")" = 750 ]
+expect_rc "the mode of that compiler is not changed" $? 0
+[ -f "$OUT/sdk-nvcc-probe/bin/nvcc" ] && [ ! -L "$OUT/sdk-nvcc-probe/bin/nvcc" ]
+expect_rc "the stand-in is a file of its own, not a link" $? 0
+"$OUT/sdk-nvcc-probe/bin/nvcc" --version | grep -q 'release 13\.0'
+expect_rc "that stand-in answers" $? 0
+# the bin directory itself a link to the directory of the real tools
+SDKD=$W/sdk-dirlink
+rm -rf "$SDKD" "$W/real-bin"
+cp -R "$SDK" "$SDKD"
+mkdir -p "$W/real-bin"
+printf '#!/bin/sh\necho the real compiler\n' > "$W/real-bin/nvcc"
+chmod 750 "$W/real-bin/nvcc"
+cp "$W/real-bin/nvcc" "$W/real-bin-nvcc.orig"
+rm -rf "$SDKD/bin"
+ln -s "$W/real-bin" "$SDKD/bin"
+LLAMA_NATIVE_SDK=$SDKD
+export LLAMA_NATIVE_SDK
+OUT=$W/out-dirlink
+run dirlink "$SRC" "$OUT"
+cmp -s "$W/real-bin/nvcc" "$W/real-bin-nvcc.orig"
+expect_rc "a bin directory that is a link is not written through" $? 0
+
 # ---- (c) the build completes ---------------------------------------------
 driver_env
 STUB_CONFIGURE_RC=0
