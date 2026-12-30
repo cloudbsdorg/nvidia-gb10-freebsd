@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # The PTX compiler the card tip is built with is one commit of openmesa, named in compiler-pin.tsv: one line, the word
 # openmesa, a tab and the 40 hex digits of the commit.  The pin holds %smid, the writable globals with their starting values and
-# pointers, and the exact f64 division without a switch in the environment (agent/2970-ptx-liveness, e91b9979ce2 and after).
+# pointers, and the exact f64 division without a switch in the environment (agent/2970-ptx-liveness, e91b9979ce2 and after; the pin is 8998a34183b, which also refuses what the ISA does not have: two state spaces on one ld or st, cache words that are not in the ISA, level::, and reports its commit and tree state with --version --json).
 # usage: sh compiler_pin_test.sh
 set -eu
 kit=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
