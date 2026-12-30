@@ -111,7 +111,13 @@ trap 'rm -rf "$kd"' EXIT
 i=0 n=0 pids=
 for s in $srcs; do
 	i=$((i + 1))
-	( "$CC_CACHE_REAL" $flags -E -P "$s" 2>/dev/null | sha256 >"$kd/$i" ) &
+	# The text is made into a file first and its status is read before it is hashed:
+	# a source that no longer preprocesses must not be given the object it had.
+	( if "$CC_CACHE_REAL" $flags -E -P "$s" >"$kd/$i.i" 2>"$kd/$i.err"; then
+		sha256 <"$kd/$i.i" >"$kd/$i"
+	else
+		: >"$kd/$i.bad"
+	fi ) &
 	pids="$pids $!"
 	n=$((n + 1))
 	if [ "$n" -ge "$fan" ]; then
@@ -120,6 +126,15 @@ for s in $srcs; do
 	fi
 done
 for p in $pids; do wait "$p"; done
+i=0
+for s in $srcs; do
+	i=$((i + 1))
+	if [ -f "$kd/$i.bad" ]; then
+		echo "cc_cache: $s does not preprocess; no object is used for it" >&2
+		cat "$kd/$i.err" >&2
+		exit 1
+	fi
+done
 objs= todo= i=0
 flagkey=$({ compiler_id; printf '%s\n' "$key0"; } | sha256)
 for s in $srcs; do

@@ -162,6 +162,16 @@ printf '#include "val.h"\nint b(void) { return VAL * 10 + 7; }\n' >"$H/mut/b.c"
 expect_rc "a mutant source of the same file name in another directory: one real compile, it gets its own object" "$?" 0
 [ "$(hdr_build "$H")" = 116 ] && [ "$(hdr_compiles)" -eq 0 ]
 expect_rc "the original source then gets the original object, never the mutant's" "$?" 0
+# A source that no longer preprocesses has the same text after the preprocessor as the
+# one that did (the compiler writes the text before it reports the error): it must fail
+# the build, not be given the object the working source had.
+mkdir -p "$H/broken"
+cp "$H/a.c" "$H/b.c" "$H/c.c" "$H/broken/"
+printf '#error this source does not preprocess\n' >>"$H/broken/a.c"
+hdr_build "$H/broken" >"$H/broken.out" 2>&1
+rc=$?
+[ "$rc" -ne 0 ] && grep -q 'a.c does not preprocess' "$H/broken.out" && [ "$(hdr_compiles)" -eq 0 ]
+expect_rc "a source that does not preprocess fails the build and is not given the object of the one that did" "$?" 0
 
 # ---- a directory that is named is kept to its size ----------------------------
 P=$W/prune
