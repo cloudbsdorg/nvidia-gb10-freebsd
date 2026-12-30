@@ -52,8 +52,10 @@ t=$(table notsup "a-2 | fakeUnsupported | not-supported | s | it answers not-sup
 check "a function that answers not-supported is red for not-supported" 0 "1 red for their reason" "$t"
 
 t=$(table exempt "a-3 | fakeMissing | needs-hardware: only a card shows the clock | s | the clock runs | -" \
-    "a-4 | fakeMissing | no-known-path: nobody knows how to do it | s | it works | -")
-check "an exempt entry is skipped" 0 "2 skipped" "$t"
+    "a-4 | fakeMissing | no-known-path: nobody knows how to do it | s | it works | -" \
+    "a-4w | fakeNoSuch | row-wrong: no page names it, the pages read are 1 and 2 | s | it works | -")
+check "an exempt entry is skipped" 0 "3 skipped" "$t"
+check "the wrong row says which pages were read" 0 "row-wrong: no page names it" "$t"
 check "the first exemption says why" 0 "needs-hardware: only a card shows the clock" "$t"
 check "the second exemption says why" 0 "no-known-path: nobody knows how to do it" "$t"
 
@@ -129,6 +131,47 @@ else
 fi
 
 # the generators of a table: an item with & or \ is text, not a pattern
+t=$(table many "m-1 | fakeSum12 | symbol-absent | s | twelve arguments reach the function | fakeSum12(&x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)==OK; x==66")
+check "a call with twelve arguments reaches the function" 1 "now-passes m-1" "$t"
+
+t=$(table many2 "m-2 | fakeSum12 | symbol-absent | s | twenty-one arguments are refused | fakeSum12(&x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)==OK; x==66")
+check "a call with twenty-one arguments is an error" 2 "error" "$t"
+
+t=$(table alwayserr "m-3 | fakeMissing | symbol-absent | s | a refusal only | fakeMissing(0)==!0")
+check "a contract that a stub which always answers an error satisfies is an error" 2 "alwayserror=" "$t"
+
+t=$(table refusepos "m-4 | fakeMissing | symbol-absent | s | a refusal and a value | fakeMissing(0)==!0; fakeMissing(&x)==OK; x==5")
+check "a refusal beside a positive step is fine" 0 "1 red for their reason" "$t"
+
+t=$(table refonly "m-5 | fakeMissing | symbol-absent | s | refusal-only: nothing else is known | fakeMissing(0)==!0")
+check "a row that says refusal-only may hold only refusals" 0 "1 refusal-only" "$t"
+check "a refusal-only entry is listed apart from the red ones" 0 "refusal-only-ok m-5 fakeMissing" "$t"
+check "a refusal-only entry is not counted as red" 0 "0 red for their reason" "$t"
+
+t=$(table refpass "m-7 | fakeAlwaysNo | symbol-absent | s | refusal-only: nothing else is known | fakeAlwaysNo(0)==!0")
+check "a refusal-only entry that passes says the function is not judged" 1 "refusals-there m-7 fakeAlwaysNo: the refusals are there, the function itself is not judged" "$t"
+check "a refusal-only entry that passes is never move-to-covered" 1 "^refusals-there" "$t"
+if grep -q "now-passes" "$W/out"; then bad "a refusal-only entry that passes must not say now-passes"; else ok "a refusal-only entry that passes does not say now-passes"; fi
+
+t=$(table reflie "m-8 | fakeMissing | symbol-absent | s | refusal-only: but a step works | fakeMissing(0)==!0; fakeMissing(&x)==OK; x==5")
+check "the word refusal-only is an error when the contract has a step that works" 2 "drop the word" "$t"
+
+t=$(table weak "m-9 | fakeSet | symbol-absent | s | says ok | fakeSet(1)==OK")
+check "a contract that a function that does nothing satisfies is an error" 2 "error" "$t"
+t=$(table weak2 "m-10 | fakeMissing | symbol-absent | s | refuses and says ok | fakeMissing(0)==!0; fakeMissing(1)==OK")
+check "a contract with a step that says OK and no value is listed" 0 "weak-contract m-10" "$t"
+check "the summary counts the weak contracts" 0 "1 weak contracts" "$t"
+
+t=$(table offset "m-11 | fakeAtOffset | symbol-absent | s | writes at the address | fakeAtOffset(&x+8)==OK; x:8+8==42")
+check "an address with an offset reaches the function at that offset" 1 "now-passes m-11" "$t"
+t=$(table offsetbad "m-12 | fakeAtOffset | symbol-absent | s | writes at the address | fakeAtOffset(&x+8)==OK; x==42")
+check "a function that writes at the offset does not write at the start" 1 "x is 0, the documentation says 42" "$t"
+t=$(table widthbad "m-13 | fakeAtOffset | symbol-absent | s | an address has no width | fakeAtOffset(&x:4)==OK; x==42")
+check "the width of an address is an error" 2 "error" "$t"
+
+t=$(table cb "m-6 | fakeCallback | symbol-absent | s | the callback runs once | set n:4 = 0; fakeCallback(CallbackCount, &n)==OK; n:4==1")
+check "the callback of the engine runs and counts" 1 "now-passes m-6" "$t"
+
 _g=$(printf '@each K=a&b X=c\\d/e\n{K}|{V}|{V1}|{V2}\n@end\n' | awk -f "$HERE/expand.awk")
 if [ "$_g" = "K|a&b|a&b|
 X|c\\d/e|c\\d|e" ]; then

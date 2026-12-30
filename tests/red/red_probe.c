@@ -11,13 +11,14 @@
  * contract: the calls a program makes and what the public documentation says
  * must come back.  The contract is run against the library; the entry is
  * red for its recorded reason, or it is not.  With --selftest the same
- * contract is run against three models of the function instead of the
+ * contract is run against four models of the function instead of the
  * library: one that does it right (the contract must pass), one that returns
- * success and does nothing, and one that returns the right codes and writes
- * wrong values (the contract must fail on both).  A contract that every model
+ * success and does nothing, one that returns the right codes and writes
+ * wrong values, and one that answers an error to the function itself and
+ * writes nothing (the contract must fail on all three).  A contract that every model
  * satisfies judges nothing.
  *
- * The functions are called through dlsym with up to eight integer-class
+ * The functions are called through dlsym with up to sixteen integer-class
  * arguments, so no declaration of the interface is needed and a function that
  * is absent is a NULL pointer, not a build error.
  *
@@ -34,18 +35,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_VARS = 16, VAR_BYTES = 4096, MAX_ARGS = 8, MAX_ASSERTS = 64,
+enum { MAX_VARS = 16, VAR_BYTES = 4096, MAX_ARGS = 20, MAX_ASSERTS = 64,
     TEXT_BYTES = 2048, LINE_BYTES = 2 * TEXT_BYTES + 64, NAME_BYTES = 40, WHY_BYTES = 200, STRING_POOL = 1024,
-    MAX_FIELDS = 6, NOT_SUPPORTED_CODE = 801, KILO = 1024 };
+    MAX_FIELDS = 6, NOT_SUPPORTED_CODE = 801, CUBLAS_NOT_SUPPORTED_CODE = 15, FAIL_CODE = 1, VAR_ALIGN = 64, KILO = 1024 };
 
-enum verdict { V_PASS, V_NOTSUP, V_OTHER, V_ABSENT, V_ERROR };
-enum mode { M_REAL, M_GOOD, M_ZERO, M_SKEW };
+enum verdict { V_PASS, V_NOTSUP, V_OTHER, V_ABSENT, V_ERROR, V_REFUSED };
+enum mode { M_REAL, M_GOOD, M_ZERO, M_SKEW, M_FAIL };
 
-typedef long (*fn8)(long, long, long, long, long, long, long, long);
+/* The functions are called through a pointer with twenty integer-class
+ * arguments: the widest entry point of the libraries the tables cover takes
+ * eighteen (cublasUint8gemmBias), and the rest are padded with the values
+ * the caller leaves in the registers. */
+typedef long (*fn20)(long, long, long, long, long, long, long, long,
+    long, long, long, long, long, long, long, long, long, long, long, long);
 
 struct var {
 	char name[NAME_BYTES];
-	unsigned char data[VAR_BYTES];
+	unsigned char data[VAR_BYTES] __attribute__((aligned(VAR_ALIGN)));
 };
 
 struct assertion {
@@ -78,6 +84,10 @@ static const struct { const char *name; long value; } constants[] = {
 	{ "OK", 0 }, { "INVALID_VALUE", 1 }, { "NO_MEMORY", 2 },
 	{ "INVALID_DEVICE_POINTER", 17 }, { "INVALID_SYMBOL", 13 },
 	{ "INVALID_DEVICE", 101 }, { "INVALID_HANDLE", 400 },
+	{ "INVALID_IMAGE", 200 }, { "INVALID_CONTEXT", 201 },
+	{ "PEER_ACCESS_UNSUPPORTED", 217 }, { "FILE_NOT_FOUND", 301 },
+	{ "ILLEGAL_STATE", 401 }, { "NOT_FOUND", 500 },
+	{ "PEER_ACCESS_ALREADY_ENABLED", 704 }, { "PEER_ACCESS_NOT_ENABLED", 705 },
 	{ "NOT_READY", 600 }, { "NOT_SUPPORTED", NOT_SUPPORTED_CODE },
 	/* limits, cache and shared memory configurations, stream flags */
 	{ "LimitStackSize", 0 }, { "LimitPrintfFifoSize", 1 },
@@ -89,10 +99,63 @@ static const struct { const char *name; long value; } constants[] = {
 	{ "MemcpyHostToDevice", 1 }, { "MemcpyDeviceToHost", 2 },
 	{ "HostAllocPortable", 1 }, { "HostAllocMapped", 2 },
 	{ "StreamNonBlocking", 1 }, { "EventDefault", 0 },
+	{ "EventBlockingSync", 1 }, { "EventDisableTiming", 2 },
+	{ "EventInterprocess", 4 },
+	{ "MemAttachGlobal", 1 },
 	{ "NULL", 0 }, { "ANY", 0 },
+	/* the status codes of cuBLAS and cuBLASLt, public values */
+	{ "CUBLAS_SUCCESS", 0 }, { "CUBLAS_NOT_INITIALIZED", 1 },
+	{ "CUBLAS_ALLOC_FAILED", 3 }, { "CUBLAS_INVALID_VALUE", 7 },
+	{ "CUBLAS_ARCH_MISMATCH", 8 }, { "CUBLAS_MAPPING_ERROR", 11 },
+	{ "CUBLAS_EXECUTION_FAILED", 13 }, { "CUBLAS_INTERNAL_ERROR", 14 },
+	{ "CUBLAS_NOT_SUPPORTED", 15 }, { "CUBLAS_LICENSE_ERROR", 16 },
+	/* the modes of cuBLAS, public values */
+	{ "CUBLAS_OP_N", 0 }, { "CUBLAS_OP_T", 1 }, { "CUBLAS_OP_C", 2 },
+	{ "CUBLAS_OP_HERMITAN", 2 }, { "CUBLAS_OP_CONJG", 3 },
+	{ "CUBLAS_FILL_MODE_LOWER", 0 }, { "CUBLAS_FILL_MODE_UPPER", 1 },
+	{ "CUBLAS_FILL_MODE_FULL", 2 },
+	{ "CUBLAS_DIAG_NON_UNIT", 0 }, { "CUBLAS_DIAG_UNIT", 1 },
+	{ "CUBLAS_SIDE_LEFT", 0 }, { "CUBLAS_SIDE_RIGHT", 1 },
+	{ "CUBLAS_POINTER_MODE_HOST", 0 }, { "CUBLAS_POINTER_MODE_DEVICE", 1 },
+	{ "CUBLAS_EMULATION_STRATEGY_DEFAULT", 0 },
+	{ "CUBLAS_EMULATION_STRATEGY_PERFORMANT", 1 },
+	{ "CUBLAS_EMULATION_STRATEGY_EAGER", 2 },
+	/* the data types of the runtime, public values */
+	{ "CUDA_R_32F", 0 }, { "CUDA_R_64F", 1 }, { "CUDA_R_16F", 2 },
+	{ "CUDA_C_32F", 4 }, { "CUDA_C_64F", 5 },
+	/* the logging levels and masks of cuBLASLt, public values */
+	{ "CUBLASLT_LOG_LEVEL_OFF", 0 }, { "CUBLASLT_LOG_LEVEL_ERROR", 1 },
+	{ "CUBLASLT_LOG_LEVEL_TRACE", 2 }, { "CUBLASLT_LOG_LEVEL_HINTS", 3 },
+	{ "CUBLASLT_LOG_LEVEL_INFO", 4 },
+	{ "CUBLASLT_LOG_LEVEL_API_TRACE", 5 },
+	{ "CUBLASLT_LOG_MASK_OFF", 0 }, { "CUBLASLT_LOG_MASK_ERROR", 1 },
+	{ "CUBLASLT_LOG_MASK_TRACE", 2 }, { "CUBLASLT_LOG_MASK_HINTS", 4 },
+	{ "CUBLASLT_LOG_MASK_INFO", 8 },
+	{ "CUBLASLT_LOG_MASK_API_TRACE", 16 },
+	/* one past the values the documentation names: the logger refuses
+	 * them, and a number without a name is a number without a name */
+	{ "CUBLASLT_LOG_LEVEL_OUT_OF_RANGE", 6 },
+	{ "CUBLASLT_LOG_MASK_OUT_OF_RANGE", 32 },
 };
 
 static char *next_statement(char **cursor);
+
+/* Functions of the engine that a contract can hand to the library as callbacks:
+ * each adds one to the 32-bit counter that its user data points at. */
+static void
+count_stream_callback(void *stream, int status, int *counter)
+{
+	(void)stream;
+	(void)status;
+	__atomic_add_fetch(counter, 1, __ATOMIC_SEQ_CST);
+}
+
+static void
+count_host_function(int *counter)
+{
+	__atomic_add_fetch(counter, 1, __ATOMIC_SEQ_CST);
+}
+
 
 /* ---- small readers ------------------------------------------------------ */
 
@@ -127,6 +190,10 @@ lookup_constant(const char *name, long *value)
 {
 	size_t i;
 
+	if (strcmp(name, "CallbackCount") == 0)
+		return (*value = (long)(intptr_t)count_stream_callback, 1);
+	if (strcmp(name, "HostFuncCount") == 0)
+		return (*value = (long)(intptr_t)count_host_function, 1);
 	for (i = 0; i < sizeof(constants) / sizeof(constants[0]); i++)
 		if (strcmp(constants[i].name, name) == 0) {
 			*value = constants[i].value;
@@ -274,15 +341,20 @@ static int
 read_variable_arg(struct run *r, const char **p, int address, long *value)
 {
 	char name[NAME_BYTES];
+	unsigned width, off;
 	struct var *v;
 
 	(*p)++;
-	if (read_name(p, name, sizeof(name)) == 0)
+	if (!read_place(p, name, &width, &off))
 		return (0);
 	v = find_var(r, name);
 	if (v == NULL)
 		return (0);
-	*value = address ? (long)(intptr_t)v->data : load_value(v, 8, 0);
+	/* &x+OFF is the address of the byte OFF into the variable (the width of
+	 * an address is not given: &x:4 is an error); $x:W+OFF is the value in it */
+	if (address && width != 8)
+		return (0);
+	*value = address ? (long)(intptr_t)(v->data + off) : load_value(v, width, off);
 	return (1);
 }
 
@@ -351,7 +423,7 @@ model_outputs(struct run *r, const char *var, struct var *v)
 		if (strcmp(r->asserts[i].var, var) == 0 &&
 		    r->asserts[i].call == r->call_index)
 			store_value(v, r->asserts[i].width, r->asserts[i].off,
-			    model_value(&r->asserts[i], r->mode));
+			    model_value(&r->asserts[i], r->mode == M_FAIL ? M_GOOD : r->mode));
 }
 
 /* ---- statements --------------------------------------------------------- */
@@ -445,6 +517,11 @@ model_call(struct run *r, const struct call *c)
 
 	if (r->mode == M_ZERO)
 		return (0);
+	/* the stub: the function of the entry answers an error and writes
+	 * nothing; the calls that only set the scene behave */
+	if (r->mode == M_FAIL && r->primary != NULL &&
+	    strcmp(c->symbol, r->primary) == 0)
+		return (FAIL_CODE);
 	for (i = 0; i < c->nouts; i++) {
 		v = find_var(r, c->outs[i]);
 		if (v != NULL)
@@ -478,13 +555,15 @@ resolve_symbol(void *lib, const char *name)
 static long
 real_call(struct run *r, const struct call *c, int *absent)
 {
-	fn8 fn = (fn8)resolve_symbol(r->lib, c->symbol);
+	fn20 fn = (fn20)resolve_symbol(r->lib, c->symbol);
 
 	*absent = fn == NULL;
 	if (fn == NULL)
 		return (0);
 	return (fn(c->arg[0], c->arg[1], c->arg[2], c->arg[3], c->arg[4],
-	    c->arg[5], c->arg[6], c->arg[7]));
+	    c->arg[5], c->arg[6], c->arg[7], c->arg[8], c->arg[9],
+	    c->arg[10], c->arg[11], c->arg[12], c->arg[13], c->arg[14],
+	    c->arg[15], c->arg[16], c->arg[17], c->arg[18], c->arg[19]));
 }
 
 static int
@@ -522,9 +601,12 @@ run_call(struct run *r, const char *symbol, const char **p)
 		return (primary ? V_ABSENT : V_OTHER);
 	}
 	/* the function that answers not-supported is red for that, whatever
-	 * the contract expects of it (unless the contract expects exactly that) */
-	if (primary && rc == NOT_SUPPORTED_CODE && !(!c.expect_any &&
-	    !c.expect_nonzero && c.expect == NOT_SUPPORTED_CODE)) {
+	 * the contract expects of it (unless the contract expects exactly that).
+	 * The runtime and the driver answer 801, cuBLAS and cuBLASLt answer 15. */
+	if (primary && (rc == NOT_SUPPORTED_CODE ||
+	    rc == CUBLAS_NOT_SUPPORTED_CODE) && !(!c.expect_any &&
+	    !c.expect_nonzero && (c.expect == NOT_SUPPORTED_CODE ||
+	    c.expect == CUBLAS_NOT_SUPPORTED_CODE))) {
 		snprintf(r->why, WHY_BYTES, "%s answered not-supported", symbol);
 		return (V_NOTSUP);
 	}
@@ -534,7 +616,9 @@ run_call(struct run *r, const char *symbol, const char **p)
 	}
 	snprintf(r->why, WHY_BYTES, "%s returned %ld, the documentation says %s%ld",
 	    symbol, rc, c.expect_nonzero ? "not " : "", c.expect);
-	return (V_OTHER);
+	/* The function is there and answers a code of its own: the row is red
+	 * for that, not for a missing symbol. */
+	return (primary ? V_REFUSED : V_OTHER);
 }
 
 static int
@@ -798,6 +882,7 @@ run_contract(struct run *r, const char *contract)
 
 struct table {
 	char area[NAME_BYTES], lib[NAME_BYTES * 2], prelude[TEXT_BYTES];
+	char profile[NAME_BYTES * 2];	/* read by run.sh, which sets the fake devices */
 };
 
 struct entry {
@@ -852,11 +937,13 @@ static enum verdict
 judge(const struct table *t, const struct entry *e, void *lib, enum mode mode,
     char *why)
 {
-	struct run *r = calloc(1, sizeof(*r));
+	struct run *r = aligned_alloc(VAR_ALIGN, sizeof(*r));
 	enum verdict v;
 	char *all;
 	size_t size = strlen(t->prelude) + strlen(e->field[5]) + 2;
 
+	if (r != NULL)
+		memset(r, 0, sizeof(*r));
 	if (r == NULL)
 		return (snprintf(why, WHY_BYTES, "out of memory"), V_ERROR);
 	if ((all = malloc(size)) == NULL) {
@@ -883,16 +970,18 @@ static const char *
 observed_name(enum verdict v)
 {
 	return (v == V_ABSENT ? "symbol-absent" : v == V_NOTSUP ? "not-supported" :
-	    "other");
+	    v == V_REFUSED ? "refused" : "other");
 }
 
-/* A row without a red test says why in one sentence: no-known-path or
- * needs-hardware.  Such an entry is not run. */
+/* A row without a red test says why in one sentence: no-known-path,
+ * needs-hardware, or row-wrong (the inventory names a function the public
+ * documentation does not have).  Such an entry is not run. */
 static int
 is_exempt(const char *reason)
 {
 	return (strncmp(reason, "no-known-path:", 14) == 0 ||
-	    strncmp(reason, "needs-hardware:", 15) == 0);
+	    strncmp(reason, "needs-hardware:", 15) == 0 ||
+	    strncmp(reason, "row-wrong:", 10) == 0);
 }
 
 /* The reasons a function is red for: a fixed list.  The engine of the
@@ -903,12 +992,20 @@ is_reason_code(const char *reason)
 {
 	return (strcmp(reason, "symbol-absent") == 0 ||
 	    strcmp(reason, "not-supported") == 0 ||
+	    strcmp(reason, "refused") == 0 ||
 	    strcmp(reason, "form-refused") == 0 ||
 	    strcmp(reason, "type-absent") == 0 ||
 	    strcmp(reason, "effect-absent") == 0);
 }
 
-static int models_check(const struct table *t, const struct entry *e, char *why);
+/* What kind of contract an entry has, found by the models. */
+struct kinds {
+	int refusal_only;	/* the promise starts with "refusal-only" */
+	int weak;		/* no written value and no state is asserted */
+};
+
+static int models_check(const struct table *t, const struct entry *e, char *why,
+    struct kinds *kinds);
 
 /* The entry against the library. 0 fine, 1 a finding, 2 an error. */
 static int
@@ -916,6 +1013,7 @@ judge_real(const struct table *t, const struct entry *e, void *lib)
 {
 	char why[WHY_BYTES] = "";
 	enum verdict v;
+	struct kinds kinds = { 0, 0 };
 	const char *reason = e->field[2];
 
 	if (is_exempt(reason)) {
@@ -925,12 +1023,12 @@ judge_real(const struct table *t, const struct entry *e, void *lib)
 	if (!is_reason_code(reason)) {
 		printf("error %s the reason %s is not one of symbol-absent, "
 		    "not-supported, form-refused, type-absent, effect-absent, no-known-path:, "
-		    "needs-hardware:\n", e->field[0], reason);
+		    "needs-hardware:, row-wrong:\n", e->field[0], reason);
 		return (2);
 	}
 	/* a contract that cannot be read or cannot judge is an error, also for
 	 * a function that is absent */
-	if (models_check(t, e, why) != 0) {
+	if (models_check(t, e, why, &kinds) != 0) {
 		printf("error %s %s\n", e->field[0], why);
 		return (2);
 	}
@@ -942,10 +1040,22 @@ judge_real(const struct table *t, const struct entry *e, void *lib)
 		printf("error %s %s\n", e->field[0], why);
 		return (2);
 	}
+	if (v == V_PASS && kinds.refusal_only) {
+		/* only the refusals are known for this row: the function itself
+		 * is not judged, so the row does not move to covered */
+		printf("refusals-there %s %s: the refusals are there, the function "
+		    "itself is not judged\n", e->field[0], e->field[1]);
+		return (1);
+	}
 	if (v == V_PASS) {
 		printf("now-passes %s %s: move the row to covered\n", e->field[0],
 		    e->field[1]);
 		return (1);
+	}
+	if (strcmp(observed_name(v), reason) == 0 && kinds.refusal_only) {
+		printf("refusal-only-ok %s %s (%s)\n", e->field[0], e->field[1],
+		    reason);
+		return (0);
 	}
 	if (strcmp(observed_name(v), reason) == 0) {
 		printf("red-ok %s %s (%s)\n", e->field[0], e->field[1], reason);
@@ -956,13 +1066,16 @@ judge_real(const struct table *t, const struct entry *e, void *lib)
 	return (1);
 }
 
-/* The models: right passes, the two wrong ones fail.  0 fine, 2 with the
- * reason in why. */
+/* The models: right passes, the three wrong ones fail.  0 fine, 2 with the
+ * reason in why.  A refusal-only entry is the exception to the stub that
+ * always answers an error: it must be satisfied by it (else the word is not
+ * true and has to go). */
 static int
-models_check(const struct table *t, const struct entry *e, char *why)
+models_check(const struct table *t, const struct entry *e, char *why,
+    struct kinds *kinds)
 {
 	char other[WHY_BYTES] = "";
-	enum verdict good, zero, skew;
+	enum verdict good, zero, skew, fail;
 	struct run *probe;
 	int with_values;
 
@@ -972,17 +1085,31 @@ models_check(const struct table *t, const struct entry *e, char *why)
 	good = judge(t, e, NULL, M_GOOD, why);
 	zero = judge(t, e, NULL, M_ZERO, other);
 	skew = judge(t, e, NULL, M_SKEW, other);
+	fail = judge(t, e, NULL, M_FAIL, other);
+	/* a row for which only refusals can be known says so in its promise */
+	kinds->refusal_only = strncmp(e->field[4], "refusal-only", 12) == 0;
 	probe = calloc(1, sizeof(*probe));
 	if (probe == NULL)
 		return (snprintf(why, WHY_BYTES, "out of memory"), 2);
 	collect_assertions(probe, e->field[5]);
 	with_values = probe->nasserts > 0;
 	free(probe);
-	if (good == V_PASS && zero != V_PASS && (!with_values || skew != V_PASS))
+	/* only a contract with a step that works can be met by a function that
+	 * does nothing and says OK */
+	kinds->weak = !with_values && !kinds->refusal_only &&
+	    (strstr(e->field[5], "==OK") != NULL || strstr(e->field[5], "== OK") != NULL);
+	if (good == V_PASS && kinds->refusal_only && fail != V_PASS) {
+		snprintf(why, WHY_BYTES, "the promise says refusal-only, but the contract "
+		    "has a step that works (a stub that always answers an error fails it): "
+		    "drop the word");
+		return (2);
+	}
+	if (good == V_PASS && zero != V_PASS && (kinds->refusal_only || fail != V_PASS) &&
+	    (!with_values || skew != V_PASS))
 		return (0);
 	if (good == V_PASS)
 		snprintf(why, WHY_BYTES, "the contract cannot tell right from wrong "
-		    "(nothing=%d wrongvalues=%d)", zero, skew);
+		    "(nothing=%d wrongvalues=%d alwayserror=%d)", zero, skew, fail);
 	return (2);
 }
 
@@ -990,15 +1117,23 @@ static int
 judge_models(const struct table *t, const struct entry *e)
 {
 	char why[WHY_BYTES] = "";
+	struct kinds kinds = { 0, 0 };
 
-	if (models_check(t, e, why) != 0) {
+	if (models_check(t, e, why, &kinds) != 0) {
 		printf("error %s %s\n", e->field[0], why);
 		return (2);
 	}
-	if (is_exempt(e->field[2]))
+	if (is_exempt(e->field[2])) {
 		printf("selftest-ok %s (exempt: %s)\n", e->field[0], e->field[2]);
-	else
-		printf("selftest-ok %s\n", e->field[0]);
+		return (0);
+	}
+	printf("selftest-ok %s\n", e->field[0]);
+	/* a contract that asserts no written value and no state is satisfied by
+	 * a function that says OK to good arguments, an error to bad ones, and
+	 * does nothing: it is listed, not refused */
+	if (kinds.weak)
+		printf("weak-contract %s %s: no written value and no state is asserted\n",
+		    e->field[0], e->field[1]);
 	return (0);
 }
 
@@ -1018,6 +1153,8 @@ read_directive(struct table *t, char *line)
 		field = t->lib, size = sizeof(t->lib);
 	else if (strcmp(line, "@prelude") == 0)
 		field = t->prelude, size = sizeof(t->prelude);
+	else if (strcmp(line, "@profile") == 0)
+		field = t->profile, size = sizeof(t->profile);
 	else
 		return (0);
 	if (strlen(rest) >= size)
