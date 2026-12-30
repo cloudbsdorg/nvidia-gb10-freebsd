@@ -160,7 +160,6 @@ test_lifetime(void)
 	teardown(cl);
 }
 
-static void check_dead(nvrm_chan *ch, uint32_t error);
 
 static void
 test_ticket_timeout(void)

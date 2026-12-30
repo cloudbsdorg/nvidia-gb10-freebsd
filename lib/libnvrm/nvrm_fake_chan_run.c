@@ -18,11 +18,18 @@ run_method(nvrm_bchan *b, unsigned subch, unsigned off, uint32_t data)
 	b->counts.methods++;
 	if (off < NVRM_FAKE_HOST_METHOD_LIMIT)
 		return (nvrm_fake_chan_host_method(b, subch, off, data));
+	/* The hardware refuses any method of a subchannel with no object bound
+	 * to it: the user of the channel binds the class first (SET_OBJECT).
+	 * Not one method is ignored silently on an unbound subchannel. */
+	if (b->bound[subch] == 0) {
+		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+		return (RUN_BAD);
+	}
 	if (subch == NVRM_SUBCH_COMPUTE &&
 	    nvrm_cs_class_find(b->granted[subch]) != NULL)
 		return (nvrm_fake_chan_compute_method(b, off, data));
-	if (subch == NVRM_FAKE_SUBCH_COPY &&
-	    b->granted[NVRM_FAKE_SUBCH_COPY] == NVRM_FAKE_CLASS_COPY)
+	/* a bound subchannel has the class it was granted */
+	if (subch == NVRM_FAKE_SUBCH_COPY)
 		return (nvrm_fake_chan_copy_method(b, off, data));
 	b->counts.ignored++;
 	return (RUN_OK);

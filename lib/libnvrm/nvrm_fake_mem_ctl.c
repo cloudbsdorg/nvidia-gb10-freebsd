@@ -62,8 +62,10 @@ nvrm_fake_mem_stats_get(nvrm_fake_mem_stats *st)
 	memset(st, 0, sizeof(*st));
 	st->clients = nvrm_fake_mem_st.live_clients;
 	st->objects = nvrm_fake_mem_st.live_objects;
+	nvrm_fake_mem_lock();
 	st->reservations = nvrm_fake_mem_st.live_res;
 	st->gpu_maps = nvrm_fake_mem_st.live_maps;
+	nvrm_fake_mem_unlock();
 	st->traps = nvrm_fake_mem_st.n_traps;
 	st->checked = nvrm_fake_mem_st.n_checked;
 	for (d = nvrm_fake_mem_st.devs; d != NULL; d = d->next) {

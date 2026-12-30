@@ -81,9 +81,11 @@ nvrm_fake_import_fd(nvrm_bclient *c, int fd, nvrm_bmem **mp,
 		snprintf(err, errlen, "fake backend: not an export descriptor");
 		return (NVRM_E_RM);
 	}
+	nvrm_fake_mem_lock();
 	for (o = c->dev->objs; o != NULL && o->serial != rec.serial;
 	    o = o->next)
 		;
+	nvrm_fake_mem_unlock();
 	if (rec.dev != c->dev->id || o == NULL || !o->exported) {
 		snprintf(err, errlen, "fake backend: the exported object is "
 		    "not on this GPU, is gone, or was never exported");

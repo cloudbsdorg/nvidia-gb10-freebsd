@@ -6,10 +6,25 @@
  */
 
 #include <stdint.h>
+#include <pthread.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "nvrm_fake_mem_priv.h"
+
+static pthread_mutex_t fake_mem_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+void
+nvrm_fake_mem_lock(void)
+{
+	pthread_mutex_lock(&fake_mem_mutex);
+}
+
+void
+nvrm_fake_mem_unlock(void)
+{
+	pthread_mutex_unlock(&fake_mem_mutex);
+}
 
 /* ---- the software GPU ------------------------------------------------------ */
 
@@ -66,8 +81,25 @@ gpu_copy(const nvrm_bclient *c, const fake_map *g, uint64_t va, void *buf,
 		(void)pread(c->dev->fd, buf, n, (off_t)(g->o->off + off));
 }
 
+static int gpu_access_locked(nvrm_client *cl, uint64_t va, void *buf, size_t len,
+    int write);
+
+/* The engine thread reads the lists here: under the memory lock, a leaf
+ * below the channel lock (nvrm_fake_mem_priv.h). */
 int
 nvrm_fake_gpu_access(nvrm_client *cl, uint64_t va, void *buf, size_t len,
+    int write)
+{
+	int rc;
+
+	nvrm_fake_mem_lock();
+	rc = gpu_access_locked(cl, va, buf, len, write);
+	nvrm_fake_mem_unlock();
+	return (rc);
+}
+
+static int
+gpu_access_locked(nvrm_client *cl, uint64_t va, void *buf, size_t len,
     int write)
 {
 	const nvrm_bclient *c = cl->bc;

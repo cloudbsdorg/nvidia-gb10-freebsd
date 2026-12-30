@@ -269,7 +269,7 @@ expect_rc "mem_test compiles" $rc 0
 cc $CINC $coverage -o "$W/cov/rm_mem_test" "$T/rm_mem_test.c" @"$W/covered/objects" >"$W/cc5.log" 2>&1
 rc=$?
 expect_rc "rm_mem_test compiles" $rc 0
-cc $CINC -Werror $coverage -o "$W/cov/chan_test" "$T/chan_test.c" @"$W/covered/objects" >"$W/cc6.log" 2>&1
+cc $CINC -Werror $coverage -Wl,--wrap=pthread_create -o "$W/cov/chan_test" "$T/chan_test.c" @"$W/covered/objects" >"$W/cc6.log" 2>&1
 rc=$?
 expect_rc "chan_test compiles" $rc 0
 cc $CINC -Werror $coverage -o "$W/cov/compute_test" "$T/compute_test.c" @"$W/covered/objects" >"$W/cc6c.log" 2>&1
@@ -393,7 +393,7 @@ channel_tsan() {
 # The client's message lock: two threads make failing waits and status queries
 # on one client; ThreadSanitizer must report no race.
 if [ -x "$W/tsan_probe" ]; then
-	cc $CINC $thread -o "$W/cov/chan_tsan" "$T/chan_test.c" @"$W/thread/objects" >"$W/cc7.log" 2>&1
+	cc $CINC $thread -Wl,--wrap=pthread_create -o "$W/cov/chan_tsan" "$T/chan_test.c" @"$W/thread/objects" >"$W/cc7.log" 2>&1
 	rc=$?
 	expect_rc "chan_test compiles with ThreadSanitizer" $rc 0
 	(cd "$W/cov" && NVRM_TEST_ONLY=errmsg_race HOME=$W TMPDIR=$W ./chan_tsan >"$W/tsan.out" 2>&1)
@@ -407,6 +407,47 @@ else
 fi
 }
 part channel_tsan
+
+progress_thread_tsan() {
+# The engine thread of NVRM_FAKE_PROGRESS=thread walks the GPU mapping lists
+# while four threads map, unmap, create and destroy channels of one client:
+# ThreadSanitizer must report no race (K/out/1d: the lists have one lock).
+if [ -x "$W/tsan_probe" ]; then
+	cc $CINC $thread -o "$W/cov/stress_tsan" "$T/stress_test.c" @"$W/thread/objects" >"$W/cc7s.log" 2>&1
+	rc=$?
+	expect_rc "stress_test compiles with ThreadSanitizer" $rc 0
+	(cd "$W/cov" && HOME=$W TMPDIR=$W ./stress_tsan >"$W/tsan-stress.out" 2>&1)
+	rc=$?
+	expect_rc "stress_test under ThreadSanitizer: the test passes" $rc 0
+	! grep -q 'ThreadSanitizer' "$W/tsan-stress.out"
+	rc=$?
+	expect_rc "stress_test under ThreadSanitizer: no data race is reported" $rc 0
+else
+	ok "ThreadSanitizer is not available with this compiler: the stress_test run is skipped"
+fi
+# The same threads with a fork going on (no sanitizer: it does not take forks
+# in a process of several threads); the time limit turns a hang into a failure.
+cc $CINC -o "$W/cov/stress_fork" "$T/stress_test.c" @"$W/plain/objects" >"$W/cc7f.log" 2>&1
+rc=$?
+expect_rc "stress_test compiles for the run with forks" $rc 0
+(cd "$W/cov" && NVRM_STRESS_FORK=1 HOME=$W TMPDIR=$W timeout -k 5 300 ./stress_fork >"$W/fork-stress.out" 2>&1)
+rc=$?
+expect_rc "stress_test with forks: the test passes and does not hang" $rc 0
+}
+part progress_thread_tsan
+
+adversary_test() {
+# Wrong programs: every one is refused or faulted, none is silently taken.
+cc $CINC -Werror $coverage -o "$W/cov/adversary_test" "$T/adversary_test.c" @"$W/covered/objects" >"$W/cc-adv.log" 2>&1
+rc=$?
+expect_rc "adversary_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-adv.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W ./adversary_test >"$W/adversary_test.out" 2>&1)
+rc=$?
+expect_rc "adversary_test (copies into unmapped pages, classes of other generations, methods of unbound subchannels)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/adversary_test.out" | head -20
+}
+part adversary_test
 
 semaphore_test() {
 cc $CINC -Werror $coverage -o "$W/cov/sem_test" "$T/sem_test.c" @"$W/covered/objects" >"$W/cc8.log" 2>&1
@@ -559,13 +600,13 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 (cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw managedrm.*.profraw)
 GATED="nvrm.c nvrm_registry.c nvrm_query.c nvrm_family.c nvrm_cap.c nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c nvrm_monitor_schema.c"
 core_coverage() {
-(cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only 2>> "$W/cov.err" | covgate $GATED)
+(cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
 }
 part core_coverage
 rm_coverage() {
-(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -object ./managed_rm_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_memory_info.c nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -object ./managed_rm_test -instr-profile=rm.profdata 2>> "$W/cov.err" | covgate nvrm_memory_info.c nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 }
@@ -573,19 +614,19 @@ part rm_coverage
 # the memory gate counts mem_test alone: channel tests must not hide a gap
 (cd "$W/cov" && llvm-profdata merge -o mem.profdata mem.*.profraw && llvm-profdata merge -o rmmem.profdata rmmem.*.profraw)
 memory_coverage() {
-(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_client.c nvrm_fake_mem_va.c nvrm_fake_mem_obj.c nvrm_fake_mem_share.c nvrm_fake_mem_attr.c nvrm_fake_mem_gpu.c)
+(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_client.c nvrm_fake_mem_va.c nvrm_fake_mem_obj.c nvrm_fake_mem_share.c nvrm_fake_mem_attr.c nvrm_fake_mem_gpu.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
 }
 part memory_coverage
 rm_memory_coverage() {
-(cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan_client.c nvrm_rm_chan_alloc.c nvrm_rm_chan.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan_client.c nvrm_rm_chan_alloc.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
 }
 part rm_memory_coverage
 channel_coverage() {
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw managed.*.profraw && llvm-cov export -object ./chip_test -object ./managed_test -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_cs.c qmd.c "$L/chips/shared")
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw managed.*.profraw && llvm-cov export -object ./chip_test -object ./managed_test -object ./chan_test -object ./compute_test -instr-profile=chan.profdata 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_cs.c qmd.c "$L/chips/shared")
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
 }
@@ -600,24 +641,36 @@ part semaphore_coverage
 managed_coverage() {
 # each transport is gated by its own test alone: managed_test must not hide a
 # gap of the native transport, nor managed_rm_test one of the core
-(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_gpu.c nvrm_mem_managed_chan.c nvrm_mem_managed_handover.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
+(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_gpu.c nvrm_mem_managed_chan.c nvrm_mem_managed_handover.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
 rc=$?
 expect_rc "managed session core and fake UVM device: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-profdata merge -o managedrm.profdata managedrm.*.profraw && llvm-cov export -object ./managed_rm_test -instr-profile=managedrm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_uvm.c)
+(cd "$W/cov" && llvm-profdata merge -o managedrm.profdata managedrm.*.profraw && llvm-cov export -object ./managed_rm_test -instr-profile=managedrm.profdata 2>> "$W/cov.err" | covgate nvrm_rm_uvm.c)
 rc=$?
 expect_rc "native UVM transport: 100% line and branch coverage by the scripted node" $rc 0
 }
 part managed_coverage
 finish_parts
 # gate plant: skipping the release tests must drop the memory core below 100%
-(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c >"$W/mplant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata 2>> "$W/cov.err" | covgate nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c >"$W/mplant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/mplant.out"; then ok "coverage gate plant: skipping the release tests fails the memory gate"; else bad "coverage gate plant (memory): not the gate's verdict (rc=$rc)"; fi
 
 # gate plant: a skipped test group must drop coverage and fail the gate
-(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export -object ./core_test -instr-profile=skip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_registry.c nvrm_query.c nvrm_family.c nvrm.c >"$W/plant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export -object ./core_test -instr-profile=skip.profdata 2>> "$W/cov.err" | covgate nvrm_registry.c nvrm_query.c nvrm_family.c nvrm.c >"$W/plant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/plant.out"; then ok "coverage gate plant: skipping the decorator tests fails the gate (BELOW 100%)"; else bad "coverage gate plant: not the gate's verdict (rc=$rc): $(cat "$W/plant.out")"; fi
+
+# gate plant: a file below 100% is followed by the places that were not
+# reached (file, line, column), from the functions of the export
+_plant='{"data":[{"files":[{"filename":"/x/nvrm_x.c","summary":{"lines":{"count":10,"covered":9,"percent":90},"branches":{"count":4,"covered":3,"percent":75}}}],"functions":[{"filenames":["/x/nvrm_x.c"],"regions":[[12,3,12,9,0,0,0,0]],"branches":[[20,7,20,20,5,0,0,0,4]]}]}]}'
+_plant_out=$(printf '%s' "$_plant" | python3 -I "$T/coverage_gate.py" nvrm_x.c)
+rc=$?
+expect_rc "the coverage gate fails a file below 100% (the synthetic export)" $rc 1
+case "$_plant_out" in
+*"nvrm_x.c:12:3: region never run"*"nvrm_x.c:20:7: branch: false side never taken"*) ok "the coverage gate names the region and the branch side that were not reached";;
+*) bad "the coverage gate did not name what is missing: $_plant_out";;
+esac
+if grep -q '[a-z_]*\.c:[0-9]*:[0-9]*: ' "$W/mplant.out"; then ok "coverage gate plant: the memory gate names where the coverage is missing"; else bad "coverage gate plant: no file and line in the memory gate's report"; fi
 
 # test runner: a group that matches nothing fails the run (both binaries), and
 # an entry that later ones depend on runs whatever is skipped
@@ -842,7 +895,7 @@ mutant chan-child-forget nvrm_chan.c '/^release_held_child/,/^}/s/forget_record(
 mutant chan-live-held nvrm_chan.c 's/^	if (held == 0)$/	if (1)/' chan_test
 # the semaphores and the OS event: every rule has a focused mutant
 mutant sem-compare nvrm_sem_wait.c 's/return ((int64_t)(current - wanted) >= 0);/return (current >= wanted);/' sem_test
-mutant sem-lost nvrm_sem_wait.c 's/if (st.state != NVRM_CHAN_ALIVE)/if (0)/' sem_test
+mutant sem-lost nvrm_sem_wait.c 's/lost = 1;/lost = 0;/' sem_test
 mutant sem-deadline nvrm_sem_wait.c 's/if (nvrm_deadline_reached(deadline))/if (1)/' sem_test
 mutant sem-sysmem nvrm_sem_pool.c 's/\.kind = NVRM_MEM_SYSMEM, \.bytes = mapbytes/.kind = NVRM_MEM_VRAM, .bytes = mapbytes/' sem_test
 mutant sem-slot-of-pool nvrm_sem_slot.c 's/if (!slot_in_table(pool, slot))/if (slot == NULL)/' sem_test
@@ -1568,6 +1621,23 @@ expect_rc "chan_probe kills the channel of the bad push" $rc 0
 NVRM_BACKEND=fake NVRM_FAKE_FAIL=nogpu "$W/chan_probe" >"$W/chan-nogpu.out" 2>&1
 rc=$?
 if [ $rc -eq 101 ] && grep -q '^FAIL enumerate: no GPU' "$W/chan-nogpu.out"; then ok "chan_probe plant: no GPU is a FAIL (rc 101), never a pass"; else bad "chan_probe plant: no GPU gave rc=$rc"; fi
+# The copy engine alone: a channel of the copy engine, the class bound, three sizes, the launch words of NVK and of basalt
+# (a smaller largest copy: the fake has little memory).
+BOOT_COPY_LARGE=8388613 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/chan_probe" --copy >"$W/chan-copy.out" 2>&1
+rc=$?
+expect_rc "chan_probe --copy passes on two fake GPUs" $rc 0
+_missing=
+for g in 0 1; do for s in copy-create copy-sysmem copy-launch cleanup; do
+	grep -q "^PASS gpu $g ([^)]*) $s: " "$W/chan-copy.out" || _missing="$_missing gpu$g:$s"
+done; done
+grep -q '^PASS gpu 1 .* copy-vidmem: ' "$W/chan-copy.out" || _missing="$_missing gpu1:copy-vidmem"
+[ -z "$_missing" ]; rc=$?
+expect_rc "chan_probe --copy reports every copy step as PASS${_missing:+ (missing:$_missing)}" $rc 0
+[ $rc -eq 0 ] || sed -n 1,30p "$W/chan-copy.out"
+# plant: a copy larger than the memory of the fake ends the probe at the first failure and the later steps are not reached
+BOOT_COPY_LARGE=4294967296 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=unified "$W/chan_probe" --copy >"$W/chan-copy-bad.out" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q '^FAIL gpu 0 .* copy-sysmem: ' "$W/chan-copy-bad.out" && grep -q '^FAIL gpu 0 .* copy-launch: not reached' "$W/chan-copy-bad.out"; then ok "chan_probe --copy plant: the first failed step ends the probe"; else bad "chan_probe --copy plant gave rc=$rc"; fi
 }
 channel_probe() {
 	channel_probe_basic

@@ -74,6 +74,10 @@ nvrm_rmm_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
 		p.flags |= NVOS32_ALLOC_FLAGS_USE_BEGIN_END;
 		p.rangeLo = c->va_base;
 		p.rangeHi = c->va_end - 1;
+		/* a reservation that must end below a limit (the field it
+		 * goes into is narrower than the space) */
+		if (req->limit != 0 && req->limit < c->va_end)
+			p.rangeHi = req->limit - 1;
 	}
 	/* The alignment the caller asked for is a hint: the RM raises it to
 	 * its own policy (the largest page size and the compression page

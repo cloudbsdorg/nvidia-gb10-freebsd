@@ -160,6 +160,8 @@ build_mutant() {
 	# the managed session tests wrap the lock of the session
 	case $2 in
 	managed_test) link=-Wl,--wrap=pthread_mutex_lock ;;
+	# the fake's engine-thread start is made to fail by the channel tests
+	chan_test) link=-Wl,--wrap=pthread_create ;;
 	*) link= ;;
 	esac
 	inputs=$(python3 -I "$objects" mutant "$W/fault" "$L" "$MD" "$T/$2.c" $changes) &&

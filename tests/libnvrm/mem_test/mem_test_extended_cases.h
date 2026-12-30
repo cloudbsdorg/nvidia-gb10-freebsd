@@ -83,6 +83,12 @@ test_memory_info(void)
 }
 
 #define MEM_TESTS(X, N)						\
+	X("gap", test_fake_refuses_busy_release) \
+	X("gap", test_reserve_below) \
+	X("gap", test_fork_handler_renews_locks) \
+	X("gap", test_fake_high_placement) \
+	X("large", test_large_unified) \
+	X("large", test_large_discrete) \
 	X("va", test_va_basic) \
 	X("va", test_va_take) \
 	X("va", test_va_fixed_and_free) \

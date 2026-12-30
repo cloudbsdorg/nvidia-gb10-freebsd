@@ -17,13 +17,21 @@
 
 
 /* The classes of a GB20x part: the channel, the compute, the 3D and the
- * copy class, the 2D class and the video decoder. */
+ * copy class, the 2D class, the inline-to-memory class and the video
+ * decoder. */
 static const uint32_t classes_b[] = { 0x0080, 0x2080, 0xca6f, 0xcec0, 0xce97,
-    0xcab5, 0x902d, 0xceb0 };
+    0xcab5, 0x902d, 0xcd40, 0xceb0 };
 /* The classes of a GB100 part: with the inline-to-memory class. */
 static const uint32_t classes_gb100[] = { 0x0080, 0x2080, 0xc96f, 0xcdc0,
     0xcd97, 0xc9b5, 0x902d, 0xcd40, 0xcdb0 };
 static const uint32_t classes_unknown[] = { 0x0080, 0x2080, 0x1234, 0x5678 };
+/* A part whose class list has the channel class and no engine class: an
+ * engine it is asked for is not there. */
+/* (0x006f is a number of the channel family below the class numbers: it is
+ * passed over.) */
+/* A class list that is there and holds nothing. */
+static const uint32_t classes_empty[] = { 0 };
+static const uint32_t classes_bare[] = { 0x0080, 0x2080, 0x006f, 0xca6f };
 
 #define PCI(dom, bus, slot, ven, dev, sven, sdev, rev) \
 	[NVRM_P_PCI_DOMAIN] = (dom), [NVRM_P_PCI_BUS] = (bus), \
@@ -100,6 +108,7 @@ static const nvrm_fake_monitor mon_sparse = {
 static const fake_profile profiles[] = {
 	{
 		.name = "discrete",
+		.va_bits = 57,	/* Blackwell: GMMU format version 3 */
 		.val = {
 			PCI(0, 13, 0, 0x10de, 0x2d04, 0x1462, 0x5351, 0xa1),
 			[NVRM_P_ARCHITECTURE] = 0x1b0,
@@ -131,6 +140,7 @@ static const fake_profile profiles[] = {
 	},
 	{
 		.name = "unified",
+		.va_bits = 57,	/* Blackwell: GMMU format version 3 */
 		.val = {
 			PCI(0, 1, 0, 0x10de, 0x2e12, 0x10de, 0x0000, 0xa1),
 			[NVRM_P_ARCHITECTURE] = 0x1b0,
@@ -155,6 +165,9 @@ static const fake_profile profiles[] = {
 		.vbios = "97.06.1e.00.4a",
 		.gsp_firmware = "580.178.04",
 		.device_name = "NVIDIA Test Unified Adapter",
+		/* 128 GiB of memory the GPU shares with the host, as a
+		 * unified part has: the size is that of the profile */
+		.system_bytes = FAKE_MIB(131072),
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
 		.mon = mon_unified,
@@ -166,6 +179,7 @@ static const fake_profile profiles[] = {
 		 * table
 		 * row, so compute capability is family_unknown. */
 		.name = "untabled",
+		.va_bits = 57,	/* Blackwell: GMMU format version 3 */
 		.val = {
 			PCI(0, 2, 0, 0x10de, 0x2e13, 0x10de, 0x0000, 0xa1),
 			[NVRM_P_ARCHITECTURE] = 0x1b0,
@@ -210,6 +224,7 @@ static const fake_profile profiles[] = {
 	{
 		/* A GB100 part: the family with the inline-to-memory class. */
 		.name = "gb100",
+		.va_bits = 57,	/* Blackwell: GMMU format version 3 */
 		.val = {
 			PCI(0, 3, 0, 0x10de, 0x2e10, 0x10de, 0x0000, 0xa1),
 			[NVRM_P_ARCHITECTURE] = 0x1a0,
@@ -293,6 +308,7 @@ static const fake_profile profiles[] = {
 		 * CPU maps of video memory that allow only aligned accesses of
 		 * 1, 2, 4 and 8 bytes.  Run it with NVRM_FAKE_HOST=arm64. */
 		.name = "altra",
+		.va_bits = 57,	/* Blackwell: GMMU format version 3 */
 		.val = {
 			PCI(0, 13, 0, 0x10de, 0x2d04, 0x1462, 0x5351, 0xa1),
 			[NVRM_P_ARCHITECTURE] = 0x1b0,
@@ -318,6 +334,51 @@ static const fake_profile profiles[] = {
 		.device_name = "NVIDIA Test Altra Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
+	},
+	{
+		/* A GB20x part that has the channel class and no engine class. */
+		.name = "bare",
+		.val = {
+			PCI(0, 15, 0, 0x10de, 0x2d04, 0x10de, 0x0002, 0x01),
+			[NVRM_P_ARCHITECTURE] = 0x1b0,
+			[NVRM_P_IMPLEMENTATION] = 6,
+			[NVRM_P_SM_VERSION] = 0x0d02,
+			[NVRM_P_SM_PER_TPC] = 1,
+			[NVRM_P_GPC_MASK] = 0x1,
+			[NVRM_P_VRAM_KB] = 1024,
+			[NVRM_P_BAR1_KB] = 256 * 1024,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_KIB(64),
+		},
+		.tpc_mask = { 0x1 },
+		.uuid = "GPU-00000000-0000-4000-8000-0000000000c4",
+		.device_name = "NVIDIA Test Bare Adapter",
+		.classes = classes_bare,
+		.nclasses = sizeof(classes_bare) / sizeof(classes_bare[0]),
+		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
+	},	{
+		/* A GB20x part whose class list is there and empty. */
+		.name = "emptylist",
+		.val = {
+			PCI(0, 16, 0, 0x10de, 0x2d04, 0x10de, 0x0002, 0x01),
+			[NVRM_P_ARCHITECTURE] = 0x1b0,
+			[NVRM_P_IMPLEMENTATION] = 6,
+			[NVRM_P_SM_VERSION] = 0x0d02,
+			[NVRM_P_SM_PER_TPC] = 1,
+			[NVRM_P_GPC_MASK] = 0x1,
+			[NVRM_P_VRAM_KB] = 1024,
+			[NVRM_P_BAR1_KB] = 256 * 1024,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_KIB(64),
+		},
+		.tpc_mask = { 0x1 },
+		.uuid = "GPU-00000000-0000-4000-8000-0000000000c5",
+		.device_name = "NVIDIA Test Empty Adapter",
+		.classes = classes_empty,
+		.nclasses = 0,
 		.mon = mon_full,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,

@@ -193,6 +193,8 @@ void	nvrm_registry_builtin(void);	/* the two built-in providers */
 unsigned nvrm_registry_count(void);	/* tests: providers registered */
 /* Fake backend: what its memory model needs from a GPU of its own. */
 uint64_t nvrm_fake_gpu_vram_kb(const nvrm_gpu *g);
+uint64_t nvrm_fake_gpu_system_bytes(const nvrm_gpu *g);
+unsigned nvrm_fake_gpu_va_bits(const nvrm_gpu *g);
 uint32_t nvrm_fake_gpu_id(const nvrm_gpu *g);
 /* Test seam: runs between the two built-in registrations. */
 extern void (*nvrm_registry_pause_hook)(void);

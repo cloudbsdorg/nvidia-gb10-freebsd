@@ -36,6 +36,8 @@
 typedef struct fake_copy {
 	uint64_t	in, out;
 	uint32_t	pitch_in, pitch_out, line_length, line_count;
+	uint32_t	remap_a, remap_b, remap_components;
+	uint32_t	sem_hi, sem_lo, sem_payload;	/* SET_SEMAPHORE_A, _B, _PAYLOAD */
 } fake_copy;
 
 struct nvrm_bchan {
@@ -63,6 +65,8 @@ struct nvrm_bchan {
 	uint64_t	icache_va;
 	uint8_t		icache[sizeof(nvrm_fake_store_const_code)];
 	nvrm_fake_chan_counts_t counts;
+	nvrm_bclient	*bc;		/* the client it belongs to (the fake's own record) */
+	int		fail_submit;	/* NVRM_FAKE_FAIL=submit: the doorbell faults the channel */
 	int		stall;	/* the second doorbell of this channel does not
 				 * start the engine */
 };

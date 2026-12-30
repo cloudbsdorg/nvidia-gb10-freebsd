@@ -151,12 +151,22 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 	}
 	env = getenv("NVRM_FAKE_FAIL");
 	be->fail = env != NULL ? env : "";
-	if (strcmp(be->fail, "open") == 0) {
+	if (nvrm_fake_fail_check(err, errlen) != NVRM_OK) {
+		free(be);
+		return (NVRM_E_INVAL);
+	}
+	nvrm_fake_foreign_read();
+	if (nvrm_fake_progress_check(err, errlen) != NVRM_OK) {
+		free(be);
+		return (NVRM_E_INVAL);
+	}
+	if (nvrm_fake_fail("open")) {
 		snprintf(err, errlen, "fake backend: open failed (injected)");
 		free(be);
+		nvrm_fake_fail_report();
 		return (NVRM_E_OPEN);
 	}
-	if (strcmp(be->fail, "version") == 0) {
+	if (nvrm_fake_fail("version")) {
 		snprintf(err, errlen, "fake backend: version mismatch "
 		    "(injected): module 0.0.0, libnvrm built for %s",
 		    NVRM_RM_VERSION);
@@ -202,6 +212,7 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 	be->fd = pfd[0];
 	last_fd = be->fd;
 	*bep = be;
+	nvrm_fake_fail_opened();
 	return (NVRM_OK);
 }
 
@@ -211,6 +222,7 @@ fake_close(nvrm_backend *be)
 	close(be->fd);
 	last_fd = -1;
 	free(be);
+	nvrm_fake_fail_closed();
 }
 
 static void
@@ -235,13 +247,13 @@ fake_list_gpus(nvrm_backend *be, uint32_t *ids, unsigned max, unsigned *n,
 {
 	unsigned i;
 
-	if (strcmp(be->fail, "list") == 0) {
+	if (nvrm_fake_fail("list")) {
 		snprintf(err, errlen,
 		    "fake backend: listing failed (injected)");
 		return (NVRM_E_IO);
 	}
 	*n = 0;
-	if (strcmp(be->fail, "nogpu") == 0)
+	if (nvrm_fake_fail("nogpu"))
 		return (NVRM_OK);
 	for (i = 0; i < be->nprofiles && i < max; i++)
 		ids[(*n)++] = ((i + 1) << FAKE_GPU_ID_INDEX_SHIFT) | (uint32_t)(be->sel[i] - nvrm_fake_profiles);
@@ -254,7 +266,7 @@ fake_gpu_open(nvrm_backend *be, uint32_t id, nvrm_gpu **gpu, char *err,
 {
 	nvrm_gpu *g;
 
-	if (strcmp(be->fail, "gpu_open") == 0) {
+	if (nvrm_fake_fail("gpu_open")) {
 		snprintf(err, errlen, "fake backend: attaching the GPU "
 		    "failed (injected)");
 		return (NVRM_E_IO);
@@ -399,6 +411,18 @@ nvrm_fake_gpu_vram_kb(const nvrm_gpu *g)
 	    g->p->val[NVRM_P_VRAM_KB]);
 }
 
+unsigned
+nvrm_fake_gpu_va_bits(const nvrm_gpu *g)
+{
+	return (g->p->va_bits != 0 ? g->p->va_bits : 49);
+}
+
+uint64_t
+nvrm_fake_gpu_system_bytes(const nvrm_gpu *g)
+{
+	return (g->p->system_bytes);
+}
+
 uint32_t
 nvrm_fake_gpu_id(const nvrm_gpu *g)
 {
@@ -410,7 +434,7 @@ fake_limit(nvrm_backend *be, int allow_alloc)
 {
 	static const unsigned long cmds[] = { FIONREAD };
 
-	if (strcmp(be->fail, "limit") == 0)
+	if (nvrm_fake_fail("limit"))
 		return (NVRM_E_CAPSICUM);
 	return (nvrm_cap_limit_fd(be->fd, cmds, 1));
 }

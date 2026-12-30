@@ -166,6 +166,125 @@ test_icache(void)
 	teardown();
 }
 
+/* The option NVRM_FAKE_FOREIGN_KERNELS=count: a program that is not the
+ * fake's own is, by default, a fault; with the option it is counted as
+ * launched and nothing is computed (the data word stays as it was). */
+static void
+test_foreign_kernel_option(void)
+{
+	nvrm_compute_kernel_params other = kernel_params();
+	uint8_t zero[sizeof(nvrm_fake_store_const_code)] = { 0 };
+	nvrm_compute_kernel *b = NULL;
+	nvrm_compute_launch_params lp;
+	nvrm_fake_chan_counts_t counts;
+	kparams kp;
+	rig r;
+
+	unsetenv("NVRM_FAKE_FOREIGN_KERNELS");
+	setup();
+	CHECK(rig_up(&r));
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	other.code = zero;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &other, &b), NVRM_OK);
+	CHECK_EQ(nvrm_compute_launch(r.cx, b, &lp), NVRM_E_LOST);
+	nvrm_compute_kernel_destroy(b);
+	rig_down(&r);
+	teardown();
+
+	setenv("NVRM_FAKE_FOREIGN_KERNELS", "count", 1);
+	setup();
+	CHECK(rig_up(&r));
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &other, &b), NVRM_OK);
+	CHECK_EQ(nvrm_compute_launch(r.cx, b, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	counts = nvrm_fake_chan_counts(r.ch);
+	CHECK_EQ(counts.foreign_launches, 1);
+	CHECK_EQ(counts.launches, 1);
+	CHECK(data_word(&r) != PAYLOAD);	/* not computed */
+	nvrm_compute_kernel_destroy(b);
+	rig_down(&r);
+	teardown();
+	unsetenv("NVRM_FAKE_FOREIGN_KERNELS");
+}
+
+/*
+ * A 57-bit chip (the fixtures profile gb100: GMMU format version 3) whose RM
+ * places high.  libnvrm relies on the addresses it asks for being low in two
+ * places, and a cut address is a wrong result without a message:
+ *   - the launch area: SEND_PCAS_A holds the QMD address shifted by 8 in 32
+ *     bits, so the area must be below 2^40: nvrm_compute_open asks for it
+ *     below that limit (the RM takes it as rangeHi), and refuses an area the
+ *     backend placed above;
+ *   - the addresses of the launch description (code, constant buffers): the
+ *     check refuses an address at or above 2^49 (VA_BITS).
+ */
+static void
+test_high_addresses(void)
+{
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_launch_params lp;
+	nvrm_compute_kernel *k = NULL;
+	kparams kp;
+	rig r;
+
+	/* high placement on the 57-bit chip: the queue still opens, its area
+	 * is below 2^40, and a launch computes */
+	setenv("NVRM_FAKE_VA_PLACEMENT", "high", 1);
+	setenv("NVRM_FAKE_PROFILE", "gb100", 1);
+	{
+		nvrm_enum_opts o = { .backend = "fake" };
+		char err[200];
+
+		CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
+	}
+	CHECK(rig_up(&r));
+	CHECK(r.cx->va >= (1ULL << 20) && (r.cx->va + 1) >> QMD_VA_BITS == 0);
+	CHECK(r.data.va > (1ULL << 49));	/* the buffers are high */
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	CHECK_EQ(data_word(&r), PAYLOAD);
+	nvrm_compute_kernel_destroy(k);
+	rig_down(&r);
+	teardown();
+	unsetenv("NVRM_FAKE_VA_PLACEMENT");
+}
+
+/* A backend that places the launch area above the limit it was given (the
+ * seam places the next reservation at 2^41): the reservation is refused as
+ * a whole, nothing is cut. */
+static void
+test_launch_area_above_limit(void)
+{
+	nvrm_compute *cx = NULL;
+	nvrm_client_stats st = { .size = sizeof(st) };
+	nvrm_client *cl;
+	char limit[32];
+
+	setup();
+	cl = open_client();
+	nvrm_fake_mem_va_place(1ULL << 41);
+	CHECK_EQ(nvrm_compute_open(cl, nvrm_device_get(ctx, 0), &cx), NVRM_E_RANGE);
+	/* the message names the limit, and the reservation is released */
+	(void)snprintf(limit, sizeof(limit), "0x%jx", (uintmax_t)1 << QMD_VA_BITS);
+	CHECK(strstr(nvrm_client_errmsg(cl), "not below") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), limit) != NULL);
+	CHECK(cx == NULL);
+	CHECK_EQ(nvrm_client_stats_get(cl, &st), NVRM_OK);
+	CHECK_EQ(st.live_reservations, 0);
+	nvrm_fake_mem_va_place(0);
+	nvrm_client_close(cl);
+	teardown();
+}
+
 /* A queue closed while launches are in flight waits for them; so does a
  * kernel destroyed. */
 static void

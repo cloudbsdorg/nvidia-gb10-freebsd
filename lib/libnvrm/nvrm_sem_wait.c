@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "nvrm_chan_priv.h"
 #include "nvrm_sem_priv.h"
 
 /* The bounded spin before a waiter sleeps: the number of times it reads
@@ -107,16 +108,24 @@ short_sleep(void)
 static int
 client_lost(nvrm_client *cl)
 {
-	nvrm_chan *it;
+	nvrm_chan **v;
+	unsigned n, i;
+	int lost = 0;
 
-	for (it = cl->channels; it != NULL; it = it->next) {
+	/* no memory to look: not lost for this poll; the wait polls again */
+	if (nvrm_chan_pin_all(cl, &v, &n) != NVRM_OK)
+		return (0);
+	for (i = 0; i < n; i++) {
 		nvrm_chan_status st = { .size = sizeof(st) };
 
-		(void)nvrm_chan_status_get(it, &st);
-		if (st.state != NVRM_CHAN_ALIVE)
-			return (1);
+		(void)nvrm_chan_status_get(v[i], &st);
+		if (st.state != NVRM_CHAN_ALIVE) {
+			lost = 1;
+			break;
+		}
 	}
-	return (0);
+	nvrm_chan_unpin_all(v, n);
+	return (lost);
 }
 
 /* The wait timed out: the message names the point (the slot and the value

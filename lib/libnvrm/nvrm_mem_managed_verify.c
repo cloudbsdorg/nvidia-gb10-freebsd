@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "nvrm_chan_priv.h"
 #include "nvrm_managed_priv.h"
 
 /* How much of an object the snapshot compares: its first bytes, up to this
@@ -81,14 +82,12 @@ mem_digest(nvrm_mem *m, uint64_t *digest)
 }
 
 /* The client's lock is held.  Only an object the CPU maps and that holds the
- * bytes is read; a channel's status cannot fail for a structure of the right
- * size. */
+ * bytes is read. */
 static void
-snap_fill(nvrm_managed_snap *s, nvrm_client *cl)
+snap_fill_mem(nvrm_managed_snap *s, nvrm_client *cl)
 {
 	nvrm_mem *m;
-	nvrm_chan *ch;
-	unsigned i = 0, k = 0;
+	unsigned i = 0;
 
 	for (m = cl->mems; m != NULL; m = m->next)
 		if (m->cmaps != NULL) {
@@ -97,16 +96,35 @@ snap_fill(nvrm_managed_snap *s, nvrm_client *cl)
 			i++;
 		}
 	s->nmem = i;
-	for (ch = cl->channels; ch != NULL; ch = ch->next) {
-		s->chan[k].ch = ch;
-		memset(&s->chan[k].st, 0, sizeof(s->chan[k].st));
-		(void)nvrm_chan_status_get(ch, &s->chan[k].st);
+}
+
+/* No lock of the client is held: a channel's status takes the channel's lock,
+ * and that one comes before the client's lock (a submit holds the channel's
+ * lock and takes the client's message lock).  The channels are held with
+ * nvrm_chan_pin_all(), so none goes while it is read. */
+static int
+snap_fill_chan(nvrm_managed_snap *s, nvrm_client *cl)
+{
+	nvrm_chan **v;
+	unsigned n, k;
+
+	if (nvrm_chan_pin_all(cl, &v, &n) != NVRM_OK)
+		return (NVRM_E_NOMEM);
+	s->chan = NVRM_CALLOC(n + 1, sizeof(*s->chan));
+	if (s->chan == NULL) {
+		nvrm_chan_unpin_all(v, n);
+		return (NVRM_E_NOMEM);
+	}
+	for (k = 0; k < n; k++) {
+		s->chan[k].ch = v[k];
+		(void)nvrm_chan_status_get(v[k], &s->chan[k].st);
 		/* a dead channel never completes: it is not work in flight */
 		s->busy |= (s->chan[k].st.state == NVRM_CHAN_ALIVE) &
 		    (s->chan[k].st.completed != s->chan[k].st.submitted);
-		k++;
 	}
-	s->nchan = k;
+	s->nchan = n;
+	nvrm_chan_unpin_all(v, n);
+	return (NVRM_OK);
 }
 
 nvrm_managed_snap *
@@ -114,26 +132,21 @@ nvrm_managed_snap_take(nvrm_client *cl)
 {
 	nvrm_managed_snap *s;
 	nvrm_mem *m;
-	nvrm_chan *ch;
-	unsigned nm = 0, nc = 0;
+	unsigned nm = 0;
 
 	lock_client(cl);
 	for (m = cl->mems; m != NULL; m = m->next)
 		nm++;
-	for (ch = cl->channels; ch != NULL; ch = ch->next)
-		nc++;
 	s = NVRM_CALLOC(1, sizeof(*s));
-	if (s != NULL) {
+	if (s != NULL)
 		s->mem = NVRM_CALLOC(nm + 1, sizeof(*s->mem));
-		s->chan = NVRM_CALLOC(nc + 1, sizeof(*s->chan));
-	}
-	if (s == NULL || s->mem == NULL || s->chan == NULL) {
-		unlock_client(cl);
+	if (s != NULL && s->mem != NULL)
+		snap_fill_mem(s, cl);
+	unlock_client(cl);
+	if (s == NULL || s->mem == NULL || snap_fill_chan(s, cl) != NVRM_OK) {
 		nvrm_managed_snap_free(s);
 		return (NULL);
 	}
-	snap_fill(s, cl);
-	unlock_client(cl);
 	return (s);
 }
 

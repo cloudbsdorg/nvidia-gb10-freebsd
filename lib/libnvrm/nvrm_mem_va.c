@@ -37,8 +37,18 @@ check_va_params(nvrm_client *cl, const nvrm_va_params *p, uint64_t *align)
 	return (NVRM_OK);
 }
 
+/*
+ * A reservation that must lie below `limit` (0: anywhere): the caller is
+ * going to put the address into a field narrower than the space (the launch
+ * method holds a QMD address in 40 bits).  The core places first fit from
+ * the bottom; the backend is told the limit (the RM takes it as the top of
+ * the range of the allocation, NV_MEMORY_ALLOCATION_PARAMS.rangeHi with
+ * NVOS32_ALLOC_FLAGS_USE_BEGIN_END, nvos.h); and an address the backend
+ * placed above it is given back and refused, never kept.
+ */
 int
-nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
+nvrm_va_reserve_below(nvrm_client *cl, const nvrm_va_params *p,
+    uint64_t limit, uint64_t *va)
 {
 	nvrm_reserve *r;
 	uint64_t align, addr, got;
@@ -67,6 +77,13 @@ nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
 		    p->fixed != 0 ? " at the fixed address" : "") :
 		    nvrm_client_fail(cl, rc, "out of memory"));
 	}
+	if (limit != 0 && (addr > limit || p->bytes > limit - addr)) {
+		nvrm_va_free(cl->va, addr, p->bytes);
+		unlock_client(cl);
+		return (nvrm_client_fail(cl, NVRM_E_RANGE, "the VA space has no "
+		    "free range of 0x%jx bytes below 0x%jx",
+		    (uintmax_t)p->bytes, (uintmax_t)limit));
+	}
 	r = NVRM_CALLOC(1, sizeof(*r));
 	if (r == NULL) {
 		nvrm_va_free(cl->va, addr, p->bytes);
@@ -78,6 +95,7 @@ nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
 	req.align = align;
 	req.sparse = (p->flags & NVRM_VA_SPARSE) != 0;
 	req.fixed = p->fixed != 0;
+	req.limit = limit;
 	rc = cl->mops->va_reserve(cl->bc, &req, &r->b, &got,
 	    cl->errmsg, sizeof(cl->errmsg));
 	if (rc != NVRM_OK) {
@@ -85,6 +103,17 @@ nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
 		free(r);
 		unlock_client(cl);
 		return (rc);
+	}
+	if (limit != 0 && (got > limit || p->bytes > limit - got)) {
+		/* the backend did not keep to the range: not kept */
+		(void)cl->mops->va_release(r->b, nvrm_owner_is_me(&cl->owner),
+		    cl->errmsg, sizeof(cl->errmsg));
+		nvrm_va_free(cl->va, addr, p->bytes);
+		free(r);
+		unlock_client(cl);
+		return (nvrm_client_fail(cl, NVRM_E_RANGE, "the backend placed "
+		    "the reservation at 0x%jx, not below 0x%jx",
+		    (uintmax_t)got, (uintmax_t)limit));
 	}
 	if (got != addr) {
 		/*
@@ -121,6 +150,12 @@ nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
 	unlock_client(cl);
 	*va = addr;
 	return (NVRM_OK);
+}
+
+int
+nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
+{
+	return (nvrm_va_reserve_below(cl, p, 0, va));
 }
 
 int

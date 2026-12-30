@@ -153,7 +153,8 @@ nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 		    "queue"));
 	c->cl = cl;
 	(void)pthread_mutex_init(&c->lock, NULL);
-	rc = nvrm_va_reserve(cl, &vp, &c->va);
+	/* the QMD address goes into a 40-bit field: ask for the area below it */
+	rc = nvrm_va_reserve_below(cl, &vp, 1ULL << QMD_VA_BITS, &c->va);
 	if (rc != NVRM_OK)
 		goto bad;
 	rc = nvrm_chan_create(cl, &chp, &c->ch);

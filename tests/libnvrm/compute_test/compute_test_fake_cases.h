@@ -229,8 +229,9 @@ test_fake_unbound(void)
 			teardown();
 		}
 	}
-	/* a channel without the compute engine: subchannel 1 has no class, a
-	 * method on it is not the compute engine's and nothing is refused */
+	/* a channel without the compute engine: subchannel 1 has no class and
+	 * no object is bound there: the method is refused (every method of an
+	 * unbound subchannel is) */
 	setup();
 	{
 		nvrm_client *cl = open_client();
@@ -246,8 +247,16 @@ test_fake_unbound(void)
 		    NVRM_OK);
 		e.va = pb.va;
 		e.dwords = h.n;
-		CHECK_EQ(nvrm_chan_submit(cp, &e, 1, NULL, &sr), NVRM_OK);
-		CHECK_EQ(nvrm_chan_wait(cp, sr.point, SHORT_NS), NVRM_OK);
+		{
+			nvrm_chan_status cs = { .size = sizeof(cs) };
+			int rc = nvrm_chan_submit(cp, &e, 1, NULL, &sr);
+
+			CHECK(rc == NVRM_OK || rc == NVRM_E_LOST);
+			(void)nvrm_chan_wait(cp, sr.point, SHORT_NS);
+			CHECK_EQ(nvrm_chan_status_get(cp, &cs), NVRM_OK);
+			CHECK_EQ(cs.state, NVRM_CHAN_DEAD);
+			CHECK_EQ(cs.error, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+		}
 		buf_release(cl, &pb);
 		nvrm_chan_destroy(cp);
 		nvrm_client_close(cl);
@@ -260,7 +269,9 @@ test_fake_unbound(void)
 	hput(&h, nvrm_method_header(3, NVRM_CMTHD_SHARED_WINDOW_A, 1,
 	    NVRM_MTHD_OP_INC));
 	hput(&h, 1);
-	CHECK(hrun(&r, &h, &err));
+	/* nothing is bound on the 2D subchannel: refused, not ignored */
+	CHECK(!hrun(&r, &h, &err));
+	CHECK_EQ(err, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
 	rig_down(&r);
 	teardown();
 }

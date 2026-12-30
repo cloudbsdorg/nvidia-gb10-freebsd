@@ -220,7 +220,7 @@ test_model_discrete(void)
 	CHECK_EQ(i->vram_free.value, 12ULL << 30);
 	CHECK_EQ(i->vram_used.value, 4ULL << 30);
 	CHECK(i->vram_used.source == NVRM_S_DERIVED);
-	CHECK_EQ(i->classes.count, 8);
+	CHECK_EQ(i->classes.count, 9);
 	CHECK_EQ(i->page_sizes.count, 4);	/* 4K 64K 2M 512M under cap */
 	CHECK_EQ(i->page_sizes.value[3], 512ULL << 20);
 	/* no NUMA node: unavailable with the reason, not a made-up -1 */

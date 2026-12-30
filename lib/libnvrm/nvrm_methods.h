@@ -148,6 +148,9 @@ nvrm_gp_entry1(uint64_t va, uint32_t dwords, int sync)
 	    (sync ? (1U << 31) : 0));
 }
 
+/* A GP entry holds 40 bits of the pushbuffer address. */
+#define NVRM_GP_ENTRY_VA_BITS	40
+
 /* The address an entry names: its low 40 bits. */
 static inline uint64_t
 nvrm_gp_decode_va(uint32_t e0, uint32_t e1)

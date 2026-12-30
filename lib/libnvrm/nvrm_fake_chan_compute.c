@@ -38,6 +38,39 @@ qmd_ok(const nvrm_cs_class *row, const uint32_t *q, uint64_t prog)
 	    NVRM_QMD_CBUF_UNIT_BYTES);
 }
 
+/* NVRM_FAKE_FOREIGN_KERNELS=count lets a program that is not the fake's own
+ * be counted as launched, not computed, so that a program can be led further
+ * than its first kernel.  It is said once on stderr: a run with it is never
+ * a result of computing. */
+static int foreign_mode;	/* NVRM_FAKE_FOREIGN_KERNELS, read once at open */
+
+void
+nvrm_fake_foreign_read(void)
+{
+	const char *v = getenv("NVRM_FAKE_FOREIGN_KERNELS");
+
+	pthread_mutex_lock(&nvrm_fake_chan_lock);
+	foreign_mode = v != NULL && strcmp(v, "count") == 0;
+	pthread_mutex_unlock(&nvrm_fake_chan_lock);
+}
+
+int
+nvrm_fake_foreign_kernels(void)
+{
+	static int said;
+
+	if (!foreign_mode)
+		return (0);
+	if (!said) {
+		said = 1;
+		fprintf(stderr, "nvrm fake: NVRM_FAKE_FOREIGN_KERNELS=count: "
+		    "kernels that are not the fake's own are counted as "
+		    "launched and are NOT computed; this run is not a result "
+		    "of computing\n");
+	}
+	return (1);
+}
+
 /*
  * The compute launch: read the QMD, check it and run the one kernel the fake
  * knows.  A QMD the hardware would refuse faults the channel, with the
@@ -79,8 +112,16 @@ compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 	}
 	if (memcmp(b->icache, nvrm_fake_store_const_code,
 	    sizeof(b->icache)) != 0) {
-		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
-		return (RUN_BAD);
+		if (!nvrm_fake_foreign_kernels()) {
+			nvrm_fake_chan_raise_fault(b,
+			    NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+			return (RUN_BAD);
+		}
+		/* counted as launched, nothing computed */
+		b->counts.launches++;
+		b->counts.foreign_launches++;
+		nvrm_fake_chan_progress();
+		return (RUN_OK);
 	}
 	cb_addr = (nvrm_qmd_get(q, l->cb_lo) |
 	    (nvrm_qmd_get(q, l->cb_hi) <<
@@ -98,54 +139,34 @@ compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 	return (RUN_OK);
 }
 
-/* A method the compute engine implements is refused while its class is not
- * bound on the subchannel (the hardware refuses any method of an unbound
- * subchannel; the fake knows the few it implements and ignores the others). */
-static int
-compute_bound(nvrm_bchan *b)
-{
-	if (b->bound[NVRM_SUBCH_COMPUTE] == b->granted[NVRM_SUBCH_COMPUTE])
-		return (RUN_OK);
-	nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
-	return (RUN_BAD);
-}
-
 int
 nvrm_fake_chan_compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 {
 	const nvrm_cs_class *row = nvrm_cs_class_find(b->granted[NVRM_SUBCH_COMPUTE]);
-	int rc;
-
 	switch (off) {
 	case NVRM_CMTHD_SHARED_WINDOW_A:
 	case NVRM_CMTHD_SHARED_WINDOW_B:
-		rc = compute_bound(b);
 		b->shared_win = 1;
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_LOCAL_WINDOW_A:
 	case NVRM_CMTHD_LOCAL_WINDOW_B:
-		rc = compute_bound(b);
 		b->local_win = 1;
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_INVALIDATE_SHADER_CACHES:
-		rc = compute_bound(b);
 		if ((data & NVRM_INVALIDATE_SHADER_INSTRUCTION) != 0) {
 			b->icache_valid = 0;
 			b->counts.icache_invals++;
 		}
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_SEND_PCAS_A:
-		rc = compute_bound(b);
 		b->pcas_qmd = (uint64_t)data << NVRM_PCAS_QMD_SHIFT;
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_SEND_SIGNALING_PCAS_B:
 	case NVRM_CMTHD_SEND_SIGNALING_PCAS2_B:
-		rc = compute_bound(b);
-		if (rc == RUN_OK && off == row->signal_method && data == row->signal_data)
+		if (off == row->signal_method && data == row->signal_data)
 			return (compute_launch(b, row));
-		if (rc == RUN_OK)
-			b->counts.ignored++;
-		return (rc);
+		b->counts.ignored++;
+		return (RUN_OK);
 	default:
 		b->counts.ignored++;
 		break;

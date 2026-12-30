@@ -85,6 +85,7 @@ static void test_extended_mem(void);
 	X("open-fail", test_open_failures) \
 	X("reserve", test_reserve) \
 	X("reserve", test_reserve_placed) \
+	X("reserve", test_reserve_below_limit) \
 	X("alloc", test_alloc) \
 	X("alloc-page", test_alloc_page_writeback) \
 	X("alloc-page-query", test_alloc_page_query) \

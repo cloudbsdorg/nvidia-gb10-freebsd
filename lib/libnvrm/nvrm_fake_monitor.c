@@ -30,7 +30,7 @@ nvrm_fake_gpu_monitor(nvrm_gpu *g, nvrm_monitor_stats *out)
 	unsigned flags = fake_monitor_flags(g->p);
 	unsigned i, e;
 
-	if (strcmp(g->be->fail, "monitor") == 0)
+	if (nvrm_fake_fail("monitor"))
 		return (NVRM_E_IO);
 	if (nvrm_fake_roundtrip(g) != 0) {
 		for (i = 0; i < nvrm_monitor_nfields; i++)
@@ -104,7 +104,7 @@ nvrm_fake_gpu_processes(nvrm_gpu *g, nvrm_monitor_process *list, unsigned max,
 		*reason = NVRM_R_NONE;
 	if (nvrm_fake_roundtrip(g) != 0)
 		return (NVRM_E_IO);
-	if (strcmp(g->be->fail, "processes") == 0) {
+	if (nvrm_fake_fail("processes")) {
 		if (reason != NULL)
 			*reason = NVRM_R_OS_CALL_FAILED;
 		return (NVRM_E_IO);

@@ -6,6 +6,7 @@
  * submit queue, semaphore methods, copies, faults, lifetime and concurrency.
  */
 #include <sys/types.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 
 #include <inttypes.h>
@@ -33,6 +34,9 @@
 #include "fault_calloc.h"
 
 #include "chan_test/chan_test_support.h"
+#include "chan_test/chan_test_support_counting.h"
+#include "chan_test/chan_test_support_release.h"
+#include "chan_test/chan_test_support_chan.h"
 
 #include "chan_test/chan_test_create_cases.h"
 
@@ -53,6 +57,12 @@
 #include "chan_test/chan_test_quiesce_cases.h"
 
 #include "chan_test/chan_test_stall_cases.h"
+
+#include "chan_test/chan_test_profile_cases.h"
+
+#include "chan_test/chan_test_remap_cases.h"
+
+#include "chan_test/chan_test_gap_cases.h"
 
 #include "chan_test/chan_test_errmsg_cases.h"
 

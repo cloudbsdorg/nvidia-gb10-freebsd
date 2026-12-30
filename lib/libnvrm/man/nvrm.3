@@ -751,7 +751,15 @@ the inline-to-memory class),
 only aligned accesses of 1, 2, 4 and 8 bytes: the capability
 .Li os_device_wc_active
 is 1; run it as
-.Ql NVRM_FAKE_PROFILE=altra NVRM_FAKE_HOST=arm64 ) .
+.Ql NVRM_FAKE_PROFILE=altra NVRM_FAKE_HOST=arm64 ) ,
+and
+.Dq bare
+(a GPU whose class list holds only the host, compute and copy classes, and a
+class number below the channel family, so that channels ask for engines the
+GPU lacks), and
+.Dq emptylist
+(a GPU whose class list is there and empty: the channel gets the generic
+classes).
 .It Ev NVRM_FAKE_FAIL
 Make a step of the fake backend fail:
 .Dq open ,

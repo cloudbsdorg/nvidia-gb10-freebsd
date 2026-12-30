@@ -190,6 +190,52 @@ free_pools(nvrm_client *cl)
 /* The clients that are alive: the calls that make an object on a client
  * (the OS event, the semaphore pool) refuse a client that was closed. */
 static nvrm_live_set live_clients = NVRM_LIVE_SET_INIT;
+
+/* The error lock is recursive: the channel calls hold it across the memory
+ * calls they make, and those take it again. */
+static void
+client_locks_init(nvrm_client *cl)
+{
+	pthread_mutexattr_t attr;
+
+	(void)pthread_mutexattr_init(&attr);
+	(void)pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	(void)pthread_mutex_init(&cl->errlock, &attr);
+	(void)pthread_rwlock_init(&cl->chanlist, NULL);
+	(void)pthread_mutexattr_destroy(&attr);
+}
+
+/* A fork child has one thread: a lock another thread of the parent held at
+ * the fork would never be released there, and every call on the client takes
+ * it.  The parent's handler before the fork holds the set's lock, so that no
+ * thread is inside an open or a close of a client at the fork (the list is
+ * whole in the child); the child makes the locks of every live client new
+ * and releases the set's lock; the parent releases its own.  The locks of a
+ * channel, an event, a semaphore pool, a compute queue and a managed session
+ * are not renewed: no path of a fork child takes them (it destroys and
+ * closes through the client's locks only); a path that does must renew them
+ * here. */
+void
+nvrm_clients_fork_prepare(void)
+{
+	(void)pthread_mutex_lock(&live_clients.lock);
+}
+
+void
+nvrm_clients_fork_parent(void)
+{
+	(void)pthread_mutex_unlock(&live_clients.lock);
+}
+
+void
+nvrm_clients_fork_child(void)
+{
+	nvrm_live *it;
+
+	for (it = live_clients.head; it != NULL; it = it->next)
+		client_locks_init((nvrm_client *)it);
+	(void)pthread_mutex_unlock(&live_clients.lock);
+}
 _Static_assert(offsetof(nvrm_client, live) == 0,
     "the live link is the first member: the pointer of the client is the link");
 
@@ -203,6 +249,7 @@ static void
 client_free(nvrm_client *cl)
 {
 	(void)pthread_mutex_destroy(&cl->errlock);
+	(void)pthread_rwlock_destroy(&cl->chanlist);
 	free(cl);
 }
 
@@ -233,14 +280,7 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 		return (NVRM_E_NOMEM);
 	}
 	nvrm_owner_set(&cl->owner);
-	/* The error lock is recursive: the channel calls hold it across the
-	 * memory calls they make, and those take it again. */
-	pthread_mutexattr_t attr;
-
-	(void)pthread_mutexattr_init(&attr);
-	(void)pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-	(void)pthread_mutex_init(&cl->errlock, &attr);
-	(void)pthread_mutexattr_destroy(&attr);
+	client_locks_init(cl);
 	info = &dev->info;
 	cl->ops = dev->ctx->ops;
 	cl->mops = mops;
@@ -303,10 +343,13 @@ nvrm_client_close(nvrm_client *cl)
 	/* The managed session first: its descriptors and registrations go
 	 * before the channels and the RM handles they name. */
 	nvrm_managed_client_release(cl);
-	/* The message belongs to the client: the releases below write it. */
-	lock_err(cl);
+	/* The channels go with no lock of the client held: a destroy waits for
+	 * the walkers that hold a channel, and a walker takes the message lock
+	 * in the status call it makes (each destroy takes the lock for itself). */
 	while (cl->channels != NULL)
 		nvrm_chan_destroy(cl->channels);
+	/* The message belongs to the client: the releases below write it. */
+	lock_err(cl);
 	nvrm_chan_release_held(cl);
 	/* The pools hold memory and an event of the client: they go
 	 * before the events and the memory are freed. */

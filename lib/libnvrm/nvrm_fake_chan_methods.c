@@ -149,11 +149,113 @@ copy_line(nvrm_bchan *b, uint64_t in, uint64_t out, uint32_t bytes)
 	return (0);
 }
 
-#define COPY_UNSUPPORTED_BITS	(NVRM_FAKE_COPY_LAUNCH_SEMAPHORE | \
-	NVRM_FAKE_COPY_LAUNCH_REMAP | NVRM_FAKE_COPY_LAUNCH_SRC_PHYSICAL | \
+/* The launch bits the fake does not model.  The semaphore type is checked
+ * apart (one word is modelled, the other types are not) and so is REMAP (a
+ * launch that copies nothing is taken, one that copies is not: the remap
+ * constants are not kept). */
+#define COPY_UNSUPPORTED_BITS	(NVRM_FAKE_COPY_LAUNCH_SRC_PHYSICAL | \
 	NVRM_FAKE_COPY_LAUNCH_DST_PHYSICAL | NVRM_FAKE_COPY_LAUNCH_SCRUB)
 #define COPY_PITCH_BITS		(NVRM_FAKE_COPY_LAUNCH_SRC_PITCH | \
 	NVRM_FAKE_COPY_LAUNCH_DST_PITCH)
+
+/*
+ * The remap of the copy engine.  An element has `ndst` destination
+ * components of `size` bytes each and `nsrc` source components of the same
+ * size; LINE_LENGTH_IN counts elements.  Each destination component is
+ * taken from a source component, from constant A or from constant B, or is
+ * not written (the destination keeps its bytes).  A constant is 32 bits
+ * and a component is at most four bytes: the low bytes of the constant, in
+ * little endian order.
+ *
+ * The unit of LINE_LENGTH_IN is settled by NVIDIA's own use of the remap:
+ * memset_common() and uvm_hal_volta_ce_memset_1/_4/_8() of
+ * kernel-open/nvidia-uvm/uvm_volta_ce.c (MIT notice in the file; open-gpu-
+ * kernel-modules tag 580.178.04, SHA-256
+ * fd8758e28cf978335a97de557ee77e2f7c0797ff49f5363183fc99fbab657d3b).  A
+ * 4-byte memset divides the size by 4 and pushes that as LINE_LENGTH_IN with
+ * one 4-byte destination component taken from constant B; an 8-byte memset
+ * divides by 8 and uses two 4-byte destination components (constant A, then
+ * constant B); a 1-byte memset pushes the size with one 1-byte component.
+ * The destination advances by length times the element size.  So the unit
+ * is an element and an element is ndst * size bytes.
+ */
+static int
+remap_element(nvrm_bchan *b, uint64_t in, uint64_t out, uint32_t elem)
+{
+	uint32_t comp = b->copy.remap_components;
+	unsigned size = ((comp >> NVRM_FAKE_REMAP_SIZE_SHIFT) &
+	    NVRM_FAKE_REMAP_FIELD_MASK) + 1;
+	unsigned nsrc = ((comp >> NVRM_FAKE_REMAP_SRC_SHIFT) &
+	    NVRM_FAKE_REMAP_FIELD_MASK) + 1;
+	unsigned ndst = ((comp >> NVRM_FAKE_REMAP_DSTN_SHIFT) &
+	    NVRM_FAKE_REMAP_FIELD_MASK) + 1;
+	uint8_t src[NVRM_FAKE_REMAP_COMPONENTS_MAX * NVRM_FAKE_REMAP_COMPONENTS_MAX];
+	uint8_t dst[sizeof(src)];
+	unsigned d, k, from;
+	int need_src = 0, need_dst = 0;
+
+	(void)elem;
+	for (d = 0; d < ndst; d++) {
+		from = (comp >> NVRM_FAKE_REMAP_DST_SHIFT(d)) & NVRM_FAKE_REMAP_DST_MASK;
+		need_src |= from < nsrc;
+		need_dst |= from == NVRM_FAKE_REMAP_NO_WRITE;
+		if (from > NVRM_FAKE_REMAP_NO_WRITE || (from < NVRM_FAKE_REMAP_CONST_A &&
+		    from >= nsrc)) {
+			/* a component that is not there: the channel dies, as it
+			 * does for every other launch the engine cannot take */
+			nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+			return (-1);
+		}
+	}
+	if (need_src && nvrm_fake_chan_gpu_read(b, in, src, nsrc * size) != 0)
+		return (-1);
+	if (need_dst && nvrm_fake_chan_gpu_read(b, out, dst, ndst * size) != 0)
+		return (-1);
+	for (d = 0; d < ndst; d++) {
+		from = (comp >> NVRM_FAKE_REMAP_DST_SHIFT(d)) & NVRM_FAKE_REMAP_DST_MASK;
+		if (from == NVRM_FAKE_REMAP_NO_WRITE)
+			continue;
+		for (k = 0; k < size; k++)
+			dst[d * size + k] = from < nsrc ? src[from * size + k] :
+			    (uint8_t)((from == NVRM_FAKE_REMAP_CONST_A ?
+			    b->copy.remap_a : b->copy.remap_b) >> (8 * k));
+	}
+	return (nvrm_fake_chan_gpu_write(b, out, dst, ndst * size));
+}
+
+static int
+remap_line(nvrm_bchan *b, uint64_t in, uint64_t out, uint32_t elements)
+{
+	uint32_t comp = b->copy.remap_components, e;
+	unsigned size = ((comp >> NVRM_FAKE_REMAP_SIZE_SHIFT) &
+	    NVRM_FAKE_REMAP_FIELD_MASK) + 1;
+	unsigned nsrc = ((comp >> NVRM_FAKE_REMAP_SRC_SHIFT) &
+	    NVRM_FAKE_REMAP_FIELD_MASK) + 1;
+	unsigned ndst = ((comp >> NVRM_FAKE_REMAP_DSTN_SHIFT) &
+	    NVRM_FAKE_REMAP_FIELD_MASK) + 1;
+
+	for (e = 0; e < elements; e++) {
+		if (remap_element(b, in + (uint64_t)e * nsrc * size,
+		    out + (uint64_t)e * ndst * size, e) != 0)
+			return (-1);
+		b->counts.bytes_copied += ndst * size;
+	}
+	return (0);
+}
+
+/* One word released after the copy: the payload goes to the semaphore address. */
+static int
+copy_release(nvrm_bchan *b, uint32_t sem)
+{
+	uint64_t va = ((uint64_t)b->copy.sem_hi << NVRM_WORD_BITS) | b->copy.sem_lo;
+
+	if (sem == 0)
+		return (RUN_OK);
+	if (nvrm_fake_chan_gpu_write(b, va, &b->copy.sem_payload,
+	    sizeof(b->copy.sem_payload)) != 0)
+		return (RUN_BAD);
+	return (RUN_OK);
+}
 
 static int
 copy_launch(nvrm_bchan *b, uint32_t data)
@@ -162,24 +264,29 @@ copy_launch(nvrm_bchan *b, uint32_t data)
 	uint32_t lines, i;
 	uint64_t in, out;
 
+	uint32_t sem = (data & NVRM_FAKE_COPY_SEM_MASK) >> NVRM_FAKE_COPY_SEM_SHIFT;
+
 	if ((data & COPY_UNSUPPORTED_BITS) != 0 ||
 	    (data & COPY_PITCH_BITS) != COPY_PITCH_BITS ||
-	    type == NVRM_FAKE_COPY_TYPE_INVALID) {
+	    type == NVRM_FAKE_COPY_TYPE_INVALID ||
+	    (sem != 0 && sem != NVRM_FAKE_COPY_SEM_ONE_WORD)) {
 		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
 		return (RUN_BAD);
 	}
 	b->counts.copies++;
 	if (type == NVRM_FAKE_COPY_TYPE_NONE)
-		return (RUN_OK);
+		return (copy_release(b, sem));
 	lines = (data & NVRM_FAKE_COPY_LAUNCH_MULTI_LINE) != 0 ?
 	    b->copy.line_count : 1;
 	for (i = 0; i < lines; i++) {
 		in = b->copy.in + (uint64_t)i * b->copy.pitch_in;
 		out = b->copy.out + (uint64_t)i * b->copy.pitch_out;
-		if (copy_line(b, in, out, b->copy.line_length) != 0)
+		if (((data & NVRM_FAKE_COPY_LAUNCH_REMAP) != 0 ?
+		    remap_line(b, in, out, b->copy.line_length) :
+		    copy_line(b, in, out, b->copy.line_length)) != 0)
 			return (RUN_BAD);
 	}
-	return (RUN_OK);
+	return (copy_release(b, sem));
 }
 
 int
@@ -211,6 +318,24 @@ nvrm_fake_chan_copy_method(nvrm_bchan *b, unsigned off, uint32_t data)
 		break;
 	case NVRM_FAKE_COPY_LINE_COUNT:
 		b->copy.line_count = data;
+		break;
+	case NVRM_FAKE_COPY_SET_SEMAPHORE_A:
+		b->copy.sem_hi = data & NVRM_FAKE_COPY_SEM_ADDR_UPPER_MASK;
+		break;
+	case NVRM_FAKE_COPY_SET_SEMAPHORE_B:
+		b->copy.sem_lo = data;
+		break;
+	case NVRM_FAKE_COPY_SET_SEMAPHORE_PAYLOAD:
+		b->copy.sem_payload = data;
+		break;
+	case NVRM_FAKE_COPY_REMAP_CONST_A:
+		b->copy.remap_a = data;
+		break;
+	case NVRM_FAKE_COPY_REMAP_CONST_B:
+		b->copy.remap_b = data;
+		break;
+	case NVRM_FAKE_COPY_REMAP_COMPONENTS:
+		b->copy.remap_components = data;
 		break;
 	case NVRM_FAKE_COPY_LAUNCH_DMA:
 		return (copy_launch(b, data));

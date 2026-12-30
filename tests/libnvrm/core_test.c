@@ -45,5 +45,9 @@
 
 #include "core_test/core_test_fake_cases.h"
 
+#include "core_test/core_test_page_cases.h"
+
+#include "core_test/core_test_gap_cases.h"
+
 #include "core_test/core_test_json_cases.h"
 

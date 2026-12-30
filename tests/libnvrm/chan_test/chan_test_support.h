@@ -2,6 +2,13 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
+ * chan_test_support.h - what every channel test program uses
+ */
+
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
  * chan_test_support.h - the helpers and the main function of chan_test.  Included by chan_test.c, in order; not a file of its own.
  */
 
@@ -29,224 +36,6 @@ typedef struct submit_arg {
 	volatile unsigned phase;
 	int		rc;
 } submit_arg;
-
-static void
-fail_calloc_at(int n)
-{
-	calloc_calls = 0;
-	calloc_fail_at = n;
-}
-
-static pid_t
-other_pid(void)
-{
-	return (getpid() + 1);
-}
-
-static unsigned destroy_calls, backend_calls, forget_calls, quiesce_calls;
-static int destroy_fails;
-
-static int
-counting_destroy(nvrm_bchan *b, char *err, size_t errlen)
-{
-	destroy_calls++;
-	if (destroy_fails) {
-		snprintf(err, errlen, "injected destroy failure");
-		return (NVRM_E_RM);
-	}
-	return (nvrm_fake_chan_ops.destroy(b, err, errlen));
-}
-
-/* The device side of a refused destroy: it is a backend call. */
-static int
-counting_quiesce(nvrm_bchan *b, char *err, size_t errlen)
-{
-	quiesce_calls++;
-	backend_calls++;
-	return (nvrm_fake_chan_ops.quiesce(b, err, errlen));
-}
-
-/* Forget is local: it touches no device state, so it is no backend call. */
-static void
-counting_forget(nvrm_bchan *b)
-{
-	forget_calls++;
-	nvrm_fake_chan_ops.forget(b);
-}
-
-/* Every other backend call is counted: a fork child must make none. */
-static uint32_t
-counting_gp_get(nvrm_bchan *b)
-{
-	backend_calls++;
-	return (nvrm_fake_chan_ops.gp_get(b));
-}
-
-static uint32_t
-counting_error(nvrm_bchan *b)
-{
-	backend_calls++;
-	return (nvrm_fake_chan_ops.error(b));
-}
-
-static uint64_t
-counting_gen(nvrm_bclient *bc)
-{
-	backend_calls++;
-	return (nvrm_fake_chan_ops.progress_gen(bc));
-}
-
-static int
-counting_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
-{
-	backend_calls++;
-	return (nvrm_fake_chan_ops.wait(bc, slice_ns, gen));
-}
-
-/*
- * The memory calls of one memory object: the test watches the object of a
- * channel whose release was deferred.  No release of it may happen before
- * the backend client closes; the two local operations (the forgets) may
- * only happen after it closed.
- */
-static nvrm_client_stats client_stats(nvrm_client *cl);
-
-static nvrm_bmem *watch_bmem;
-static nvrm_bres *watch_bres;
-static nvrm_client *watch_client;
-static nvrm_client_stats watch_stats;
-static unsigned count_mem_free, count_unmap_gpu, count_unmap_cpu;
-static unsigned count_va_release, count_mem_forget, count_res_forget;
-static unsigned close_mem_free, close_unmap_gpu, close_unmap_cpu;
-static unsigned close_va_release;
-
-static int
-counting_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen)
-{
-	if (m == watch_bmem)
-		count_mem_free++;
-	return (nvrm_fake_mem_ops.mem_free(m, owner, err, errlen));
-}
-
-static void
-counting_mem_forget(nvrm_bmem *m)
-{
-	if (m == watch_bmem) {
-		count_mem_forget++;
-		/* The core records are gone by now: the counters of the
-		 * client end where they must. */
-		watch_stats = client_stats(watch_client);
-	}
-	nvrm_fake_mem_ops.mem_forget(m);
-}
-
-static void
-counting_res_forget(nvrm_bres *r)
-{
-	if (r == watch_bres)
-		count_res_forget++;
-	nvrm_fake_mem_ops.res_forget(r);
-}
-
-static int
-counting_va_release(nvrm_bres *r, int owner, char *err, size_t errlen)
-{
-	if (r == watch_bres)
-		count_va_release++;
-	return (nvrm_fake_mem_ops.va_release(r, owner, err, errlen));
-}
-
-static int
-counting_unmap_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va, uint64_t length,
-    int owner, char *err, size_t errlen)
-{
-	if (m == watch_bmem)
-		count_unmap_gpu++;
-	return (nvrm_fake_mem_ops.unmap_gpu(m, r, va, length, owner, err,
-	    errlen));
-}
-
-static int
-counting_unmap_cpu(nvrm_bmem *m, void *addr, uint64_t cookie, int owner,
-    char *err, size_t errlen)
-{
-	if (m == watch_bmem)
-		count_unmap_cpu++;
-	return (nvrm_fake_mem_ops.unmap_cpu(m, addr, cookie, owner, err, errlen));
-}
-
-/* The memory ops of a test that watches one memory object. */
-static nvrm_mem_ops
-counting_mem_ops(void)
-{
-	nvrm_mem_ops mo = nvrm_fake_mem_ops;
-
-	watch_bmem = NULL;
-	watch_bres = NULL;
-	watch_client = NULL;
-	count_mem_free = 0;
-	count_unmap_gpu = 0;
-	count_unmap_cpu = 0;
-	count_va_release = 0;
-	count_mem_forget = 0;
-	count_res_forget = 0;
-	mo.mem_free = counting_mem_free;
-	mo.mem_forget = counting_mem_forget;
-	mo.res_forget = counting_res_forget;
-	mo.va_release = counting_va_release;
-	mo.unmap_gpu = counting_unmap_gpu;
-	mo.unmap_cpu = counting_unmap_cpu;
-	return (mo);
-}
-
-static int
-reject_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
-    nvrm_bchan_info *out, char *err, size_t errlen)
-{
-	*bp = NULL;
-	snprintf(err, errlen, "injected channel create failure");
-	return (NVRM_E_RM);
-}
-
-static int
-miswired_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
-    nvrm_bchan_info *out, char *err, size_t errlen)
-{
-	nvrm_bchan_cfg copy = *cfg;
-
-	copy.ring_va = 0x1000;
-	return (nvrm_fake_chan_ops.create(bc, &copy, bp, out, err, errlen));
-}
-
-static nvrm_client_stats
-client_stats(nvrm_client *cl)
-{
-	nvrm_client_stats st = { .size = sizeof(st) };
-
-	CHECK_EQ(nvrm_client_stats_get(cl, &st), NVRM_OK);
-	return (st);
-}
-
-static void
-check_live_stats(nvrm_client *cl, const nvrm_client_stats *want)
-{
-	nvrm_client_stats st = client_stats(cl);
-
-	CHECK_EQ(st.live_mem, want->live_mem);
-	CHECK_EQ(st.live_reservations, want->live_reservations);
-	CHECK_EQ(st.live_gpu_maps, want->live_gpu_maps);
-	CHECK_EQ(st.live_cpu_maps, want->live_cpu_maps);
-	CHECK_EQ(st.live_channels, want->live_channels);
-}
-
-static uint64_t
-monotime(void)
-{
-	struct timespec ts;
-
-	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec);
-}
 
 static void
 setup(void)
@@ -283,38 +72,6 @@ static nvrm_client *
 open_client(void)
 {
 	return (open_client_flags(NVRM_OPEN_ALLOW_MAP));
-}
-
-static void
-teardown(nvrm_client *cl)
-{
-	if (cl != NULL)
-		nvrm_client_close(cl);
-	if (ctx != NULL)
-		nvrm_close(ctx);
-	ctx = NULL;
-	nvrm_fake_mem_fail_clear();
-	nvrm_fake_chan_manual(0);
-	nvrm_fake_chan_lag(0);
-	nvrm_fake_chan_read_fail(0);
-	nvrm_fake_chan_quiesce_fail(0);
-	nvrm_fake_chan_event_hook = NULL;
-	nvrm_barrier_hook = NULL;
-	nvrm_chan_slice_ns = NVRM_CHAN_SLICE_DEFAULT_NS;
-	nvrm_chan_presleep_hook = NULL;
-	nvrm_getpid_hook = NULL;
-	fail_calloc_at(0);
-}
-
-static nvrm_chan *
-make_chan(nvrm_client *cl, uint32_t engines, uint32_t entries)
-{
-	nvrm_chan_params p = { .engines = engines, .entries = entries };
-	nvrm_chan *ch = NULL;
-
-	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
-	CHECK(ch != NULL);
-	return (ch);
 }
 
 static int
@@ -356,18 +113,6 @@ buf_init(nvrm_client *cl, test_buf *b, size_t bytes)
 }
 
 static void
-buf_release(nvrm_client *cl, test_buf *b)
-{
-	if (b->cpu != NULL)
-		(void)nvrm_mem_unmap_cpu(b->mem);
-	if (b->mem != NULL)
-		nvrm_mem_free(b->mem);
-	if (b->va != 0)
-		(void)nvrm_va_release(cl, b->va);
-	memset(b, 0, sizeof(*b));
-}
-
-static void
 put_word(test_buf *b, unsigned pos, uint32_t word)
 {
 	((uint32_t *)b->cpu)[pos] = word;
@@ -380,15 +125,50 @@ put_inc(test_buf *b, unsigned pos, unsigned subch, unsigned off,
 	put_word(b, pos, nvrm_method_header(subch, off, count, NVRM_MTHD_OP_INC));
 }
 
+typedef struct copy_frame {
+	uint64_t	in;
+	uint64_t	out;
+	uint32_t	pitch_in;
+	uint32_t	pitch_out;
+	uint32_t	length;
+	uint32_t	lines;
+	uint32_t	launch;
+} copy_frame;
+
 static unsigned
-put_sem_frame(test_buf *b, unsigned pos, uint64_t sem_va, uint64_t payload,
-    uint32_t execute)
+put_copy_frame(test_buf *b, unsigned pos, const copy_frame *f)
 {
-	put_inc(b, pos, 0, NVRM_MTHD_SEM_ADDR_LO, 5);
-	put_word(b, pos + 1, (uint32_t)sem_va & 0xfffffffcU);
-	put_word(b, pos + 2, (uint32_t)(sem_va >> 32));
-	put_word(b, pos + 3, (uint32_t)payload);
-	put_word(b, pos + 4, (uint32_t)(payload >> 32));
-	put_word(b, pos + 5, execute);
-	return (pos + 6);
+	uint64_t in = f->in, out = f->out;
+	uint32_t pitch_in = f->pitch_in, pitch_out = f->pitch_out;
+	uint32_t length = f->length, lines = f->lines, launch = f->launch;
+
+	put_inc(b, pos, 4, NVRM_FAKE_COPY_OFFSET_IN_UPPER, 4);
+	put_word(b, pos + 1, (uint32_t)(in >> 32));
+	put_word(b, pos + 2, (uint32_t)in);
+	put_word(b, pos + 3, (uint32_t)(out >> 32));
+	put_word(b, pos + 4, (uint32_t)out);
+	put_inc(b, pos + 5, 4, NVRM_FAKE_COPY_PITCH_IN, 4);
+	put_word(b, pos + 6, pitch_in);
+	put_word(b, pos + 7, pitch_out);
+	put_word(b, pos + 8, length);
+	put_word(b, pos + 9, lines);
+	put_word(b, pos + 10, nvrm_method_immd(4, NVRM_FAKE_COPY_LAUNCH_DMA,
+	    launch));
+	return (pos + 11);
+}
+
+/* The frame of a copy of 64 bytes on a channel bound to a class: the bind, then
+ * the copy; the entry that submits it. */
+static nvrm_gp_entry
+put_bound_copy(test_buf *pb, uint32_t cls, const test_buf *src,
+    const test_buf *dst)
+{
+	unsigned pos;
+
+	put_inc(pb, 0, 4, NVRM_MTHD_SET_OBJECT, 1);
+	put_word(pb, 1, cls);
+	pos = put_copy_frame(pb, 2, &(copy_frame){ .in = src->va,
+	    .out = dst->va, .pitch_in = 64, .pitch_out = 64, .length = 64,
+	    .lines = 1, .launch = LAUNCH_PIPELINED_PITCH });
+	return ((nvrm_gp_entry){ .va = pb->va, .dwords = pos });
 }

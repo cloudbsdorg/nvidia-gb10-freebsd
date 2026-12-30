@@ -48,8 +48,8 @@ test_reserve(void)
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
 	p = (nvrm_va_params){ 0, 0, 4096, 65536, 0x10000 + 4096 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
-	/* more than the whole space */
-	p = (nvrm_va_params){ 0, 0, 1ULL << 50, 0, 0 };
+	/* more than the whole space (57 bits on the discrete profile) */
+	p = (nvrm_va_params){ 0, 0, 1ULL << 58, 0, 0 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_RANGE);
 	/* releasing */
 	CHECK_EQ(nvrm_va_release(cl, 0x12345000), NVRM_E_INVAL);
@@ -163,8 +163,8 @@ test_alloc_discrete(void)
 	p = (nvrm_mem_params){ 0, NVRM_MEM_VRAM, 0, 0, UINT64_MAX - 100, 0, 2 * MiB };
 	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m), NVRM_E_INVAL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "too large") != NULL);
-	/* the card's video memory runs out (capped at 64 MiB in the fake) */
-	p = (nvrm_mem_params){ 0, NVRM_MEM_VRAM, 0, 0, 65 * MiB, 0, 0 };
+	/* the card's video memory runs out (the 16 GiB of the profile) */
+	p = (nvrm_mem_params){ 0, NVRM_MEM_VRAM, 0, 0, 17ULL * 1024 * MiB, 0, 0 };
 	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m), NVRM_E_NOMEM);
 	CHECK(strstr(nvrm_client_errmsg(cl), "video memory") != NULL);
 	p = (nvrm_mem_params){ 0, NVRM_MEM_SYSMEM, 0, 0, 300 * MiB, 0, 0 };

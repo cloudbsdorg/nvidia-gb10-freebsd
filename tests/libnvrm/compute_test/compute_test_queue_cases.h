@@ -180,6 +180,9 @@ test_max_params(void)
 	X("qmd", test_qmd_fits)					\
 	X("launch", test_launch_desc)					\
 	X("launch", test_icache)					\
+	X("launch", test_foreign_kernel_option)			\
+	X("launch", test_high_addresses)			\
+	X("launch", test_launch_area_above_limit)		\
 	X("launch", test_close_inflight)				\
 	X("launch", test_close_unfinished)				\
 	X("launch", test_close_dead)					\

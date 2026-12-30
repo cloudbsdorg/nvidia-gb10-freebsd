@@ -144,6 +144,8 @@ struct nvrm_chan {
 	unsigned	hold;
 	uint64_t	hold_gen;	/* holds taken so far: a submit that began before one is refused */
 	struct nvrm_managed *managed;	/* the session it is registered in */
+	unsigned	pins;		/* atomic: walkers of the client's list that
+					 * hold the channel; destroy waits for 0 */
 };
 
 extern const nvrm_mem_ops nvrm_fake_mem_ops;

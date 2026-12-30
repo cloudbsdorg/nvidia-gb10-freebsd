@@ -174,6 +174,7 @@ test_boot_select(void)
 	X("registry", test_registry) \
 	X("enumerate", test_enumerate) \
 	X("model", test_model_discrete) \
+	X("model", test_page_sizes_are_rm_sizes) \
 	X("model", test_model_unified) \
 	X("model", test_model_altra) \
 	X("model", test_model_unknown_and_sparse) \
@@ -194,6 +195,7 @@ test_boot_select(void)
 	X("cap", test_cap_helper) \
 	X("cap", test_library_capabilities) \
 	X("fake", test_fake_direct) \
+	X("fake", test_fake_open_refusals) \
 	X("version", test_public_versions) \
 	X("json", test_field_schema) \
 	X("json", test_json)

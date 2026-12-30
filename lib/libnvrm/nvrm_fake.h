@@ -197,6 +197,30 @@ void	nvrm_fake_uvm_reset(void);
 #define NVRM_FAKE_COPY_LINE_LENGTH_IN	0x418
 #define NVRM_FAKE_COPY_LINE_COUNT	0x41c
 #define NVRM_FAKE_COPY_LAUNCH_DMA	0x300
+/* The remap (class header of the copy engine, SET_REMAP_*): two constants
+ * and a word that says, for each destination component, where it comes from. */
+#define NVRM_FAKE_COPY_REMAP_CONST_A	0x700
+#define NVRM_FAKE_COPY_REMAP_CONST_B	0x704
+#define NVRM_FAKE_COPY_REMAP_COMPONENTS	0x708
+#define NVRM_FAKE_REMAP_DST_SHIFT(i)	((i) * 4)	/* 3 bits for each of x y z w */
+#define NVRM_FAKE_REMAP_DST_MASK	0x7U
+#define NVRM_FAKE_REMAP_SRC_X		0U		/* SRC_X .. SRC_W are 0..3 */
+#define NVRM_FAKE_REMAP_CONST_A		4U
+#define NVRM_FAKE_REMAP_CONST_B		5U
+#define NVRM_FAKE_REMAP_NO_WRITE	6U
+#define NVRM_FAKE_REMAP_SIZE_SHIFT	16	/* component size - 1 */
+#define NVRM_FAKE_REMAP_SRC_SHIFT	20	/* source components - 1 */
+#define NVRM_FAKE_REMAP_DSTN_SHIFT	24	/* destination components - 1 */
+#define NVRM_FAKE_REMAP_FIELD_MASK	0x3U
+#define NVRM_FAKE_REMAP_COMPONENTS_MAX	4
+#define NVRM_FAKE_COPY_SET_SEMAPHORE_A	0x240
+#define NVRM_FAKE_COPY_SET_SEMAPHORE_B	0x244
+#define NVRM_FAKE_COPY_SET_SEMAPHORE_PAYLOAD 0x248
+/* SEMAPHORE_TYPE of the launch word (bits 4:3): none, one word released after the copy */
+#define NVRM_FAKE_COPY_SEM_SHIFT	3
+#define NVRM_FAKE_COPY_SEM_MASK		(0x3U << NVRM_FAKE_COPY_SEM_SHIFT)
+#define NVRM_FAKE_COPY_SEM_ONE_WORD	1U
+#define NVRM_FAKE_COPY_SEM_ADDR_UPPER_MASK 0xffU
 
 /* The data transfer type is the low two bits of the launch word. */
 #define NVRM_FAKE_COPY_TYPE_MASK	0x3U

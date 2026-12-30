@@ -96,6 +96,7 @@ struct nvrm_va_req {
 	uint64_t	align;	/* a power of two, at least 4 KiB */
 	int		sparse;	/* unmapped addresses read as zero */
 	int		fixed;	/* the address is the caller's own */
+	uint64_t	limit;	/* the reservation must end by here (0: anywhere) */
 };
 
 typedef struct nvrm_mem_ops {

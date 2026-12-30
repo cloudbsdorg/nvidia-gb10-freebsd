@@ -111,7 +111,19 @@ int	nvrm_fake_gpu_access(nvrm_client *cl, uint64_t va, void *buf,
 /* Fake channel faults and its test controls. */
 #define NVRM_FAKE_CHAN_ERR_UNSUPPORTED	13
 #define NVRM_FAKE_CHAN_ERR_MMU		31
+/* The option NVRM_FAKE_FOREIGN_KERNELS=count: off by default.  A kernel that
+ * is not the fake's own faults the channel; with the option it is counted as
+ * launched and nothing is computed.  The first use is said on stderr. */
+int	nvrm_fake_foreign_kernels(void);
+void	nvrm_fake_foreign_read(void);
+/* How many frees, unmaps and releases of address space the fake saw while a
+ * live channel of the client had an unfinished point. */
+uint64_t nvrm_fake_busy_releases(void);
 void	nvrm_fake_chan_manual(int on);
+/* Test seam: the copy class is bound on its subchannel, as a backend that
+ * pushes SET_OBJECT at the start of its channel has done (nothing is counted).
+ * A copy method on a channel whose copy class is not bound is refused. */
+void	nvrm_fake_chan_bind_copy(nvrm_chan *ch);
 /* Test seam: GP_GET moves when an entry is fetched, up to two entries ahead
  * of the pushbuffer that runs (a step is one fetch or one pushbuffer). */
 void	nvrm_fake_chan_lag(int on);
@@ -121,6 +133,10 @@ typedef struct nvrm_fake_chan_counts {
 	uint64_t	entries, methods, nops, releases, acquires;
 	uint64_t	copies, bytes_copied, ignored, doorbells;
 	uint64_t	launches;
+	/* launches of a kernel that is not the fake's own, counted and not
+	 * computed (NVRM_FAKE_FOREIGN_KERNELS=count); a run that has any is
+	 * not a result of computing */
+	uint64_t	foreign_launches;
 	uint64_t	icache_invals;	/* instruction cache invalidates */
 } nvrm_fake_chan_counts_t;
 nvrm_fake_chan_counts_t nvrm_fake_chan_counts(nvrm_chan *ch);

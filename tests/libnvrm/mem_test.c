@@ -56,5 +56,9 @@
 
 #include "mem_test/mem_test_unmap_cases.h"
 
+#include "mem_test/mem_test_large_cases.h"
+
+#include "mem_test/mem_test_gap_cases.h"
+
 #include "mem_test/mem_test_extended_cases.h"
 

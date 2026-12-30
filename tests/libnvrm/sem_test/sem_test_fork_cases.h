@@ -286,6 +286,7 @@ test_client_lists_threads(void)
 	X("wait", test_wait_woken)			\
 	X("wait", test_wait_stale_wake)			\
 	X("wait", test_wait_device_lost)		\
+	X("wait", test_wait_client_lost_nomem)	\
 	X("wait", test_wait_any)			\
 	X("wait", test_wait_failures)			\
 	X("wait", test_wait_without_spin)		\

@@ -21,13 +21,22 @@
 
 enum fake_pool { FAKE_POOL_VIDEO, FAKE_POOL_SYSTEM };
 
-/* The profile reports framebuffer size in KiB. The fake backing has a cap. */
+/* The profile reports framebuffer size in KiB.  The backing is a sparse
+ * file: a page costs host memory only when something writes it, so the
+ * limit is the size of the profile and not a cap of the fake. */
 static uint64_t
 fake_video_bytes(const nvrm_gpu *g)
 {
-	uint64_t bytes = FAKE_KIB(nvrm_fake_gpu_vram_kb(g));
+	return (FAKE_KIB(nvrm_fake_gpu_vram_kb(g)));
+}
 
-	return (bytes < FAKE_VRAM_MAX ? bytes : FAKE_VRAM_MAX);
+/* The shared pool: the system memory the profile names, or the small pool. */
+static uint64_t
+fake_system_bytes(const nvrm_gpu *g)
+{
+	uint64_t bytes = nvrm_fake_gpu_system_bytes(g);
+
+	return (bytes != 0 ? bytes : FAKE_SYS_BYTES);
 }
 
 static fake_dev *
@@ -50,7 +59,7 @@ nvrm_fake_gpu_memory(nvrm_gpu *g, bool shared, uint64_t *free_bytes,
 	const nvrm_va *region = device == NULL ? NULL : device->region[pool];
 
 	/* The pool is fully free until its first client opens the aperture. */
-	*total_bytes = shared ? FAKE_SYS_BYTES : fake_video_bytes(g);
+	*total_bytes = shared ? fake_system_bytes(g) : fake_video_bytes(g);
 	*free_bytes = region == NULL ? *total_bytes : nvrm_va_free_bytes(region);
 	return (NVRM_OK);
 }
@@ -83,7 +92,9 @@ nvrm_fake_mem_dev_get(const nvrm_gpu *g, int *rc_out, char *err, size_t errlen)
 		*rc_out = NVRM_E_IO;
 		return (NULL);
 	}
-	rc = ftruncate(d->fd, d->vram_bytes + FAKE_SYS_BYTES);
+	d->system_bytes = fake_system_bytes(g);
+	d->va_end = 1ULL << nvrm_fake_gpu_va_bits(g);
+	rc = ftruncate(d->fd, d->vram_bytes + d->system_bytes);
 	if (nvrm_fake_mem_injected(NVRM_FAKE_OP_APERTURE_SIZE))
 		rc = -1;
 	if (rc != 0) {
@@ -96,7 +107,7 @@ nvrm_fake_mem_dev_get(const nvrm_gpu *g, int *rc_out, char *err, size_t errlen)
 	}
 	d->id = id;
 	d->region[FAKE_POOL_SYSTEM] = nvrm_va_new(d->vram_bytes,
-	    d->vram_bytes + FAKE_SYS_BYTES);
+	    d->vram_bytes + d->system_bytes);
 	if (d->vram_bytes != 0)
 		d->region[FAKE_POOL_VIDEO] = nvrm_va_new(0, d->vram_bytes);
 	if (d->region[FAKE_POOL_SYSTEM] == NULL || (d->vram_bytes != 0 &&
@@ -127,6 +138,7 @@ nvrm_fake_mem_dev_put(fake_dev *d)
 	*pp = d->next;
 	/* A fork child frees its backend records but not the parent's objects.
 	 * The in-process owner-hook test relies on the last client sweep. */
+	nvrm_fake_mem_lock();
 	while ((o = d->objs) != NULL) {
 		d->objs = o->next;
 		/* Counted clean only when every reference it still holds is a
@@ -135,6 +147,7 @@ nvrm_fake_mem_dev_put(fake_dev *d)
 		nvrm_fake_mem_st.leaked_objects += o->orphans < o->refs;
 		free(o);
 	}
+	nvrm_fake_mem_unlock();
 	nvrm_va_destroy(d->region[FAKE_POOL_VIDEO]);
 	nvrm_va_destroy(d->region[FAKE_POOL_SYSTEM]);
 	close(d->fd);

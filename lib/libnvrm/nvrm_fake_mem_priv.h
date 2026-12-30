@@ -45,8 +45,26 @@
 #include "nvrm_internal.h"
 #include "nvrm_fake.h"
 
-#define FAKE_VRAM_MAX	(64ULL * 1024 * 1024)
+/* The shared pool of a profile that names no size of its own. */
 #define FAKE_SYS_BYTES	(256ULL * 1024 * 1024)
+/*
+ * The one lock of the fake memory lists (the reservations and the GPU maps of
+ * a client, the objects of a device, the counters).  Order: nvrm_fake_chan_lock
+ * (the engine's) is taken BEFORE this one, never after, and nothing is called
+ * with it held that takes another lock: it is a leaf.  The engine thread
+ * reads the lists (nvrm_fake_gpu_access) under it, and every change of a list
+ * is made under it, so a program that maps, unmaps or allocates while a copy
+ * runs is not a race.  The checks that take the channel lock
+ * (nvrm_fake_chan_busy_release) run before the operation takes this one.
+ */
+void nvrm_fake_mem_lock(void);
+void nvrm_fake_mem_unlock(void);
+
+/* nvrm_fake_chan.c: noted (and refused with NVRM_FAKE_FAIL=freebusy) when a
+ * live channel of the client still has an unfinished point. */
+int nvrm_fake_chan_busy_release(nvrm_bclient *bc, const char *what, char *err,
+    size_t errlen);
+#define FAKE_HIGH_ALIGN	(2ULL * 1024 * 1024)
 #define FAKE_VA_BASE	0x10000ULL
 /* The fake address space is 49 bits. */
 #define FAKE_VA_BITS	49
@@ -71,6 +89,8 @@ typedef struct fake_dev {
 	uint32_t	id;
 	int		fd;
 	uint64_t	vram_bytes;
+	uint64_t	system_bytes;
+	uint64_t	va_end;		/* the end of the GPU address space */
 	nvrm_va		*region[2];	/* [0] video, [1] system; offsets */
 	fake_obj	*objs;
 	unsigned	nclients;
@@ -109,6 +129,8 @@ struct nvrm_bres {
 
 struct nvrm_bclient {
 	fake_dev	*dev;
+	uint64_t	high_limited;	/* the same for a reservation with a limit */
+	uint64_t	high_next;	/* NVRM_FAKE_VA_PLACEMENT=high: the next address down */
 	fake_res	*res;
 	fake_map	*maps;
 	fake_obj	**exports;	/* references held for exports */

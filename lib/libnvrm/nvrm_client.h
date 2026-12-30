@@ -139,6 +139,13 @@ struct nvrm_client {
 	 * under it.  A close while another thread is inside a call on the
 	 * client's objects is not supported (the handles are gone). */
 	pthread_mutex_t	errlock;
+	/* The list `channels` is walked by every channel's refresh (under that
+	 * channel's own lock, not the client's) while another thread creates or
+	 * destroys one: readers hold this for reading, the changes hold it for
+	 * writing, and a channel is unlinked before its backend record goes.
+	 * Order: a channel's lock, then this; errlock before this; nothing is
+	 * taken while it is held. */
+	pthread_rwlock_t chanlist;
 	char		errmsg[160];
 };
 

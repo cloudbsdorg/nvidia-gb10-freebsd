@@ -127,7 +127,9 @@ nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	vp.alignment = align;
 	mp.bytes = bytes;
 	/* one chain: a step runs only when the ones before it succeeded */
-	rc = nvrm_va_reserve(c->cl, &vp, &k->va);
+	/* the program address of the QMD is checked against 2^49 (VA_BITS): the
+	 * code goes below it, wherever the RM places the rest */
+	rc = nvrm_va_reserve_below(c->cl, &vp, 1ULL << VA_BITS, &k->va);
 	if (rc == NVRM_OK && nvrm_compute_in_windows(c->row, k->va, bytes)) {
 		rc = NVRM_E_RANGE;
 		snprintf(why, sizeof(why), "the code's address 0x%jx is inside "

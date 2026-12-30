@@ -8,6 +8,7 @@
 #include <sys/mman.h>
 
 #include <stdint.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -112,6 +113,22 @@ live_gone(nvrm_client *cl, int held)
 		cl->st.live_channels--;
 }
 
+/* The channel leaves the client's list first: no refresh of another channel
+ * reaches a backend record that is going. */
+static void
+unlink_channel(nvrm_client *cl, nvrm_chan *ch, int mine)
+{
+	nvrm_chan **pp;
+
+	if (mine)
+		(void)pthread_rwlock_wrlock(&cl->chanlist);
+	for (pp = &cl->channels; *pp != ch; pp = &(*pp)->next)
+		;
+	*pp = ch->next;
+	if (mine)
+		(void)pthread_rwlock_unlock(&cl->chanlist);
+}
+
 /*
  * Destroy a channel.  When the backend refuses to destroy its channel, the
  * ring memory and VA stay held (the backend may still use them) and so does
@@ -124,16 +141,37 @@ void
 nvrm_chan_destroy(nvrm_chan *ch)
 {
 	nvrm_client *cl;
-	nvrm_chan **pp;
 	int held = 0;
+	int mine;
 
 	if (ch == NULL)
 		return;
 	cl = ch->cl;
+	mine = nvrm_owner_is_me(&cl->owner);
+	/* The destroy waits for the walkers that hold the channel: a walker
+	 * that is this thread would wait for itself.  No path of the library
+	 * destroys while it holds channels; this says so instead of hanging. */
+	if (nvrm_chan_pins_here() != 0) {
+		(void)nvrm_client_fail(cl, NVRM_E_BUSY, "this thread holds "
+		    "channels of the client: a destroy would wait for itself");
+		return;
+	}
 	if (nvrm_managed_chan_release(ch) != NVRM_OK)
 		return;
-	(void)pthread_mutex_lock(&cl->errlock);
-	if (nvrm_owner_is_me(&cl->owner) &&
+	/* A fork child is the only thread there is: a lock another thread of
+	 * the parent held at the fork is never released in the child, so the
+	 * child takes none of them. */
+	unlink_channel(cl, ch, mine);
+	/* A walker that holds the channel (nvrm_chan_pin_all) is done before
+	 * the backend record goes.  The walker takes the message lock in the
+	 * status call it makes, so this call holds no lock of the client while
+	 * it waits, and a caller that holds the message lock must not call
+	 * destroy (the close of the client does not). */
+	while (mine && __atomic_load_n(&ch->pins, __ATOMIC_ACQUIRE) != 0)
+		sched_yield();
+	if (mine)
+		(void)pthread_mutex_lock(&cl->errlock);
+	if (mine &&
 	    cl->ops->chan->destroy(ch->b, cl->errmsg, sizeof(cl->errmsg)) !=
 	    NVRM_OK) {
 		cl->st.failed_releases++;
@@ -141,15 +179,13 @@ nvrm_chan_destroy(nvrm_chan *ch)
 	}
 	if (!held)
 		nvrm_chan_create_unwind(ch);
-	for (pp = &cl->channels; *pp != ch; pp = &(*pp)->next)
-		;
-	*pp = ch->next;
 	live_gone(cl, held);
 	if (held) {
 		ch->next = cl->held;
 		cl->held = ch;
 	}
-	(void)pthread_mutex_unlock(&cl->errlock);
+	if (mine)
+		(void)pthread_mutex_unlock(&cl->errlock);
 	if (held)
 		return;
 	nvrm_chan_free(ch);

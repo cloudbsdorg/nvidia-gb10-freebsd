@@ -86,6 +86,8 @@
 
 #include "rm_mem_test/rm_mem_test_chan_cases_2.h"
 
+#include "rm_mem_test/rm_mem_test_gap_cases.h"
+
 #include "rm_mem_test/rm_mem_test_chan_cases_3.h"
 
 #include "rm_mem_test/rm_mem_test_extended_cases.h"

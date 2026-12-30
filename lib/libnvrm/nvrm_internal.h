@@ -33,4 +33,14 @@
 #include "nvrm_client.h"
 #include "nvrm_support.h"
 
+/* nvrm_mem_client.c: the child of a fork makes the locks of the live clients
+ * new (nvrm_owner.c calls it from its atfork handler). */
+void	nvrm_clients_fork_prepare(void);
+void	nvrm_clients_fork_parent(void);
+void	nvrm_clients_fork_child(void);
+
+/* nvrm_mem_va.c: a reservation that ends below `limit` (0: anywhere). */
+int	nvrm_va_reserve_below(nvrm_client *cl, const nvrm_va_params *p,
+	    uint64_t limit, uint64_t *va);
+
 #endif /* _NVRM_INTERNAL_H_ */
