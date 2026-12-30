@@ -710,6 +710,41 @@ run_must_fail(const struct scalar_case *c, CUfunction fn, CUdeviceptr ptr, CUmod
 	return (failed);
 }
 
+/*
+ * The words of the device memory of an exercise are eight arrays and the scratch words after them.  The kernel reads a, b and c, writes
+ * d, e and f (and the scratch words of the exercises that use memory), and never touches g and h, the two spare arrays: they keep what
+ * was uploaded, and the compare checks that they do, so a kernel that strays outside its outputs is caught.
+ */
+enum { OUTPUT_END = OUT_F + THREADS };
+
+/* The words the device memory must hold after the case: the inputs, with the three output arrays zeroed and then written by the reference. */
+static void
+expected_words(const struct scalar_case *c, uint32_t *in, uint32_t *expect)
+{
+	unsigned i;
+
+	make_inputs(in);
+	scratch_init(in);
+	memcpy(expect, in, WORDS * sizeof(*in));
+	for (i = OUT_D; i < OUTPUT_END; i++)
+		expect[i] = 0;
+	c->ref(in, expect);
+}
+
+/* Compare the words the device returned with the expected ones, from the first output array on; the number that differ, the first eight shown. */
+static unsigned
+compare_words(const char *name, const uint32_t *expect, const uint32_t *got)
+{
+	unsigned i, failed = 0;
+
+	for (i = OUT_D; i < WORDS; i++)
+		if (got[i] != expect[i] && failed++ < 8)
+			printf("%s word %u (array %c lane %u) expected %#x received %#x\n", name, i,
+			    i < SCRATCH ? 'a' + (int)(i / THREADS) : 's', i % THREADS, expect[i], got[i]);
+	printf("%s %u of %u words differ\n", name, failed, WORDS - OUT_D);
+	return (failed);
+}
+
 int
 scalar_exercise(const char *name)
 {
@@ -721,18 +756,13 @@ scalar_exercise(const char *name)
 	CUfunction fn;
 	CUdeviceptr ptr;
 	void *params[] = { &ptr };
-	unsigned i, failed = 0;
+	unsigned failed;
 
 	if (strcmp(name, "scalar_selftest") == 0)
 		return (selftest());
 	if (c == NULL)
 		return (-1);
-	make_inputs(in);
-	scratch_init(in);
-	memcpy(expect, in, sizeof(expect));
-	for (i = OUT_D; i < SCRATCH; i++)
-		expect[i] = 0;
-	c->ref(in, expect);
+	expected_words(c, in, expect);
 	if (kernel_text(c, text, sizeof(text)) != 0)
 		return (1);
 	if (device_load(text, &ctx, &module, &fn) != 0)
@@ -747,13 +777,6 @@ scalar_exercise(const char *name)
 	CHECK(cuMemFree(ptr));
 	if (device_unload(module, ctx) != 0)
 		return (1);
-	for (i = OUT_D; i < WORDS; i++)
-		if (got[i] != expect[i]) {
-			if (failed++ < 8)
-				printf("%s word %u (array %c lane %u) expected %#x received %#x\n",
-				    name, i, i < SCRATCH ? 'a' + (int)(i / THREADS) : 's',
-				    i % THREADS, expect[i], got[i]);
-		}
-	printf("%s %u of %u words differ\n", name, failed, WORDS - OUT_D);
+	failed = compare_words(name, expect, got);
 	return (failed != 0);
 }

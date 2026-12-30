@@ -163,5 +163,14 @@ case $? in
 *) bad "coherence_fault_test.sh failed: $(grep -m1 FAIL "$work/coherence-fault.out")" ;;
 esac
 
+# the words the scalar exercises compare: a kernel that writes its outputs and leaves the spare arrays alone passes, one that damages a word fails
+if cc -std=gnu11 -Wall -Wextra -Werror -isystem "$repo/lib/cuda-native/sdk/include" -I"$here/device" "$here/device/scalar_words_test.c" \
+    "$here/device/coherence_stand_in.c" -pthread -o "$work/scalar_words_test" 2> "$work/scalar-words.log" &&
+    "$work/scalar_words_test" > "$work/scalar-words.out" 2>&1; then
+	ok "the scalar exercises expect the spare arrays as uploaded, and a damaged word is seen (device/scalar_words_test.c)"
+else
+	bad "device/scalar_words_test.c: $(grep -m1 'FAIL\|error' "$work/scalar-words.out" "$work/scalar-words.log")"
+fi
+
 echo "device_runs_check_test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
