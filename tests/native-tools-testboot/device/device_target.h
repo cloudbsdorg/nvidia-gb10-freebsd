@@ -65,7 +65,13 @@ struct device_target {
  * local of an inline function would give each file a state of its own, so that the minimum the main file states would not be seen by the
  * file that loads the text.  The weak definition is merged by the linker into one object.
  */
+#ifdef __cplusplus
+extern "C" {
+#endif
 __attribute__((weak)) struct device_target device_target_shared;
+#ifdef __cplusplus
+}
+#endif
 
 static inline struct device_target *
 device_target_state(void)
@@ -115,7 +121,12 @@ device_compiler_answer(const char *compiler, char *answer, size_t size)
 		null = open("/dev/null", O_RDONLY);
 		if (null < 0 || dup2(null, STDIN_FILENO) < 0 || dup2(fd[1], STDOUT_FILENO) < 0 || dup2(fd[1], STDERR_FILENO) < 0)
 			_exit(DEVICE_EXEC_FAILED);
+		/* the compiler gets descriptors 0, 1 and 2 and nothing else of ours */
 		close(fd[0]);
+		if (fd[1] > STDERR_FILENO)
+			close(fd[1]);
+		if (null > STDERR_FILENO)
+			close(null);
 		execlp(compiler, compiler, "--sm", DEVICE_UNKNOWN_SM, (char *)NULL);
 		_exit(DEVICE_EXEC_FAILED);
 	}
@@ -128,7 +139,20 @@ device_compiler_answer(const char *compiler, char *answer, size_t size)
 	return (got);
 }
 
-/* The targets the compiler knows, in the order it names them: how many (0 when the compiler cannot be asked). */
+/* The list is the compiler's words, not an ordered one: lowest and newest are taken after sorting it. */
+static inline void
+device_sort_targets(int *known, int n)
+{
+	for (int i = 1; i < n; i++)
+		for (int j = i; j > 0 && known[j - 1] > known[j]; j--) {
+			int swap = known[j];
+
+			known[j] = known[j - 1];
+			known[j - 1] = swap;
+		}
+}
+
+/* The targets the compiler knows, sorted ascending: how many (0 when the compiler cannot be asked). */
 static inline int
 device_compiler_targets(int *known, int max)
 {
@@ -150,6 +174,7 @@ device_compiler_targets(int *known, int max)
 		known[n++] = (int)value;
 		p = end;
 	}
+	device_sort_targets(known, n);
 	return (n);
 }
 

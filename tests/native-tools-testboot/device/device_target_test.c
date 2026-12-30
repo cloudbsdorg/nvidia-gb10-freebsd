@@ -48,6 +48,7 @@ cuDeviceGetAttribute(int *value, CUdevice_attribute attribute, CUdevice dev)
 
 enum { OUTPUT_BYTES = 2048, SCRIPT_BYTES = 512 };
 
+#define UNORDERED_LIST "121 86 50 120 75 89"
 #define COMPILER_LIST "50 52 53 60 61 62 70 72 75 80 86 89 90 100 103 120 121"
 
 /* What a case does: retarget the text, or ask for a generation. */
@@ -81,8 +82,9 @@ write_compiler(const char *path, const char *list)
 	}
 	f = fopen(path, "w");
 
-	snprintf(script, sizeof(script), "#!/bin/sh\necho \"nvptx-compile: the SM 0 is not known to the compiler; the SMs it knows are: %s\" >&2\nexit 1\n",
-	    list);
+	/* a compiler that finds a descriptor above 2 open answers with no list: the program must not hand its descriptors on */
+	snprintf(script, sizeof(script), "#!/bin/sh\nfor fd in 3 4 5 6 7 8 9; do\n\tif ( : >&$fd ) 2>/dev/null; then echo \"nvptx-compile: descriptor $fd is open\" >&2; exit 1; fi\ndone\n"
+	    "echo \"nvptx-compile: the SM 0 is not known to the compiler; the SMs it knows are: %s\" >&2\nexit 1\n", list);
 	if (f != NULL) {
 		fputs(script, f);
 		fclose(f);
@@ -128,13 +130,17 @@ judge(const struct scene *s)
 	ssize_t got;
 	pid_t pid;
 
-	if (pipe(fd) != 0)
+	if (pipe(fd) != 0) {
+		printf("FAIL %s: pipe() failed, the case did not run\n", s->name);
+		failures++;
 		return;
+	}
 	fflush(stdout);
 	pid = fork();
 	if (pid == 0) {
 		close(fd[0]);
 		dup2(fd[1], STDOUT_FILENO);
+		close(fd[1]);
 		play(s);
 	}
 	close(fd[1]);
@@ -164,6 +170,13 @@ judge(const struct scene *s)
 #define T121A ".version 8.8\n.target sm_121a\n.address_size 64\n"
 
 static const struct scene scenes[] = {
+	{ "a list of targets that is not in order: the card gets the highest not above it", 12, 0, UNORDERED_LIST, T120, NULL, 0, 0, ".target sm_120\n", "sm_121", 0, DEVICE_BASE_SM, NULL, NULL },
+	{ "a list of targets that is not in order: the lowest is the lowest, not the first", 4, 0, UNORDERED_LIST, T120, NULL, 0, 0,
+	    "the lowest is sm_50", "TEXT[", 1, DEVICE_BASE_SM, NULL, NULL },
+	{ "a list of targets that is not in order: the newest is the highest, not the last", 13, 0, UNORDERED_LIST, T120, NULL, 0, 0,
+	    "the target is sm_121, the highest it knows", NULL, 0, DEVICE_BASE_SM, NULL, NULL },
+	{ "the compiler is started with no descriptor above 2 open (its list is read: 8.7 has no target)", 8, 7, COMPILER_LIST, T120, NULL, 0, 0,
+	    "the compiler has no target for: the target is sm_86", "could not be asked", 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "a card of 8.6 gets sm_86", 8, 6, COMPILER_LIST, T120, NULL, 0, 0, "TEXT[.version 8.8\n.target sm_86\n.address_size 64\n]", "REFUSED", 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "a card of 12.1 gets its own sm_121, and keeps the suffix a that the text has", 12, 1, COMPILER_LIST, T121A, NULL, 0, 0,
 	    ".target sm_121a\n", NULL, 0, DEVICE_BASE_SM, NULL, NULL },

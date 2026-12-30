@@ -1,0 +1,12 @@
+# The compute capabilities (major * 10 + minor) that libnvrm knows, exactly: device_target_test.sh compares the registry with this list and
+# a capability that is missing or invented fails.  A chip family that brings a new capability adds it here in the same change
+# (GB110 brings 103).
+75
+80
+86
+87
+89
+90
+100
+120
+121

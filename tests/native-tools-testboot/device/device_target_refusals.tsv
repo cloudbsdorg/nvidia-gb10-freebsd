@@ -1,26 +1,31 @@
-# The exercises the compiler refuses, by capability, with the reason.  device_target_test.sh checks the compiler against this table in both
-# directions: a refusal that is not here fails, a row here that compiles fails, and so does a refusal whose message lacks the fragment.
-# Fields (tab separated): program, argument, capabilities (comma list or all), class, fragment of the compiler message, what is missing.
-# Classes: compiler (the compiler does not lower the form yet: ours to build), generation (the form belongs to a newer generation than
-# the capability: the card run cannot cover it), target (the exercise needs an architecture-specific target that device_target does not give).
-device_ptx		all	compiler	instruction brev is not supported	brev (bit reverse) is not lowered
-device_math	add	all	compiler	add.rn.f16x2 is not supported	add on half2 is not lowered (only mul)
-device_math	sub	all	compiler	sub.rn.f16x2 is not supported	sub on half2 is not lowered (only mul)
-device_math	min	all	compiler	min.rn.f16x2 is not supported	min on half2 is not lowered (only mul)
-device_math	max	all	compiler	max.rn.f16x2 is not supported	max on half2 is not lowered (only mul)
-device_math	mxadd	all	compiler	needs the type f32	add on a half register is not lowered
-device_math	mxsub	all	compiler	needs the type f32	sub on a half register is not lowered
-device_math	mxfma	all	compiler	fma needs a rounding mode	fma without a rounding mode (the mixed-precision forms) is not lowered
-device_math	shift	all	compiler	instruction shf is not supported	shf (funnel shift) is not lowered
-device_math	store	all	compiler	instruction stmatrix is not supported	stmatrix is not lowered
-device_math	transpose	all	compiler	instruction movmatrix is not supported	movmatrix is not lowered
-device_math	tf32	all	compiler	modifier rna of the instruction cvt	cvt.rna (round to nearest away) is not lowered
-device_math	hints	90,100,120,121	compiler	instruction prefetch is not supported	prefetch is not lowered (the programs of 75 to 89 skip the Hopper hint by name)
-device_math	mma_bf16	80,86,87,89,90,100,120,121	compiler	modifier bf16 of the instruction mma	mma on bf16 is not lowered
-device_math	mma_bf16k8	80,86,87,89,90,100,120,121	compiler	shape m16n8k8 of mma	mma m16n8k8 is not lowered (only k16 and k32)
-device_math	mma_tf32	80,86,87,89,90,100,120,121	compiler	shape m16n8k8 of mma	mma on tf32 (m16n8k8) is not lowered
-device_math	mma_fp8	89,90,100,120,121	compiler	modifier e4m3 of the instruction mma	mma on fp8 is not lowered
-device_math	mma_f8f6f4	120,121	compiler	kind::f8f6f4	mma kind::f8f6f4 is not lowered
-device_math	mma_mxf4	120,121	compiler	mma takes 4 operands, not 8	block-scaled mma is refused unless CUDA_NATIVE_PTX_UNVERIFIED=scale-thread
-device_math	mma_nvf4	120,121	compiler	mma takes 4 operands, not 8	block-scaled mma is refused unless CUDA_NATIVE_PTX_UNVERIFIED=scale-thread
-device_math	fp4	100	target	architecture-specific or family-specific target	a card of 10.0 needs sm_100a; device_target keeps the plain target there (a gap of ours)
+# The exercises the compiler refuses, by capability, with the reason, and what the library does with them.  device_target_test.sh checks the
+# compiler against this table in both directions: a refusal that is not here fails, a row here that compiles fails, and so does a refusal
+# whose message lacks the fragment.  Two judgements, two columns:
+#   raw      nvptx-compile alone (fields 3 to 6)
+#   library  the path a card gets: libcuda lowers some forms itself and then runs the helper (device/library_compile.c); this is what the
+#            kit expects on a card.  "accepted", or a fragment of the library's refusal (a gap of ours that the card run will not cover).
+#            An exercise that is not in the table must be accepted by both.
+# Fields (tab separated): program, argument, capabilities (comma list or all), class, fragment of the compiler message, what is missing,
+# library.  Classes: compiler (the helper does not lower the form; the library may), generation (the form belongs to a newer generation than
+# the capability), target (the exercise needs an architecture-specific target that device_target does not give).
+device_ptx		all	compiler	instruction brev is not supported	brev (bit reverse) is not lowered	accepted
+device_math	add	all	compiler	add.rn.f16x2 is not supported	add on half2 is not lowered (only mul)	accepted
+device_math	sub	all	compiler	sub.rn.f16x2 is not supported	sub on half2 is not lowered (only mul)	accepted
+device_math	min	all	compiler	min.rn.f16x2 is not supported	min on half2 is not lowered (only mul)	accepted
+device_math	max	all	compiler	max.rn.f16x2 is not supported	max on half2 is not lowered (only mul)	accepted
+device_math	mxadd	all	compiler	needs the type f32	add on a half register is not lowered	accepted
+device_math	mxsub	all	compiler	needs the type f32	sub on a half register is not lowered	accepted
+device_math	mxfma	all	compiler	fma needs a rounding mode	fma without a rounding mode (the mixed-precision forms) is not lowered	accepted
+device_math	shift	all	compiler	instruction shf is not supported	shf (funnel shift) is not lowered	accepted
+device_math	store	all	compiler	instruction stmatrix is not supported	stmatrix is not lowered	accepted
+device_math	transpose	all	compiler	instruction movmatrix is not supported	movmatrix is not lowered	accepted
+device_math	tf32	all	compiler	modifier rna of the instruction cvt	cvt.rna (round to nearest away) is not lowered	accepted
+device_math	hints	90,100,120,121	compiler	instruction prefetch is not supported	prefetch is not lowered (the programs of 75 to 89 skip the Hopper hint by name)	accepted
+device_math	mma_bf16	80,86,87,89,90,100,120,121	compiler	modifier bf16 of the instruction mma	mma on bf16 is not lowered	accepted
+device_math	mma_bf16k8	80,86,87,89,90,100,120,121	compiler	shape m16n8k8 of mma	mma m16n8k8 is not lowered (only k16 and k32)	accepted
+device_math	mma_tf32	80,86,87,89,90,100,120,121	compiler	shape m16n8k8 of mma	mma on tf32 (m16n8k8) is not lowered	accepted
+device_math	mma_fp8	89,90,100,120,121	compiler	modifier e4m3 of the instruction mma	mma on fp8 is not lowered	accepted
+device_math	mma_f8f6f4	120,121	compiler	kind::f8f6f4	mma kind::f8f6f4 is not lowered	accepted
+device_math	mma_mxf4	120,121	compiler	mma takes 4 operands, not 8	block-scaled mma is refused unless CUDA_NATIVE_PTX_UNVERIFIED=scale-thread	accepted
+device_math	mma_nvf4	120,121	compiler	mma takes 4 operands, not 8	block-scaled mma is refused unless CUDA_NATIVE_PTX_UNVERIFIED=scale-thread	accepted
+device_math	fp4	100	target	architecture-specific or family-specific target	a card of 10.0 needs sm_100a; device_target keeps the plain target there (a gap of ours)	accepted
