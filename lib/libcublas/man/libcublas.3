@@ -136,6 +136,26 @@ and
 returns the same three numbers of the library and
 .Dv CUBLAS_NATIVE_VERSION_STRING
 is their text.
+.Pp
+The device kernels are built for the capabilities named by
+.Ev CUDA_CUBIN_SMS
+(a cubin of each, default
+.Qq 75 86 120 121 )
+and
+.Ev CUDA_PTX_SM
+(the PTX that is compiled when the module loads, default 75, one of the
+cubins' capabilities).
+Both are variables of the
+.Xr make 1
+that builds the library, here and in libcublasLt.
+A device loads the cubin of its own capability, else the PTX of its
+capability or of an older one (its compile takes 0.1 to 1.7 seconds for
+each module, in each process), and never an image made for another
+generation.
+A device with no image makes the call answer
+.Dv CUBLAS_STATUS_ARCH_MISMATCH ,
+and the reason of the runtime names the device and the members of the
+library.
 .Sh RETURN VALUES
 Every entry point returns a
 .Vt cublasStatus_t .

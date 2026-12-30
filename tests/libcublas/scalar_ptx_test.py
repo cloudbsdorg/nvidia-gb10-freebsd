@@ -7,7 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib/libcublas/device"))
-from scalar_ptx import scalarize
+from scalar_ptx import scalarize, split_targets
 
 
 class Lowering(unittest.TestCase):
@@ -116,6 +116,30 @@ class Lowering(unittest.TestCase):
             with self.subTest(name):
                 with self.assertRaisesRegex(ValueError, "mixed address spaces"):
                     scalarize(text)
+
+    # The capabilities of a build: a cubin for each --cuda-gpu-arch and the PTX of one of them.
+    def test_targets(self):
+        flags = ["-O2", "--cuda-gpu-arch=sm_75", "--cuda-gpu-arch=sm_86", "--cuda-gpu-arch=sm_120",
+                 "--cuda-gpu-arch=sm_121", "--cuda-include-ptx=sm_75", "-Wall"]
+        rest, cubins, ptx = split_targets(flags)
+        self.assertEqual(rest, ["-O2", "-Wall"])
+        self.assertEqual(cubins, ["75", "86", "120", "121"])
+        self.assertEqual(ptx, "75")
+        self.assertEqual(split_targets(["--cuda-gpu-arch=sm_100a"])[1:], (["100a"], None))
+
+    def test_targets_refused(self):
+        refused = {
+            "no capability": ["-O2"],
+            "a capability twice": ["--cuda-gpu-arch=sm_86", "--cuda-gpu-arch=sm_86"],
+            "PTX with no cubin of it (clang would leave the PTX out)":
+                ["--cuda-gpu-arch=sm_86", "--cuda-include-ptx=sm_75"],
+            "two PTX": ["--cuda-gpu-arch=sm_75", "--cuda-gpu-arch=sm_86", "--cuda-include-ptx=sm_75",
+                        "--cuda-include-ptx=sm_86"],
+        }
+        for name, flags in refused.items():
+            with self.subTest(name):
+                with self.assertRaises(ValueError):
+                    split_targets(flags)
 
     def test_pair_offset(self):
         self.assertEqual(scalarize("ld.param.v2.b32 {%a, %b}, [job+8];"),

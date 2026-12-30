@@ -3545,7 +3545,7 @@ fi
 
 # Internal fixtures need a private registry for ID exhaustion and
 # provider failure injection.
-for probe in legacy_launch_test profiler_test graph_child_test graph_copy_test pointer_policy_test graph_kernel_test graph_test graph_exec_test module_fatbin_test context_identity_test stream_identity_test primary_reset_test; do
+for probe in legacy_launch_test profiler_test graph_child_test graph_copy_test pointer_policy_test graph_kernel_test graph_test graph_exec_test module_fatbin_test module_fatbin_arch_test context_identity_test stream_identity_test primary_reset_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
 	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$probe.c" \
 	    $LIBCUDA_SRCS -lthr -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
@@ -3557,6 +3557,13 @@ for probe in legacy_launch_test profiler_test graph_child_test graph_copy_test p
 	else
 		cat "$W/build-$probe.log"
 	fi
+done
+# The image of a fat binary on the simulated cards of three generations: the cubin of the capability of the card, or PTX of its
+# capability or of an older one, and a refusal by name (the device and the members) when nothing fits.  ga106 is sm_86, ad102 sm_89,
+# gb206 sm_120 (the chip tables of libnvrm give 8.6, 8.9 and 12.0).
+for profile in ga106 ad102 gb206; do
+	run_case "the fat binary images of the $profile card" env CUDA_NATIVE_BACKEND=fake \
+	    CUDA_NATIVE_FAKE_PROFILE=$profile "$W/bin/module_fatbin_arch_test"
 done
 
 # Public queries through the shared library.

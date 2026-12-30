@@ -10,10 +10,12 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 
 #include <cuda.h>
 
+#include "cnfatbin.h"
 #include "cudart_internal.h"
 #include "cudart_register_internal.h"
 
@@ -61,14 +63,24 @@ image_for_device(const struct cudart_fatbin *fatbin, int device,
 	    CUDA_SUCCESS;
 
 	sm = known ? (unsigned)(major * 10 + minor) : 0;
-	for (i = 0; i < fatbin->cubin_count; i++)
-		if (fatbin->cubins[i].sm == sm && sm != 0) {
-			*image = fatbin->cubins[i].data;
+	/* The one rule of cnfatbin_select, which libcuda asks too: the cubin of
+	 * the device, else PTX of its capability or an older one (a container
+	 * that does not say what its PTX is for, sm 0, leaves the choice to the
+	 * driver); a device whose capability is not known takes no cubin and
+	 * any PTX. */
+	{
+		struct cnfatbin_candidate list[CUDART_MAX_CUBINS + 1];
+		size_t n = 0, chosen;
+
+		for (i = 0; i < fatbin->cubin_count; i++)
+			list[n++] = (struct cnfatbin_candidate){ 1, fatbin->cubins[i].sm, 0 };
+		if (fatbin->ptx != NULL)
+			list[n++] = (struct cnfatbin_candidate){ 0, fatbin->ptx_sm, fatbin->ptx_suffix };
+		chosen = cnfatbin_select(list, n, known ? sm : UINT_MAX);
+		if (chosen != CNFATBIN_NO_CANDIDATE) {
+			*image = chosen < fatbin->cubin_count ? fatbin->cubins[chosen].data : fatbin->ptx;
 			return (cudaSuccess);
 		}
-	if (fatbin->ptx != NULL) {
-		*image = fatbin->ptx;
-		return (cudaSuccess);
 	}
 	if (!known) {
 		snprintf(text, sizeof(text), "the compute capability of the "
@@ -78,10 +90,13 @@ image_for_device(const struct cudart_fatbin *fatbin, int device,
 		return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
 	}
 	snprintf(text, sizeof(text), "the fat binary of the kernel has no "
-	    "image for the device (sm_%u): it holds [%s], and the driver loads "
-	    "the cubin compiled for the device or PTX; compile with "
-	    "--cuda-gpu-arch=sm_%u or --cuda-include-ptx=sm_%u (or your arch)",
+	    "image for the device (sm_%u): it holds [%s]%s; the driver loads "
+	    "the cubin compiled for the device or PTX of its capability or of "
+	    "an older one, and never an image of another generation; compile "
+	    "with --cuda-gpu-arch=sm_%u or --cuda-include-ptx=sm_%u (or your "
+	    "arch, or PTX of an older capability)",
 	    sm, fatbin->summary[0] != '\0' ? fatbin->summary : "no members",
+	    fatbin->ptx != NULL ? ", and its PTX is for a newer capability" : "",
 	    sm, sm);
 	return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
 }

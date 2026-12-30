@@ -179,6 +179,31 @@ const char *cnfatbin_strerror(enum cnfatbin_error err);
 int cnfatbin_has_magic(const uint8_t *data, size_t size);
 
 /*
+ * One image that a device may load: a cubin or PTX, made for a capability
+ * (the number of sm_86 is 86; the suffix is 'a' or 'f' or 0).  The driver
+ * and the runtime list their images this way and ask the same function.
+ */
+struct cnfatbin_candidate {
+	int is_cubin;
+	unsigned int sm;
+	char suffix;
+};
+
+#define CNFATBIN_NO_CANDIDATE ((size_t)-1)
+
+/*
+ * The one rule of which image a device loads, whoever asks (libcuda for a
+ * container it reads, libcudart for the members it copied): the cubin made
+ * for the capability of the device, else the PTX of the highest capability
+ * that is not above it (PTX of a suffixed target, sm_100a for example, only
+ * for the device of that very capability), else CNFATBIN_NO_CANDIDATE.  An
+ * image made for another generation is never chosen.  Time: O(count).
+ * Space: O(1).
+ */
+size_t cnfatbin_select(const struct cnfatbin_candidate *list, size_t count,
+    unsigned int device_sm);
+
+/*
  * Read a container.  The size is the number of bytes at data that are ours
  * to read: the container's own header must not claim more than that.  The
  * caller keeps the bytes alive until cnfatbin_close().  On failure the

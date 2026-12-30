@@ -73,6 +73,11 @@ CB_LOWER=	${.CURDIR}/device/scalar_ptx.py
 CB_LOWER_RUN=	python3 ${CB_LOWER:Q}
 CB_MODE=	scalar
 .endif
+# The capabilities the device code is built for (see the same lines of lt/Makefile): a cubin for each of CUDA_CUBIN_SMS
+# and the PTX of CUDA_PTX_SM, which a card with no cubin of its own compiles when the module loads.
+CUDA_CUBIN_SMS?=	75 86 120 121
+CUDA_PTX_SM?=	75
+CUDA_ARCH_FLAGS=	${CUDA_CUBIN_SMS:@sm@--cuda-gpu-arch=sm_${sm}@} --cuda-include-ptx=sm_${CUDA_PTX_SM}
 # The lowering is a mode of the build, not only a script: an object made in the other mode is
 # not the one to keep.  Every device object depends on a stamp that is named for the mode; a run
 # in another mode finds no stamp of that name, makes it (and removes the other one), and the
@@ -81,14 +86,19 @@ CB_MODE_STAMP=	cb-scalar-ptx-${CB_MODE}.stamp
 # The headers of the SDK that belong to the library are read by every device source (through
 # cublas_v2.h and the headers it includes): all of them, so that no list has to be kept right by hand.
 CB_SDK_DEPS!=	ls ${SDKINC}/cublas*.h ${SDKINC}/cuComplex.h ${SDKINC}/library_types.h 2> /dev/null || :
-CB_LOWER_DEP=	${CB_LOWER} ${CB_MODE_STAMP} ${CB_SDK_DEPS}
+CB_ARCH_STAMP=	cb-archs-${CUDA_CUBIN_SMS:ts_}-ptx${CUDA_PTX_SM}.stamp
+CB_LOWER_DEP=	${CB_LOWER} ${CB_MODE_STAMP} ${CB_ARCH_STAMP} ${CB_SDK_DEPS}
 ${CB_MODE_STAMP}:
 	rm -f cb-scalar-ptx-*.stamp
 	touch ${.TARGET}
 CLEANFILES+=	cb-scalar-ptx-*.stamp
+# The capabilities are a dependency too: an object made for other ones is not the one to keep.
+${CB_ARCH_STAMP}:
+	rm -f cb-archs-*.stamp
+	touch ${.TARGET}
+CLEANFILES+=	cb-archs-*.stamp
 CUDA_COMPILE=	PATH=${CUDA_SDK_PATH}/bin:${PATH:Q} ${CB_LOWER_RUN} ${CUDA_CXX:Q}
-CUDAFLAGS=	-x cuda --cuda-path=${CUDA_SDK_PATH} --cuda-gpu-arch=sm_120 \
-		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
+CUDAFLAGS=	-x cuda --cuda-path=${CUDA_SDK_PATH} ${CUDA_ARCH_FLAGS} -O2 -Wno-unknown-cuda-version \
 		-Wall -Wextra -Werror -I${.CURDIR} -I${API}
 CFLAGS+=	-DCB_HAVE_DEVICE
 LDFLAGS+=	-L${CUDA_SDK_PATH}/lib64

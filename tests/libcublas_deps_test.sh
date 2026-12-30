@@ -127,15 +127,19 @@ case $m in *scalar_load.h*) ok "a list without device/scalar_load.h is refused f
 mkdir -p "$W/sdk/bin" "$W/obj"
 printf '#!/bin/sh\necho /usr/bin/cc\n' > "$W/sdk/bin/cuda-native-clang"
 chmod 755 "$W/sdk/bin/cuda-native-clang"
-dry() {	# dry MODE-VARIABLE TARGET [DIR]: what make would run for the target
-	( cd "${3:-$LIB}" && make -n MAKEOBJDIR="$W/obj" CUDA_NATIVE_SDK="$W/sdk" SDKINC="$SDKINC" \
-	    CB_SCALAR_PTX="$1" "$2" 2>&1 )
+dry() {	# dry MODE-VARIABLE TARGET [DIR] [VARIABLE=VALUE...]: what make would run for the target
+	_mode=$1; _target=$2; _dir=${3:-$LIB}
+	shift 3 2>/dev/null || shift $#
+	( cd "$_dir" && make -n MAKEOBJDIR="$W/obj" CUDA_NATIVE_SDK="$W/sdk" SDKINC="$SDKINC" \
+	    CB_SCALAR_PTX="$_mode" "$@" "$_target" 2>&1 )
 }
+# the stamp of the capabilities of the default build (a device object is not the one to keep when they change)
+arch_stamp=$(cd "$LIB" && make -V CB_ARCH_STAMP CUDA_NATIVE_SDK="$W/sdk" SDKINC="$SDKINC")
 for target in "cublas_geam_device.o:$LIB" "cublaslt_narrow.o:$LIB/lt"; do
 	obj=${target%%:*}
 	dir=${target#*:}
 	rm -rf "$W/obj"; mkdir -p "$W/obj"
-	touch "$W/obj/cb-scalar-ptx-plain.stamp"
+	touch "$W/obj/cb-scalar-ptx-plain.stamp" "$W/obj/$arch_stamp"
 	touch -t 203012312359 "$W/obj/$obj"
 	out=$(dry no "$obj" "$dir")
 	case $out in *"is up to date"*|*"nothing to be done"*) ok "$obj is not rebuilt when the mode stays (plain)" ;;
@@ -143,6 +147,13 @@ for target in "cublas_geam_device.o:$LIB" "cublaslt_narrow.o:$LIB/lt"; do
 	out=$(dry yes "$obj" "$dir")
 	case $out in *"touch cb-scalar-ptx-scalar.stamp"*) ok "$obj is rebuilt when the lowering is switched on" ;;
 	*) no "$obj is not rebuilt when the lowering is switched on" ;; esac
+	# the capabilities are a dependency like the mode: other cubins, or other PTX, rebuild the object, and the same ones do not
+	out=$(dry no "$obj" "$dir" CUDA_CUBIN_SMS="86 120")
+	case $out in *"touch cb-archs-86_120-ptx75.stamp"*) ok "$obj is rebuilt when the cubins change" ;;
+	*) no "$obj is not rebuilt when the cubins change: $(printf '%s' "$out" | sed -n 1p)" ;; esac
+	out=$(dry no "$obj" "$dir" CUDA_PTX_SM=86)
+	case $out in *"touch cb-archs-75_86_120_121-ptx86.stamp"*) ok "$obj is rebuilt when the PTX capability changes" ;;
+	*) no "$obj is not rebuilt when the PTX capability changes: $(printf '%s' "$out" | sed -n 1p)" ;; esac
 	rm -f "$W/obj/cb-scalar-ptx-plain.stamp"
 	touch "$W/obj/cb-scalar-ptx-scalar.stamp"
 	touch -t 203012312359 "$W/obj/$obj"

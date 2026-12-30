@@ -55,6 +55,10 @@ struct cudart_fatbin {
 	 * ended with a NUL: it is the module image the driver loads. */
 	char *ptx;
 	size_t ptx_length;
+	/* The capability the PTX is for (75 for sm_75) and its suffix; zero
+	 * when the container does not say. */
+	unsigned ptx_sm;
+	char ptx_suffix;
 	/* The cubin members, and the line that names every member. */
 	struct cudart_cubin cubins[CUDART_MAX_CUBINS];
 	unsigned cubin_count;

@@ -4,6 +4,7 @@
  *
  * Select an image from a cuda-native OffloadBinary container.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -47,35 +48,82 @@ load_cubin(CUmodule *module, const struct cnfatbin_container *container,
 	return (cuModuleLoadData(module, image));
 }
 
-/* Prefer an exact cubin, then the highest compatible PTX target.
- * Time O(members + selected bytes), space O(selected PTX bytes). */
+/* The refusal when no member fits the device, with the members named: the card gets the cubin of its own capability, or PTX of its
+ * capability or of an older one, and never an image made for another generation.  Time O(members).  Space O(1). */
+static CUresult
+no_image(const struct cnfatbin_container *container, unsigned device_sm)
+{
+	char holds[160] = "";
+	size_t used = 0;
+
+	for (size_t i = 0; i < container->entries_count && used < sizeof(holds); i++) {
+		const struct cnfatbin_member *m = &container->members[i];
+		int n;
+
+		if (m->image_kind != CNFATBIN_IMG_CUBIN && m->image_kind != CNFATBIN_IMG_PTX)
+			continue;
+		n = snprintf(holds + used, sizeof(holds) - used, "%s%s %s", used != 0 ? ", " : "",
+		    m->image_kind == CNFATBIN_IMG_CUBIN ? "cubin" : "ptx", m->arch);
+		if (n < 0 || (size_t)n >= sizeof(holds) - used)
+			break;
+		used += (size_t)n;
+	}
+	char text[256]; /* the size of the reason the library keeps */
+
+	snprintf(text, sizeof(text), "the fat binary has no image for the device (sm_%u): it holds [%s]; a device loads the "
+	    "cubin of its own capability or PTX of its capability or of an older one, and never an image of another generation",
+	    device_sm, used != 0 ? holds : "no image");
+	return (cuda_module_refuse(CUDA_ERROR_NO_BINARY_FOR_GPU, text));
+}
+
+/* The image of the device, by the one rule of cnfatbin_select (libcudart asks the same function): the cubin of the capability of
+ * the device, else PTX of its capability or of an older one, else a refusal that names the device and the members.
+ * Time O(members + selected bytes), space O(members + selected PTX bytes). */
 static CUresult
 select_image(CUmodule *module, const struct cnfatbin_container *container,
     unsigned device_sm)
 {
-	const struct cnfatbin_member *ptx = NULL;
-	unsigned best = 0;
+	struct cnfatbin_candidate *list;
+	size_t *member, count = 0, chosen;
+	CUresult result;
 
+	list = calloc(container->entries_count + 1, sizeof(*list));
+	member = calloc(container->entries_count + 1, sizeof(*member));
+	if (list == NULL || member == NULL) {
+		free(list);
+		free(member);
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
 	for (size_t i = 0; i < container->entries_count; i++) {
 		const struct cnfatbin_member *m = &container->members[i];
 		unsigned sm;
 		char suffix;
 
 		if (strcmp(m->triple, CNFATBIN_TRIPLE) != 0 ||
-		    cncubin_parse_arch(m->arch, &sm, &suffix) != 0)
+		    cncubin_parse_arch(m->arch, &sm, &suffix) != 0 ||
+		    (m->image_kind != CNFATBIN_IMG_CUBIN &&
+		    m->image_kind != CNFATBIN_IMG_PTX))
 			continue;
-		if (m->image_kind == CNFATBIN_IMG_CUBIN && sm == device_sm)
-			return (load_cubin(module, container, m, sm, suffix));
-		if (m->image_kind != CNFATBIN_IMG_PTX || sm > device_sm ||
-		    sm <= best || (suffix != 0 && sm != device_sm))
-			continue;
-		ptx = m;
-		best = sm;
+		list[count] = (struct cnfatbin_candidate){
+		    m->image_kind == CNFATBIN_IMG_CUBIN, sm, suffix };
+		member[count++] = i;
 	}
-	if (ptx == NULL)
-		return (CUDA_ERROR_NO_BINARY_FOR_GPU);
-	return (load_ptx(module, container->data + ptx->image_offset,
-	    ptx->image_size));
+	chosen = cnfatbin_select(list, count, device_sm);
+	if (chosen == CNFATBIN_NO_CANDIDATE)
+		result = no_image(container, device_sm);
+	else {
+		const struct cnfatbin_member *m = &container->members[member[chosen]];
+
+		if (list[chosen].is_cubin)
+			result = load_cubin(module, container, m, list[chosen].sm,
+			    list[chosen].suffix);
+		else
+			result = load_ptx(module, container->data + m->image_offset,
+			    m->image_size);
+	}
+	free(list);
+	free(member);
+	return (result);
 }
 
 CUresult

@@ -118,3 +118,26 @@ cnfatbin_has_magic(const uint8_t *data, size_t size)
 	return data[0] == CNFATBIN_MAGIC_0 && data[1] == CNFATBIN_MAGIC_1 &&
 	    data[2] == CNFATBIN_MAGIC_2 && data[3] == CNFATBIN_MAGIC_3;
 }
+
+size_t
+cnfatbin_select(const struct cnfatbin_candidate *list, size_t count,
+    unsigned int device_sm)
+{
+	size_t best = CNFATBIN_NO_CANDIDATE;
+	unsigned int best_sm = 0;
+
+	for (size_t i = 0; i < count; i++) {
+		if (list[i].is_cubin) {
+			if (list[i].sm == device_sm)
+				return (i);
+			continue;
+		}
+		if (list[i].sm > device_sm ||
+		    (best != CNFATBIN_NO_CANDIDATE && list[i].sm <= best_sm) ||
+		    (list[i].suffix != 0 && list[i].sm != device_sm))
+			continue;
+		best = i;
+		best_sm = list[i].sm;
+	}
+	return (best);
+}

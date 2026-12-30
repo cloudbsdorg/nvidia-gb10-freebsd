@@ -1294,6 +1294,33 @@ compiled_no_image(void)
 	free(c);
 }
 
+/* The PTX is for a capability, and the device (sm_120 here) takes PTX of its own capability or of an older one and never of a newer
+ * one: the refusal names the device and the members, and the older PTX serves when it is there. */
+static void
+compiled_ptx_generation(void)
+{
+	size_t n;
+	struct member m[2];
+
+	m[0] = (struct member){ CNFATBIN_KIND_PTX, 130, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	n = container_of(m, 1);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("no image for the device (sm_120)"));
+	CHECK(reason_has("[ptx sm_130]"));
+	CHECK(reason_has("PTX is for a newer capability"));
+	CHECK(reason_has("never an image of another generation"));
+	m[0] = (struct member){ CNFATBIN_KIND_PTX, 75, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	n = container_of(m, 1);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaSuccess);
+	/* a suffixed target is for its own capability alone */
+	m[0] = (struct member){ CNFATBIN_KIND_PTX, 100, 'a', (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	n = container_of(m, 1);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaErrorNoKernelImageForDevice);
+}
+
 /* A cubin of the device that is damaged (its digest fails) is checked at the
  * registration and is not a loadable member: the PTX member serves, and a fat
  * binary with nothing else says so and lists the member. */
@@ -1421,6 +1448,7 @@ compiled_mode(void)
 	compiled_suffix();
 	compiled_other_chip();
 	compiled_no_image();
+	compiled_ptx_generation();
 	compiled_damaged();
 	compiled_many();
 	return (t_done("compiled"));

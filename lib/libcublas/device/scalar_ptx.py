@@ -210,13 +210,49 @@ def scalarize(text):
                   r"selp.b64 \1, \2, \3, %cb_lt; }", text)
 
 
+ARCH_FLAG = re.compile(r"--cuda-gpu-arch=sm_(\d+[af]?)$")
+PTX_FLAG = re.compile(r"--cuda-include-ptx=sm_(\d+[af]?)$")
+
+
+def split_targets(flags):
+    """(the flags without the targets, the capabilities of the cubins, the capability of the PTX or None).
+
+    The targets are the flags --cuda-gpu-arch=sm_N (one cubin each) and --cuda-include-ptx=sm_N (the PTX that a card with
+    no cubin of its own compiles when the module loads, which has to be one of the cubins' capabilities: clang puts no PTX
+    for another one, and a build that asks for it is refused)."""
+    cubins = [m[1] for f in flags if (m := ARCH_FLAG.match(f))]
+    ptx = [m[1] for f in flags if (m := PTX_FLAG.match(f))]
+    rest = [f for f in flags if not (ARCH_FLAG.match(f) or PTX_FLAG.match(f))]
+    check_targets(cubins, ptx)
+    return rest, cubins, ptx[0] if ptx else None
+
+
+def check_targets(cubins, ptx):
+    if not cubins:
+        raise ValueError("no --cuda-gpu-arch: the capabilities of the cubins are not named")
+    if len(set(cubins)) != len(cubins):
+        raise ValueError("a capability is named twice: " + " ".join(cubins))
+    if len(ptx) > 1:
+        raise ValueError("one --cuda-include-ptx only: the PTX is for one capability")
+    if ptx and ptx[0] not in cubins:
+        raise ValueError(f"the PTX of sm_{ptx[0]} is asked for and no cubin of it: add it to --cuda-gpu-arch")
+
+
+def lowered_ptx(compiler, flags, sm, tmp):
+    """The PTX that the device pass makes for the capability sm, in the scalar subset."""
+    ptx = Path(tmp) / f"kernel_sm{sm}.ptx"
+    subprocess.run([compiler, *flags, f"--cuda-gpu-arch=sm_{sm}", "--cuda-device-only", "-S", "-o", ptx], check=True)
+    ptx.write_text(scalarize(ptx.read_text()))
+    return ptx
+
+
 def build(args):
     compiler, *flags = args
     output = flags.index("-o")
     target = flags[output + 1]
     del flags[output:output + 2]
     flags.remove("-c")
-    flags.remove("--cuda-include-ptx=sm_120")
+    flags, cubins, ptx_sm = split_targets(flags)
     # Unrolling pivot/elimination loops spills registers to unsupported
     # per-thread local storage on both native targets.
     if any(arg.endswith("cublas_lu_factor.cu") for arg in flags):
@@ -230,23 +266,23 @@ def build(args):
         flags.extend(("-mllvm", f"-inline-threshold={inline_threshold}"))
     flags.append("-DCB_SCALAR_PTX")
     with tempfile.TemporaryDirectory() as tmp:
-        ptx = Path(tmp) / "kernel.ptx"
         fat = Path(tmp) / "kernel.fatbin"
-        subprocess.run([compiler, *flags, "--cuda-device-only", "-S",
-                        "-o", ptx], check=True)
-        lowered = scalarize(ptx.read_text())
-        ptx.write_text(lowered)
         images = []
-        for sm in ("120", "121"):
-            source = Path(tmp) / f"sm_{sm}.ptx"
-            source.write_text(lowered.replace(".target sm_120", f".target sm_{sm}"))
+        ptx = None
+        # Each capability is compiled from the source for that capability (the code that depends on it is its own), lowered, and
+        # assembled for it.
+        for sm in cubins:
+            source = lowered_ptx(compiler, flags, sm, tmp)
+            if sm == ptx_sm:
+                ptx = source
             obj = Path(tmp) / f"sm_{sm}.o"
             subprocess.run(["ptxas", "-m64", "-O2", "--gpu-name", f"sm_{sm}",
                             "--output-file", obj, source], check=True)
             images.append(f"--image3=kind=elf,sm={sm},file={obj}")
-        subprocess.run(["fatbinary", "-64", "--create", fat, *images,
-                        f"--image3=kind=ptx,sm=120,file={ptx}"], check=True)
-        subprocess.run([compiler, *flags, "--cuda-host-only", "-Xclang",
+        if ptx is not None:
+            images.append(f"--image3=kind=ptx,sm={ptx_sm},file={ptx}")
+        subprocess.run(["fatbinary", "-64", "--create", fat, *images], check=True)
+        subprocess.run([compiler, *flags, f"--cuda-gpu-arch=sm_{cubins[0]}", "--cuda-host-only", "-Xclang",
                         "-fcuda-include-gpubinary", "-Xclang", fat,
                         "-c", "-o", target], check=True)
 

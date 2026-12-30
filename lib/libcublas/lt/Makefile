@@ -28,16 +28,26 @@ CB_LOWER=	${.CURDIR}/../device/scalar_ptx.py
 CUDA_CXX:=	python3 ${CB_LOWER} ${CUDA_CXX}
 CB_MODE=	scalar
 .endif
+# The capabilities the device code is built for: a cubin for each of CUDA_CUBIN_SMS and the PTX of CUDA_PTX_SM, which a
+# card with no cubin of its own compiles when the module loads.
+CUDA_CUBIN_SMS?=	75 86 120 121
+CUDA_PTX_SM?=	75
+CUDA_ARCH_FLAGS=	${CUDA_CUBIN_SMS:@sm@--cuda-gpu-arch=sm_${sm}@} --cuda-include-ptx=sm_${CUDA_PTX_SM}
 # The lowering is a mode of the build: see the Makefile of libcublas.
 CB_MODE_STAMP=	cb-scalar-ptx-${CB_MODE}.stamp
 CB_SDK_DEPS!=	ls ${SDKINC}/cublas*.h ${SDKINC}/cuComplex.h ${SDKINC}/library_types.h 2> /dev/null || :
-CB_LOWER_DEP=	${CB_LOWER} ${CB_MODE_STAMP} ${CB_SDK_DEPS}
+CB_ARCH_STAMP=	cb-archs-${CUDA_CUBIN_SMS:ts_}-ptx${CUDA_PTX_SM}.stamp
+CB_LOWER_DEP=	${CB_LOWER} ${CB_MODE_STAMP} ${CB_ARCH_STAMP} ${CB_SDK_DEPS}
 ${CB_MODE_STAMP}:
 	rm -f cb-scalar-ptx-*.stamp
 	touch ${.TARGET}
 CLEANFILES+=	cb-scalar-ptx-*.stamp
-CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
-		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
+# The capabilities are a dependency too: an object made for other ones is not the one to keep.
+${CB_ARCH_STAMP}:
+	rm -f cb-archs-*.stamp
+	touch ${.TARGET}
+CLEANFILES+=	cb-archs-*.stamp
+CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} ${CUDA_ARCH_FLAGS} -O2 -Wno-unknown-cuda-version \
 		-Wall -Wextra -Werror -I${SDKINC}
 CFLAGS+=	-DCB_HAVE_DEVICE
 LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64

@@ -1031,7 +1031,14 @@ Architecture suffixes require an exact numeric match.
 An unbounded pointer or malformed image returns
 .Dv CUDA_ERROR_INVALID_IMAGE .
 A container without a compatible member returns
-.Dv CUDA_ERROR_NO_BINARY_FOR_GPU .
+.Dv CUDA_ERROR_NO_BINARY_FOR_GPU ,
+and
+.Fn cudaNativeFailureReason
+names the device and the members:
+no image is loaded that was made for another generation:
+a cubin is only for the capability it was made for,
+and PTX only for a device of its capability or a later one.
+libcudart chooses its image by the same rule.
 .Pp
 .Fn cuModuleLoadData
 and

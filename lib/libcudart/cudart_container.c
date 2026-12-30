@@ -228,6 +228,11 @@ cudart_offload_scan(const void *data, size_t size,
 		}
 		info->ptx_offset = (size_t)member->image_offset;
 		info->ptx_length = (size_t)member->image_size;
+		if (cncubin_parse_arch(member->arch, &info->ptx_sm,
+		    &info->ptx_suffix) != 0) {
+			info->ptx_sm = 0;
+			info->ptx_suffix = 0;
+		}
 		break;
 	}
 	cnfatbin_close(&container);
@@ -409,6 +414,8 @@ cudart_container_read(const void *data, struct cudart_container_info *out,
 		ptx_offset = info.ptx_offset;
 		ptx_length = info.ptx_length;
 		out->cubin_count = info.cubin_count;
+		out->ptx_sm = info.ptx_sm;
+		out->ptx_suffix = info.ptx_suffix;
 		memcpy(out->cubins, info.cubins, sizeof(out->cubins));
 		memcpy(out->summary, info.summary, sizeof(out->summary));
 	} else if (bound < sizeof(CUDART_FATBIN_MAGIC) - 1 ||

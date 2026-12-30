@@ -137,6 +137,8 @@ __cudaRegisterFatBinary(void *wrapper_pointer)
 		    ptx_length);
 		record->ptx[ptx_length] = '\0';
 		record->ptx_length = ptx_length;
+		record->ptx_sm = info.ptx_sm;
+		record->ptx_suffix = info.ptx_suffix;
 	}
 	cudart_fatbins[cudart_fatbin_count++] = record;
 	pthread_mutex_unlock(&cudart_registry_lock);
