@@ -5,7 +5,7 @@
 # coherence_fault_test.sh - the failure paths of device/device_math_coherence.c on the host: no card, no library of ours.
 # device/coherence_fault_test.c answers the driver calls of the two exercises (sysatomic, sysflag) with a stand-in that counts what is
 # made and what is let go, and runs them with a launch that is refused, a thread that cannot be started and a driver call that fails at
-# each of the first steps.  Every run must fail the exercise, hold nothing afterwards, and leave no worker thread.  The program is built
+# each step (the number of steps is counted from a run with no fault).  Every run must fail the exercise, hold nothing afterwards, and leave no worker thread.  The program is built
 # twice, with the address and undefined-behaviour sanitizers (stack use after return is on: the worker of the old exercise used the
 # frame of a function that had returned) and with the thread sanitizer; a report of either is a failure.
 # usage: sh coherence_fault_test.sh   (TMPDIR names a scratch directory)
@@ -52,17 +52,56 @@ for kind in asan:address,undefined tsan:thread; do
 		bad "the test builds with -fsanitize=$flags: $(head -1 "$work/$name.log")"
 		continue
 	fi
-	ASAN_OPTIONS=detect_stack_use_after_return=1 "$work/$name" > "$work/$name.out" 2>&1
+	export ASAN_OPTIONS=detect_stack_use_after_return=1
+	# the control: the exercises with no fault pass, their kernels are played, nothing is held
+	"$work/$name" control > "$work/$name.control" 2>&1
+	rc=$?
+	if [ "$rc" -eq 0 ] && ! grep -q '^FAIL' "$work/$name.control" && ! grep -q 'Sanitizer' "$work/$name.control"; then
+		ok "the exercises with no fault pass, their kernels are played and nothing is held afterwards ($name)"
+	else
+		bad "the control of the coherence exercises ($name, status $rc): $(grep -m1 'FAIL\|Sanitizer' "$work/$name.control")"
+	fi
+	"$work/$name" > "$work/$name.out" 2>&1
 	rc=$?
 	if [ "$rc" -eq 0 ] && ! grep -q '^FAIL' "$work/$name.out" && ! grep -q 'Sanitizer' "$work/$name.out"; then
-		ok "the failure paths of the coherence exercises hold nothing and leave no thread ($name)"
+		ok "every fault is shown in its own sentence, fails the exercise, and leaves nothing held and no thread ($name)"
 	else
 		bad "the failure paths of the coherence exercises ($name, status $rc): $(grep -m1 'FAIL\|Sanitizer' "$work/$name.out")"
 	fi
-	# the run must have made the cases it claims to
+	# the run must have made the cases it planned: the number comes from the counted run without a fault
+	planned=$(sed -n 's/^planned \([0-9][0-9]*\) cases.*/\1/p' "$work/$name.out")
 	cases=$(grep -c ' returned ' "$work/$name.out")
-	if [ "$cases" -ge 26 ]; then ok "the cases were run ($name: $cases)"; else bad "the cases were run ($name: only $cases)"; fi
+	if [ -n "$planned" ] && [ "$planned" -gt 0 ] && [ "$cases" -eq "$planned" ]; then
+		ok "all the planned cases were run, the controls among them ($name: $planned)"
+	else
+		bad "the cases that were planned were not all run ($name: planned '${planned:-none}', run $cases)"
+	fi
 done
+
+# Mutants of the exercise (built without sanitizers; the status of the test is all that is looked at): each one breaks the failure paths
+# in one way, and the test must refuse it.
+mutate() { # mutate NAME SED-SCRIPT
+	sed "$2" "$device/device_math_coherence.c" > "$work/$1.c"
+	if cmp -s "$work/$1.c" "$device/device_math_coherence.c"; then
+		bad "the mutant $1 changes nothing: the edit does not apply to the exercise"
+		return
+	fi
+	if cc -std=gnu11 -g -Wall -Wextra -isystem "$inc" -I"$device" "$device/coherence_fault_test.c" "$device/coherence_stand_in.c" "$work/$1.c" \
+	    -pthread -o "$work/$1" 2> "$work/$1.log"; then
+		if "$work/$1" > "$work/$1.out" 2>&1; then
+			bad "the test accepts the exercise that $3"
+		else
+			ok "the test refuses the exercise that $3"
+		fi
+	else
+		bad "the mutant $1 does not build: $(head -1 "$work/$1.log")"
+	fi
+}
+mutate no-thread-fault 's/fault(FAULT_THREAD) || //' "ignores the fault of the thread"
+mutate no-launch-fault 's/unsigned grid = fault(FAULT_LAUNCH) ? 0 : 1;/unsigned grid = 1;/' "ignores the fault of the launch"
+mutate sync-ignored 's/if (launch(fn, GPU_THREADS, params) || STEP(cuCtxSynchronize()))/if (launch(fn, GPU_THREADS, params) || (STEP(cuCtxSynchronize()), 0))/' "does not fail when the synchronization fails"
+mutate no-free-host 's/bad |= STEP(cuMemFreeHost(s->host));/(void)s;/' "does not let go of the pinned block"
+mutate step-ignored 's/return (STEP(cuMemHostGetDevicePointer(&s->dev, s->host, 0)));/return ((STEP(cuMemHostGetDevicePointer(\&s->dev, s->host, 0)), 0));/' "does not fail when the device address of the pinned block cannot be had"
 
 # The overlap of sysatomic (device/coherence_overlap_test.c): the CPU side of the protocol against a thread that plays the GPU.  It needs
 # no sanitizer; the thread sanitizer is used when it is there.  The control: the same test against the old CPU side must fail.

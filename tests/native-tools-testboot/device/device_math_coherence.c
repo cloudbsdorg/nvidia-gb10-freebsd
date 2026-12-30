@@ -35,6 +35,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "coherence_layout.h"
 #include "device_math.h"
 
 enum {
@@ -54,12 +55,14 @@ enum {
  * The control words of sysatomic, a line each after the four of the exchange: the GPU threads that have arrived at their loop, the
  * midpoint of the CPU, the GPU threads that have reached their midpoint, the end of the CPU, and the GPU waits that gave up.
  */
-#define CTL_BYTES (4 * LINE)
-#define CTL_ARRIVED_BYTES 0
-#define CTL_CPU_HALF_BYTES LINE
-#define CTL_GPU_HALF_BYTES (2 * LINE)
-#define CTL_CPU_DONE_BYTES (3 * LINE)
-#define CTL_LATE_BYTES (4 * LINE)
+#define CTL_BYTES COHERENCE_CTL_BYTES
+#define CTL_ARRIVED_BYTES COHERENCE_OFF_ARRIVED
+#define CTL_CPU_HALF_BYTES COHERENCE_OFF_CPU_HALF
+#define CTL_GPU_HALF_BYTES COHERENCE_OFF_GPU_HALF
+#define CTL_CPU_DONE_BYTES COHERENCE_OFF_CPU_DONE
+#define CTL_LATE_BYTES COHERENCE_OFF_LATE
+_Static_assert(CTL_BYTES == 4 * LINE && CTL_CPU_HALF_BYTES == LINE && CTL_GPU_HALF_BYTES == 2 * LINE && CTL_CPU_DONE_BYTES == 3 * LINE &&
+    CTL_LATE_BYTES == 4 * LINE, "the control words are a line each, as coherence_layout.h says");
 #define CTL_ARRIVED (CTL_BYTES / sizeof(uint32_t))
 #define CTL_CPU_HALF ((CTL_BYTES + CTL_CPU_HALF_BYTES) / sizeof(uint32_t))
 #define CTL_GPU_HALF ((CTL_BYTES + CTL_GPU_HALF_BYTES) / sizeof(uint32_t))
@@ -67,10 +70,16 @@ enum {
 #define CTL_LATE ((CTL_BYTES + CTL_LATE_BYTES) / sizeof(uint32_t))
 
 /* The words of the exchange area: data and flag of each direction, a line each. */
-#define DATA_TO_GPU 0
-#define FLAG_TO_GPU (LINE / sizeof(uint32_t))
-#define DATA_TO_CPU (2 * LINE / sizeof(uint32_t))
-#define FLAG_TO_CPU (3 * LINE / sizeof(uint32_t))
+#define DATA_TO_GPU (COHERENCE_OFF_DATA_TO_GPU / sizeof(uint32_t))
+#define FLAG_TO_GPU (COHERENCE_OFF_FLAG_TO_GPU / sizeof(uint32_t))
+#define DATA_TO_CPU (COHERENCE_OFF_DATA_TO_CPU / sizeof(uint32_t))
+#define FLAG_TO_CPU (COHERENCE_OFF_FLAG_TO_CPU / sizeof(uint32_t))
+
+_Static_assert(COHERENCE_RESULT_STALE_BYTES == 0 && COHERENCE_RESULT_LATE_BYTES == sizeof(uint32_t), "out[] of sysflag is the two words of the layout");
+
+/* a number of the layout as text, for the kernels */
+#define TEXT_(x) #x
+#define TEXT(x) TEXT_(x)
 
 static const char ptx_text[] =
     ".version 8.8\n.target sm_120\n.address_size 64\n"
@@ -81,15 +90,15 @@ static const char ptx_text[] =
     ".reg .pred %p;\n"
     "ld.param.u64 %c,[ctr]; ld.param.u32 %n,[n]; ld.param.u64 %k,[ctl]; ld.param.u32 %lim,[limit];\n"
     "shr.u32 %h,%n,1; mov.u32 %i,0;\n"
-    "atom.sys.global.add.u32 %old,[%k],1;\n"
+    "atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_ARRIVED) "],1;\n"
     "first: setp.ge.u32 %p,%i,%h; @%p bra half; atom.sys.global.add.u32 %old,[%c],1; add.u32 %i,%i,1; bra first;\n"
-    "half: atom.sys.global.add.u32 %old,[%k+256],1; mov.u32 %s,0;\n"
-    "meet: ld.acquire.sys.global.u32 %f,[%k+128]; setp.eq.u32 %p,%f,1; @%p bra second;\n"
-    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra meet; atom.sys.global.add.u32 %old,[%k+512],1;\n"
+    "half: atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_GPU_HALF) "],1; mov.u32 %s,0;\n"
+    "meet: ld.acquire.sys.global.u32 %f,[%k+" TEXT(COHERENCE_OFF_CPU_HALF) "]; setp.eq.u32 %p,%f,1; @%p bra second;\n"
+    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra meet; atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_LATE) "],1;\n"
     "second: setp.ge.u32 %p,%i,%n; @%p bra stay; atom.sys.global.add.u32 %old,[%c],1; add.u32 %i,%i,1; bra second;\n"
     "stay: mov.u32 %s,0;\n"
-    "until: ld.acquire.sys.global.u32 %f,[%k+384]; setp.eq.u32 %p,%f,1; @%p bra done;\n"
-    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra until; atom.sys.global.add.u32 %old,[%k+512],1;\n"
+    "until: ld.acquire.sys.global.u32 %f,[%k+" TEXT(COHERENCE_OFF_CPU_DONE) "]; setp.eq.u32 %p,%f,1; @%p bra done;\n"
+    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra until; atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_LATE) "],1;\n"
     "done: ret; }\n"
     /* exchange: one thread; waits for the flag of round i with an acquire load */
     ".visible .entry exchange(.param .u64 area, .param .u32 rounds, .param .u64 res, .param .u32 limit) {\n"
@@ -99,13 +108,13 @@ static const char ptx_text[] =
     "mov.u32 %i,1; mov.u32 %stale,0; mov.u32 %late,0;\n"
     "round: setp.gt.u32 %p,%i,%rounds; @%p bra finish;\n"
     "mov.u32 %spin,0;\n"
-    "wait: ld.acquire.sys.global.u32 %f,[%a+128]; setp.eq.u32 %q,%f,%i; @%q bra got;\n"
+    "wait: ld.acquire.sys.global.u32 %f,[%a+" TEXT(COHERENCE_OFF_FLAG_TO_GPU) "]; setp.eq.u32 %q,%f,%i; @%q bra got;\n"
     "add.u32 %spin,%spin,1; setp.lt.u32 %q,%spin,%limit; @%q bra wait;\n"
     "add.u32 %late,%late,1; bra finish;\n"
-    "got: ld.global.u32 %d,[%a]; setp.ne.u32 %q,%d,%i; @%q add.u32 %stale,%stale,1;\n"
-    "st.global.u32 [%a+256],%i; st.release.sys.global.u32 [%a+384],%i;\n"
+    "got: ld.global.u32 %d,[%a+" TEXT(COHERENCE_OFF_DATA_TO_GPU) "]; setp.ne.u32 %q,%d,%i; @%q add.u32 %stale,%stale,1;\n"
+    "st.global.u32 [%a+" TEXT(COHERENCE_OFF_DATA_TO_CPU) "],%i; st.release.sys.global.u32 [%a+" TEXT(COHERENCE_OFF_FLAG_TO_CPU) "],%i;\n"
     "add.u32 %i,%i,1; bra round;\n"
-    "finish: st.global.u32 [%r],%stale; st.global.u32 [%r+4],%late; ret; }\n";
+    "finish: st.global.u32 [%r+" TEXT(COHERENCE_RESULT_STALE_BYTES) "],%stale; st.global.u32 [%r+" TEXT(COHERENCE_RESULT_LATE_BYTES) "],%late; ret; }\n";
 
 struct shared_run {
 	_Atomic uint32_t *area;		/* the words of the exchange area, host side */
