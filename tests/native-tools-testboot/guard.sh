@@ -1206,6 +1206,40 @@ guard_device_manifest()
 	echo "pass device coverage manifest names staged native probes"
 }
 
+# guard_device_build DIR: the record of the build of the device programs (device-build.tsv, written by device/build-guard.sh from a
+# tree with nothing uncommitted): the first line "commit<TAB>" and the full commit (40 hex digits), then "SHA256<TAB>NAME" lines, at least
+# one for a device program, and every named file that is staged must have the recorded hash.  A run on a card is evidence only for
+# programs this record ties to a commit.
+guard_device_build()
+{
+	local directory record name want got
+	directory=$1
+	record=$directory/device-build.tsv
+	if [ ! -f "$record" ] || [ -L "$record" ]; then
+		echo "fail missing or linked device-build.tsv"
+		return 1
+	fi
+	if ! awk -F'\t' '
+	    NR == 1 { if ($1 != "commit" || NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
+	    NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || $2 !~ /^[A-Za-z0-9_.-]+$/ || seen[$2]++ { exit 1 }
+	    $2 ~ /^device_/ { programs++ }
+	    END { if (NR < 2 || !programs) exit 1 }
+	' "$record"; then
+		echo "fail invalid device-build.tsv (the first line is the full commit, then a hash and a name for each program)"
+		return 1
+	fi
+	while IFS="	" read -r want name; do
+		[ "$want" = commit ] && continue
+		[ -f "$directory/$name" ] || continue
+		got=$(sha256 -q "$directory/$name" 2> /dev/null) || got=$(sha256sum "$directory/$name" | cut -d' ' -f1)
+		if [ "$got" != "$want" ]; then
+			echo "fail $name is not the program the build recorded (hash differs from device-build.tsv)"
+			return 1
+		fi
+	done < "$record"
+	echo "pass device-build.tsv ties the staged device programs to commit $(sed -n 's/^commit	//p' "$record")"
+}
+
 # --- the MediaTek MT7925 rows --------------------------------------------------------
 # Two optional rows that run after env-after, each only when make-be.sh set its switch: bt-mt7925 (-B, the
 # ng_ubt module, native) and wifi-mt7925 (-w, mt76 on LinuxKPI, last of all).  Every value they share is named here once; make-be.sh, check-be.sh and the rc one-shot read

@@ -236,9 +236,18 @@ per-thread local memory because the launch path has no local memory area.
     python3 tests/native-tools-testboot/device/coverage_test.py
     sh tests/native-tools-testboot/device_runs_check_test.sh
     sh tests/native-tools-testboot/coherence_fault_test.sh
+    sh tests/native-tools-testboot/build_guard_test.sh
     sh tests/native-tools-testboot/device_cuda_rows_test.sh
 
-Include the resulting programs and manifest in the stage checksum list.
+`device/build.sh` refuses a tree that has a change that is not committed, or a file that is not tracked, under
+`tests/native-tools-testboot/device` or `tests/libcublas` (`device/build-guard.sh`; a tree on which git does not
+answer is refused too), and writes `$PAYLOAD/device-build.tsv`: the full commit and the SHA-256 of each device
+program, of the manifest and of the libraries. The stage and the clone check that record
+(`guard_device_build`), the row `device-cuda-rows` refuses to run without it and copies it into the results
+(`device-build.tsv` beside `device-cuda-rows.tsv`); keep it as `device/runs/ID.build` when a run is recorded, and
+`coverage_test.py` counts a row as proven by a run of committed code only for a run that has it.
+
+Include the resulting programs, manifest and `device-build.tsv` in the stage checksum list.
 A pass means the indicated case passed on this boot. It covers the
 specific inputs in the probe and does not certify every instruction form,
 other SM versions or the architecture and application feature matrices.

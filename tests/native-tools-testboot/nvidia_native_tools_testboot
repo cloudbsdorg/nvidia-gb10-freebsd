@@ -572,6 +572,27 @@ cuda_launch_eval()
 }
 
 # One line per coverage ID and probe. Run shared probes once and retain their output.
+# device_build_ok: the staged device-build.tsv is the record of a build from committed code and matches the staged files: its first line
+# is "commit" and a full commit (40 hex digits), the others a SHA-256 and a name (a device program among them), and every staged file it
+# names has that hash.  The file itself is one of the staged files whose hash the kit checks.
+device_build_ok()
+{
+	local record=$MODS/device-build.tsv want name got
+	[ -f "$record" ] && [ ! -L "$record" ] && hash_ok device-build.tsv || return 1
+	awk -F'\t' '
+	    NR == 1 { if ($1 != "commit" || NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
+	    NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || $2 !~ /^[A-Za-z0-9_.-]+$/ || seen[$2]++ { exit 1 }
+	    $2 ~ /^device_/ { programs++ }
+	    END { if (NR < 2 || !programs) exit 1 }' "$record" || return 1
+	while IFS='	' read -r want name; do
+		[ "$want" = commit ] && continue
+		[ -f "$MODS/$name" ] || continue
+		got=$(sha256 -q "$MODS/$name" 2> /dev/null) || return 1
+		[ "$got" = "$want" ] || return 1
+	done < "$record"
+	return 0
+}
+
 device_cuda_rows()
 {
 	local manifest table id program extra status evidence failed count result
@@ -594,6 +615,13 @@ device_cuda_rows()
 			return 1
 		fi
 	done
+	# the programs were built from committed code: device-build.tsv (device/build-guard.sh) names the full commit and the hash of each
+	# program, and every staged file it names must be the file it hashes; a run of programs the repository cannot show is no evidence
+	if ! device_build_ok; then
+		row device-cuda-rows fail "no valid record of the build of the device programs (device-build.tsv): they were not built from committed code"
+		return 1
+	fi
+	cp "$MODS/device-build.tsv" "$OUT/device-build.tsv" || return 1
 	: > "$table" || return 1
 	failed=0
 	count=0

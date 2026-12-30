@@ -2,9 +2,14 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 # Run from the repository root with the staged native libraries in PAYLOAD.
+# A tree with a change that is not committed, or a file that is not tracked, under the sources of the programs is refused
+# (build-guard.sh): a run of programs that the repository cannot show is no evidence.  The full commit and the SHA-256 of every
+# program, of the manifest and of the libraries go to $PAYLOAD/device-build.tsv, which the kit stages and its row device-cuda-rows
+# copies into the results of the run.
 set -eu
 p=${PAYLOAD:?set PAYLOAD to the absolute staging directory}
 source_dir=$PWD/tests/native-tools-testboot/device
+sh "$source_dir/build-guard.sh" check "$PWD"
 inc=$PWD/lib/cuda-native/sdk/include
 fixtures=$PWD/tests/libcublas
 build() {
@@ -48,3 +53,4 @@ build occupancy "$source_dir/device_occupancy.cc"
 build occupancy_blocks "$source_dir/occupancy_blocks.c"
 build directives "$source_dir/device_directives.c"
 cp "$source_dir/device-cuda-rows.txt" "$p/"
+sh "$source_dir/build-guard.sh" record "$PWD" "$p" "$p/device-build.tsv"

@@ -147,6 +147,13 @@ else
 	bad "device/record_run_test.py failed: $(grep FAIL "$work/record-run.out" | head -1)"
 fi
 
+# the guard of the build: a run on a card is recorded only for programs built from committed code, with their commit and hashes
+if sh "$here/build_guard_test.sh" >"$work/build-guard.out" 2>&1; then
+	ok "the build of the device programs is refused on a tree with an uncommitted or untracked source, and records the commit and the hashes (build_guard_test.sh)"
+else
+	bad "build_guard_test.sh failed: $(grep -m1 FAIL "$work/build-guard.out")"
+fi
+
 # the verdict of trap_reference.cu, the program that is to settle the error code of trap and brkpt under NVIDIA's CUDA
 if cc -std=gnu11 -Wall -Wextra -Werror -I"$here/device" "$here/device/trap_reference_test.c" -o "$work/trap_reference_test" 2>"$work/trap-reference.log" &&
     "$work/trap_reference_test" >"$work/trap-reference.out" 2>&1; then
