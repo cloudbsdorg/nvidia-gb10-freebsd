@@ -111,8 +111,13 @@ mkdir -p "$WORK/stubs" || die2 "cannot create $WORK"
 # both #error on a CUDA build, so they would stop the survey before it starts.
 # Quoted includes resolve against the including file's directory, so every
 # path in the union is absolute.
-find "$SRC/ggml/src/ggml-cuda" -type f \( -name '*.cu' -o -name '*.cuh' -o -name '*.h' \) |
-    grep -v -e '/vendors/hip\.h$' -e '/vendors/musa\.h$' |
+# find is read to its end and its own status is looked at: a directory it could not read would otherwise
+# leave a shorter list that the status of sed passes for the whole one.
+find "$SRC/ggml/src/ggml-cuda" -type f \( -name '*.cu' -o -name '*.cuh' -o -name '*.h' \) \
+    > "$WORK/sources.list" 2> "$WORK/sources.err" ||
+    { _fe=$(head -3 "$WORK/sources.err" | tr '\n' ' '); rm -rf "$WORK"
+      die2 "the ggml-cuda sources could not all be listed (a partial list is not a survey): $_fe"; }
+grep -v -e '/vendors/hip\.h$' -e '/vendors/musa\.h$' "$WORK/sources.list" |
     sort | sed 's/^/#include "/; s/$/"/' > "$WORK/all.cu" ||
     die2 "cannot write $WORK/all.cu"
 files=$(wc -l < "$WORK/all.cu" | tr -d ' ')

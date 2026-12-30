@@ -460,4 +460,18 @@ expect_rc "a repository without the version maps is refused" $rc 2
 [ ! -e "$W/work-noclang" ] && [ ! -e "$W/work-nomap" ]
 expect_rc "a refused survey leaves no WORK directory behind" $? 0
 
+# ---- a source directory that cannot be read ------------------------------
+# find reports it and goes on with the rest: the survey must not take the list it got for the list
+mkdir -p "$SRC/ggml/src/ggml-cuda/hidden"
+printf '__global__ void h(void) {}\n' > "$SRC/ggml/src/ggml-cuda/hidden/hidden.cu"
+chmod 000 "$SRC/ggml/src/ggml-cuda/hidden"
+survey_run unreadable "$W/work-unreadable"
+chmod 755 "$SRC/ggml/src/ggml-cuda/hidden"
+expect_rc "a source directory that cannot be read refuses the survey" $rc 2
+grep -q 'hidden' "$W/unreadable.log"
+expect_rc "the refusal names the directory" $? 0
+[ ! -e "$W/work-unreadable/survey.md" ]
+expect_rc "no survey is written from a partial list" $? 0
+rm -rf "$SRC/ggml/src/ggml-cuda/hidden"
+
 finish
