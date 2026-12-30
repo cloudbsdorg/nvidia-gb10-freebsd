@@ -136,11 +136,30 @@ check "a call with twelve arguments reaches the function" 1 "now-passes m-1" "$t
 
 # the function of the fixture has its twelve fixed parameters, not a variable list: the engine's call of a wide entry
 # point and the call of a function with a variable list are two different paths
-if awk '/^fakeSum12\(/ { inside = 1 } inside { text = text $0 } /^}/ { inside = 0 }
-    END { n = gsub(/long /, "long ", text); exit !(n == 12 && text !~ /\.\.\./) }' "$HERE/fixtures/fake_lib.c"; then
+# twelve_fixed FILE: the parameter list of fakeSum12 in FILE (from its name to the closing bracket of the list, not the body) has twelve
+# parameters of type long and no variable list
+twelve_fixed() {
+	awk '/^fakeSum12\(/ { inside = 1 } inside { text = text $0; if ($0 ~ /\)[[:space:]]*$/) inside = 0 }
+	    END { n = gsub(/long /, "long ", text); exit !(n == 12 && text !~ /\.\.\./) }' "$1"
+}
+if twelve_fixed "$HERE/fixtures/fake_lib.c"; then
 	ok "fakeSum12 of the fixture has twelve fixed parameters"
 else
 	bad "fakeSum12 of the fixture has twelve fixed parameters"
+fi
+# the check looks at the parameter list only: eleven parameters and a local of type long in the body are not twelve, and a body with
+# a long in it does not make a twelfth of the twelve
+printf 'int\nfakeSum12(long *out, long a, long b, long c, long d, long e, long f, long g,\n    long h, long i, long j)\n{\n\tlong k = 0;\n\t*out = k;\n\treturn (0);\n}\n' > "$W/eleven.c"
+if twelve_fixed "$W/eleven.c"; then
+	bad "a fixture with eleven parameters and a long local is taken for twelve parameters"
+else
+	ok "eleven parameters and a long local in the body are not twelve parameters"
+fi
+printf 'int\nfakeSum12(long *out, long a, long b, long c, long d, long e, long f, long g,\n    long h, long i, long j, long k)\n{\n\tlong total = 0;\n\t*out = total;\n\treturn (0);\n}\n' > "$W/twelve.c"
+if twelve_fixed "$W/twelve.c"; then
+	ok "twelve parameters and a long local in the body are twelve parameters"
+else
+	bad "a long local in the body makes a fixture with twelve parameters fail"
 fi
 
 t=$(table many2 "m-2 | fakeSum12 | symbol-absent | s | twenty-one arguments are refused | fakeSum12(&x, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)==OK; x==66")
