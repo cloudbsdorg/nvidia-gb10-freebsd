@@ -107,6 +107,16 @@ invalid_preferences(const struct cudaDeviceProp *prop)
 	    (prop->integrated != false && prop->integrated != true));
 }
 
+/* Whether a byte of the LUID asked for is set: the runtime does not report one. */
+static bool
+luid_requested(const struct cudaDeviceProp *prop)
+{
+	for (size_t i = 0; i < sizeof(prop->luid); i++)
+		if (prop->luid[i] != 0)
+			return (true);
+	return (false);
+}
+
 static bool
 unreported_preferences(const struct cudaDeviceProp *prop)
 {
@@ -120,7 +130,7 @@ unreported_preferences(const struct cudaDeviceProp *prop)
 	    prop->deviceOverlap != 0 || prop->kernelExecTimeoutEnabled != 0 ||
 	    prop->canMapHostMemory != 0 || prop->canUseMapHostMemory != 0 ||
 	    prop->computeMode != 0 || prop->concurrentKernels != 0 ||
-	    prop->ECCEnabled != 0 || prop->luid != 0 ||
+	    prop->ECCEnabled != 0 || luid_requested(prop) ||
 	    prop->luidDeviceNodeMask != 0 || prop->luidSameDeviceGroup != 0);
 }
 

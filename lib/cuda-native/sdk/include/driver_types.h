@@ -287,8 +287,8 @@ struct cudaDeviceProp {
 	int computeMode;
 	int concurrentKernels;
 	int ECCEnabled;
-	int luid;
-	int luidDeviceNodeMask;
+	char luid[8];
+	unsigned int luidDeviceNodeMask;
 	int luidSameDeviceGroup;
 	int pciBusID;
 	int pciDeviceID;

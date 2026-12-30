@@ -4,8 +4,13 @@
  *
  * Device selection with two visible devices, and without a visible device.
  */
+#include <stddef.h>
+
 #include "cudart_driver.h"
 #include "stream_waiter.h"
+
+/* The bytes of the LUID of a device in the reference. */
+enum { LUID_BYTES = 8 };
 
 enum test_device {
 	FIRST_DEVICE,
@@ -120,6 +125,18 @@ choose_mode(int argc, char **argv)
 	requested = (struct cudaDeviceProp){ .regsPerBlock = 1 };
 	FAILS(cudaChooseDevice(&selected, &requested), cudaErrorNotSupported);
 	CHECK_EQ(selected, UNWRITTEN_SELECTION);
+	/* The LUID is the reference's eight bytes and its node mask an unsigned
+	 * int: a request for any byte of either is a property the runtime does
+	 * not report. */
+	requested = (struct cudaDeviceProp){ .luid = { 0, 0, 0, 0, 0, 0, 0, 1 } };
+	CHECK_EQ(sizeof(requested.luid), LUID_BYTES);
+	FAILS(cudaChooseDevice(&selected, &requested), cudaErrorNotSupported);
+	requested = (struct cudaDeviceProp){ .luidDeviceNodeMask = 1U };
+	CHECK_EQ(_Generic(requested.luidDeviceNodeMask, unsigned int: 1, default: 0), 1);
+	FAILS(cudaChooseDevice(&selected, &requested), cudaErrorNotSupported);
+	/* The mask follows the LUID with no field between them. */
+	CHECK_EQ(offsetof(struct cudaDeviceProp, luidDeviceNodeMask),
+	    offsetof(struct cudaDeviceProp, luid) + LUID_BYTES);
 	return (t_done("choose"));
 }
 
