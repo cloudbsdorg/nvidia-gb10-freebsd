@@ -64,20 +64,82 @@ allocation_add(uintptr_t base, size_t size, int device)
 	return (0);
 }
 
-/* Forget the allocation that starts at base.  Time: O(allocations). */
-static void
-allocation_remove(uintptr_t base)
+/* Take the allocation that starts at base out of the table, into *entry;
+ * 0 when there is none.  The entry goes before the driver frees the memory:
+ * once it is free another thread can be given the same address, and the
+ * record it makes must not be the one this call forgets.  Time:
+ * O(allocations). */
+static int
+allocation_take(uintptr_t base, struct allocation *entry)
 {
 	size_t i;
+	int found = 0;
 
 	pthread_mutex_lock(&allocation_lock);
 	for (i = 0; i < allocation_count; i++)
 		if (allocations[i].base == base) {
+			*entry = allocations[i];
 			allocations[i] = allocations[--allocation_count];
+			found = 1;
 			break;
 		}
 	pthread_mutex_unlock(&allocation_lock);
+	return (found);
 }
+
+#ifdef CUDA_NATIVE_TESTING
+/* Test seams: a call run right after the driver freed the memory, the number
+ * of records in the table, and a record made or taken by the test. */
+void (*cudart_after_free_hook)(void);
+
+size_t
+cudart_allocation_count(void)
+{
+	size_t count;
+
+	pthread_mutex_lock(&allocation_lock);
+	count = allocation_count;
+	pthread_mutex_unlock(&allocation_lock);
+	return (count);
+}
+
+/* What another thread that was given a freed address does to the table: it
+ * records an allocation at that address; and the way to take it away. */
+void
+cudart_test_record(uintptr_t base, size_t size, int device)
+{
+	(void)allocation_add(base, size, device);
+}
+
+int
+cudart_test_unrecord(uintptr_t base)
+{
+	struct allocation entry;
+
+	return (allocation_take(base, &entry));
+}
+
+/* The size of the first record at an address; 0 when there is none. */
+size_t
+cudart_test_size(uintptr_t base)
+{
+	size_t i, size = 0;
+
+	pthread_mutex_lock(&allocation_lock);
+	for (i = 0; i < allocation_count && size == 0; i++)
+		if (allocations[i].base == base)
+			size = allocations[i].size;
+	pthread_mutex_unlock(&allocation_lock);
+	return (size);
+}
+#define AFTER_DRIVER_FREE() \
+	do { \
+		if (cudart_after_free_hook != NULL) \
+			cudart_after_free_hook(); \
+	} while (0)
+#else
+#define AFTER_DRIVER_FREE() do { } while (0)
+#endif
 
 /* Whether an address lies inside a device allocation of the runtime.
  * Time: O(allocations); Space: O(1). */
@@ -289,6 +351,7 @@ cudaError_t
 cudaFree(void *ptr)
 {
 	cudaError_t ready;
+	struct allocation held;
 	CUresult result;
 
 	if (ptr == NULL)
@@ -299,11 +362,15 @@ cudaFree(void *ptr)
 	ready = cudart_context_ensure(NULL);
 	if (ready != cudaSuccess)
 		return (ready);
+	/* The record goes first and is not put back: whatever the driver says
+	 * of the free, the memory is gone for the caller, and a record kept
+	 * for it would name an address another thread may be given. */
+	(void)allocation_take((uintptr_t)ptr, &held);
 	result = cuMemFree((CUdeviceptr)(uintptr_t)ptr);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver did not release the memory on the device"));
-	allocation_remove((uintptr_t)ptr);
+	AFTER_DRIVER_FREE();
 	return (cudaSuccess);
 }
 
@@ -367,6 +434,7 @@ cudaFreeHost(void *ptr)
 {
 	cudaError_t ready;
 	CUdeviceptr alias = 0;
+	struct allocation held;
 	CUresult result;
 
 	if (ptr == NULL)
@@ -379,12 +447,13 @@ cudaFreeHost(void *ptr)
 		return (ready);
 	if (host_device_address(&alias, ptr) != CUDA_SUCCESS)
 		alias = 0;
+	if (alias != 0)
+		(void)allocation_take((uintptr_t)alias, &held);
 	result = cuMemFreeHost(ptr);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver did not release the pinned host memory"));
-	if (alias != 0)
-		allocation_remove((uintptr_t)alias);
+	AFTER_DRIVER_FREE();
 	return (cudaSuccess);
 }
 
