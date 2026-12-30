@@ -639,6 +639,12 @@ env TMPDIR="$W" sh "$T/parallel_test.sh" >"$W/workers.out" 2>&1
 rc=$?
 expect_rc "the parallel workers report a survivor, a hang, a lost worker and a broken build" $rc 0
 [ $rc -eq 0 ] || tail -5 "$W/workers.out"
+# ... and again with the workers that others wait for started late, as on a
+# loaded host: no check may depend on how long anything takes.
+env TMPDIR="$W" PARALLEL_SLOW_START=7 sh "$T/parallel_test.sh" >"$W/workers-slow.out" 2>&1
+rc=$?
+expect_rc "the same checks with the workers started late" $rc 0
+[ $rc -eq 0 ] || tail -5 "$W/workers-slow.out"
 
 # ---- source mutants: a wrong core must make a test fail ----------------------
 # The test and fixture units participate in dependency tracking too.

@@ -26,7 +26,10 @@ fi
 W=$(mktemp -d "${TMPDIR:?set TMPDIR}/parallel.XXXXXXXX") || exit 1
 trap_parts
 MUTANT_JOBS=2
-mutant_deadline=1
+loop_deadline=1
+# the longest an event is waited for: a fixture that stays alive and never reaches it is a failure,
+# not an endless wait (seconds)
+event_wait_limit=600
 T=$W/tests
 L=$W/lib
 mkdir "$L" "$T" || exit 1
@@ -50,35 +53,45 @@ python3 -I "$objects" prepare "$W/fault" "$MUTANT_JOBS" $(mutant_flags "$L") -- 
 ok() { PASS=$((PASS + 1)); echo "ok $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1"; }
 broken_build() { prepare broken -include "$W/absent.h"; }
-ready_attempts=500
 ready_interval=.01
-blocked_delay=2
+# A host so loaded that a worker starts late: the workers that others wait for
+# sleep this long (seconds) before their first step.  The checks must not depend
+# on it; PARALLEL_SLOW_START=7 runs them that way.
+slow_start=${PARALLEL_SLOW_START:-0}
+slow_host() { sleep "$slow_start"; }
+# await_file FILE [DONEFILE [PID]]: wait for the event, not for a time: FILE
+# exists, or the one that makes it is finished (DONEFILE exists, PID is gone).
 await_file()
 {
-	local attempts=$ready_attempts
-	while [ ! -f "$1" ] && [ "$attempts" -gt 0 ]; do
+	_aw_end=$(( $(date +%s) + event_wait_limit ))
+	while [ ! -f "$1" ]; do
+		[ -n "${2-}" ] && [ -f "$2" ] && break
+		[ -n "${3-}" ] && ! kill -0 "$3" 2>/dev/null && break
+		[ "$(date +%s)" -lt "$_aw_end" ] || break
 		sleep "$ready_interval"
-		attempts=$((attempts - 1))
 	done
 	[ -f "$1" ]
 }
 
 blocked()
 {
+	slow_host
 	PASS=1
 	printf '%s %s\n' "$PASS" "$FAIL" >"$W/blocked.count.new"
 	mv "$W/blocked.count.new" "$W/blocked.count"
-	sleep "$blocked_delay"
+	# Held until the killer has seen the count: the worker never ends alone.
+	sleep "$long_worker_delay"
 }
 
 lost_worker()
 {
 	part blocked
-	await_file "$W/blocked.count" && kill -KILL -- "-$!"
+	await_file "$W/blocked.count" "" "$!" && kill -KILL -- "-$!"
 }
 
 orphaned()
 {
+	slow_host
 	sleep "$long_worker_delay" &
 	printf '%s\n' "$!" >"$W/orphan.pid.new"
 	mv "$W/orphan.pid.new" "$W/orphan.pid"
@@ -89,18 +102,19 @@ orphaned()
 worker_alone()
 {
 	part orphaned
-	await_file "$W/orphan.pid" && kill -KILL "$!"
+	await_file "$W/orphan.pid" "" "$!" && kill -KILL "$!"
 }
 
 first_worker()
 {
 	touch "$W/first.ready"
-	await_file "$W/second.ready" && ok 'first result'
+	await_file "$W/second.ready" "$W/second_worker.count" && ok 'first result'
 }
 
 second_worker()
 {
-	await_file "$W/first.ready" || return
+	slow_host
+	await_file "$W/first.ready" "$W/first_worker.count" || return
 	touch "$W/second.ready"
 	ok 'second result'
 	bad 'second worker check'
@@ -136,7 +150,15 @@ check 0 'ok mutant killed: included' mutant included offset.c 's/OFFSET 0/OFFSET
 check 0 'ok mutant killed: header' mutant header value.h 's/VALUE 0/VALUE 1/' tiny_test
 check 1 'FAIL mutant SURVIVED: survivor' mutant survivor unit.c 's/+ OFFSET/+ OFFSET + 0/' tiny_test
 check 1 'FAIL mutant syntax: does not compile' mutant syntax unit.c 's/return/invalid/' tiny_test
-check 1 'FAIL mutant loop: timed out' mutant loop unit.c 's/return/for (;;) {} return/' tiny_test
+# Only a mutant that never ends needs a deadline: it is the one that is killed
+# by it.  The others end by themselves, however loaded the host is.
+loop_mutant() {
+	saved_deadline=${mutant_deadline-}
+	mutant_deadline=$loop_deadline
+	mutant loop unit.c 's/return/for (;;) {} return/' tiny_test
+	mutant_deadline=$saved_deadline
+}
+check 1 'FAIL mutant loop: timed out' loop_mutant
 check 1 'FAIL broken library build' broken_build
 killed_status=137
 check 1 "FAIL blocked: no result (rc=$killed_status)" lost_worker
@@ -162,16 +184,15 @@ import subprocess
 import sys
 import time
 
-READY_TIMEOUT = 5
 POLL_INTERVAL = .01
 INTERRUPTED_STATUS = 1
 
 
-def worker_group(pid_file):
-    deadline = time.monotonic() + READY_TIMEOUT
+def worker_group(pid_file, parent):
+    # Wait for the event: the child's pid is written, or the parent is gone.
     while not pid_file.exists():
-        if time.monotonic() >= deadline:
-            raise AssertionError("the worker did not start its child")
+        if parent.poll() is not None:
+            raise AssertionError("the parent ended before its worker started a child")
         time.sleep(POLL_INTERVAL)
     child = int(pid_file.read_text())
     group = os.getpgid(child)
@@ -180,15 +201,24 @@ def worker_group(pid_file):
     return group
 
 
+def restore_signal_defaults():
+    for name in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(name, signal.SIG_DFL)
+
+
 def check_signal(sig):
     scratch = Path(sys.argv[2]) / sig.name
     scratch.mkdir()
-    parent = subprocess.Popen(["sh", sys.argv[1], "signal-fixture", scratch])
+    # The fixture must get the signals with their default action: a test started
+    # in the background (nohup, a job of another shell) has INT and HUP ignored,
+    # and a shell cannot take back a signal that was ignored when it started.
+    parent = subprocess.Popen(["sh", sys.argv[1], "signal-fixture", scratch],
+                              preexec_fn=restore_signal_defaults)
     group = None
     try:
-        group = worker_group(scratch / "child.pid")
+        group = worker_group(scratch / "child.pid", parent)
         parent.send_signal(sig)
-        status = parent.wait(timeout=READY_TIMEOUT)
+        status = parent.wait()
         if status != INTERRUPTED_STATUS:
             raise AssertionError(f"parent exited with rc={status}")
         try:
@@ -211,7 +241,7 @@ def check_signal(sig):
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     try:
         check_signal(sig)
-    except (AssertionError, OSError, subprocess.TimeoutExpired) as exc:
+    except (AssertionError, OSError) as exc:
         sys.exit(f"FAIL {sig.name} cleanup: {exc}")
     print(f"ok   {sig.name} removes the worker group and scratch directory", flush=True)
 SIGNALS
