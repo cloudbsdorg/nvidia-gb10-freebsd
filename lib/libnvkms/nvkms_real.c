@@ -216,7 +216,7 @@ real_alloc_device(nvkms_backend *be, const nvkms_gpu_entry *gpu,
 	}
 	rc = nvkms_query_device(r, gpu->rm_device_instance, dev, err, errlen);
 	if (rc != NVKMS_OK) {
-		nvkms_query_free(r, dev);
+		(void)nvkms_query_free(r, dev);
 		free(dev);
 		return (rc);
 	}
@@ -224,13 +224,15 @@ real_alloc_device(nvkms_backend *be, const nvkms_gpu_entry *gpu,
 	return (NVKMS_OK);
 }
 
-static void
+static int
 real_free_device(nvkms_backend *be, nvkms_device *dev)
 {
 	struct nvkms_real *r = (struct nvkms_real *)be;
+	int rc;
 
-	nvkms_query_free(r, dev);
+	rc = nvkms_query_free(r, dev);
 	free(dev);
+	return (rc);
 }
 
 const nvkms_backend_ops nvkms_real_ops = {

@@ -95,16 +95,20 @@ The exact names are
 .Dq alloc ,
 .Dq disp ,
 .Dq connector ,
-.Dq dpy
+.Dq dpy ,
+.Dq modes
 and
-.Dq modes .
+.Dq free
+(the driver refuses to release the device handle).
 .El
 .Sh EXIT STATUS
 .Bl -tag -width indent
 .It 0
 The inventory succeeded, including an empty inventory.
 .It 1
-Backend selection, backend opening, or one or more GPU queries failed.
+Backend selection, backend opening, one or more GPU queries, or the release of
+a device handle failed.
+A refused release is named on standard error; the listing is still written whole.
 An invalid
 .Ev NVKMS_BACKEND
 value is a backend selection failure.

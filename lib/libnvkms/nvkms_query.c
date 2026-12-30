@@ -400,11 +400,14 @@ nvkms_query_device(struct nvkms_real *r, uint32_t rm_device_instance,
 	return (NVKMS_OK);
 }
 
-void
+/* Release what was read and the driver's handle.  NVKMS_E_IO when the driver refused the handle: the
+ * memory is released all the same. */
+int
 nvkms_query_free(struct nvkms_real *r, nvkms_device *dev)
 {
 	struct NvKmsFreeDeviceParams p;
 	unsigned d, c;
+	int rc = NVKMS_OK;
 
 	for (d = dev->ndisp; d > 0; d--) {
 		nvkms_disp *disp = &dev->disp[d - 1];
@@ -420,7 +423,9 @@ nvkms_query_free(struct nvkms_real *r, nvkms_device *dev)
 	if (dev->handle != 0) {
 		memset(&p, 0, sizeof(p));
 		p.request.deviceHandle = dev->handle;
-		(void)nvkms_ioctl(r->fd, NVKMS_IOCTL_FREE_DEVICE, &p, sizeof(p));
+		if (nvkms_ioctl(r->fd, NVKMS_IOCTL_FREE_DEVICE, &p, sizeof(p)) != 0)
+			rc = NVKMS_E_IO;
 		dev->handle = 0;
 	}
+	return (rc);
 }

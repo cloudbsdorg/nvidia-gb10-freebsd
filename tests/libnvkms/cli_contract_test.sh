@@ -78,4 +78,13 @@ check 'partial text retains the successful GPU display' grep -q 'fake gpu 1' "$s
 "$cli" --backend fake >"$scratch/connector-text"
 check 'first DisplayPort connector has an index' grep -q 'connector 0: DisplayPort' "$scratch/connector-text"
 check 'second DisplayPort connector has an index' grep -q 'connector 1: DisplayPort' "$scratch/connector-text"
+rc=0
+NVKMS_FAKE_FAIL=free "$cli" --backend fake >"$scratch/free-text" 2>"$scratch/free-err" || rc=$?
+check 'a refused release of the device handle is a failure of the run' test "$rc" -eq 1
+check 'the refused release is named on standard error' grep -q 'did not release the device handle' "$scratch/free-err"
+check 'what was read is still listed when the release is refused' grep -q 'fake gpu 1' "$scratch/free-text"
+rc=0
+NVKMS_FAKE_FAIL=free "$cli" --backend fake --json >"$scratch/free-json" 2>/dev/null || rc=$?
+check 'a refused release keeps the JSON document whole and fails the run' python3 -I -c 'import json, sys; json.load(open(sys.argv[1]))' "$scratch/free-json"
+check 'the JSON run with a refused release exits 1' test "$rc" -eq 1
 exit "$fail"

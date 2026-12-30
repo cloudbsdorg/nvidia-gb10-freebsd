@@ -70,8 +70,8 @@ The library sends no modeset, no ownership request, no surface request and
 no event request.
 It allocates a display device, asks the driver which disps, connectors,
 heads, EDIDs and modes there are, and releases the device.
-The only write it makes is the allocation itself, which is a handle, not a
-change to the display.
+The only writes it makes are the allocation of that handle and its release,
+which are not a change to the display.
 .Sh BACKENDS
 The backend is a provider in a registry.
 The

@@ -36,6 +36,7 @@ static const char *const fail_names[] = {
 	NVKMS_FAKE_FAIL_CONNECTOR,
 	NVKMS_FAKE_FAIL_DPY,
 	NVKMS_FAKE_FAIL_MODES,
+	NVKMS_FAKE_FAIL_FREE,
 };
 
 void
@@ -348,11 +349,13 @@ fake_alloc_device(nvkms_backend *be, const nvkms_gpu_entry *gpu,
 	return (NVKMS_OK);
 }
 
-static void
+static int
 fake_free_device(nvkms_backend *be, nvkms_device *dev)
 {
 	(void)be;
 	fake_free_partial(dev);
+	/* the driver that refuses the release: the object is gone all the same */
+	return (failed(NVKMS_FAKE_FAIL_FREE) ? NVKMS_E_IO : NVKMS_OK);
 }
 
 const nvkms_backend_ops nvkms_fake_ops = {

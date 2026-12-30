@@ -300,8 +300,7 @@ nvkms_device_free(nvkms_device *dev)
 {
 	if (dev == NULL)
 		return (NVKMS_E_INVAL);
-	dev->ctx->ops->free_device(dev->ctx->be, dev);
-	return (NVKMS_OK);
+	return (dev->ctx->ops->free_device(dev->ctx->be, dev));
 }
 
 unsigned

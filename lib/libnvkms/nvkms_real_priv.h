@@ -28,6 +28,6 @@ struct nvkms_real {
 /* The NVKMS requests (nvkms_query.c): read the display of a GPU. */
 int	nvkms_query_device(struct nvkms_real *r, uint32_t rm_device_instance,
 	    nvkms_device *dev, char *err, size_t errlen);
-void	nvkms_query_free(struct nvkms_real *r, nvkms_device *dev);
+int	nvkms_query_free(struct nvkms_real *r, nvkms_device *dev);
 
 #endif /* _NVKMS_REAL_PRIV_H_ */

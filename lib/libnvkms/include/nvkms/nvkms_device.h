@@ -78,7 +78,8 @@ int		nvkms_gpu_get(const nvkms_ctx *ctx, unsigned index,
  *
  * On failure *devp is NULL and err (if not NULL) holds a one-line
  * message.  nvkms_device_free() releases the device and everything read
- * from it, in the reverse order.
+ * from it, in the reverse order; it returns NVKMS_E_IO when the driver refused
+ * to release its handle (the device object is gone all the same).
  */
 int		nvkms_device_alloc(nvkms_ctx *ctx, unsigned gpu_index,
 		    nvkms_device **devp, char *err, size_t errlen);

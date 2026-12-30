@@ -75,6 +75,7 @@ extern const char *const nvkms_fake_driver_version;
 #define NVKMS_FAKE_FAIL_CONNECTOR	"connector"
 #define NVKMS_FAKE_FAIL_DPY		"dpy"
 #define NVKMS_FAKE_FAIL_MODES		"modes"
+#define NVKMS_FAKE_FAIL_FREE		"free"
 
 /* The names of the faults, for the message about an unknown one. */
 void	nvkms_fake_fail_names(char *buf, size_t len);

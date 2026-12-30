@@ -204,6 +204,10 @@ respectively.
 .Pp
 .Fn nvkms_device_free
 releases the device and everything read from it, in the reverse order.
+It returns
+.Dv NVKMS_E_IO
+when the driver refused to release its handle;
+the device object is gone all the same.
 .Pp
 The version of the driver is a string and its integer parts:
 .Fn nvkms_driver_version

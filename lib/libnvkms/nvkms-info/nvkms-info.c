@@ -273,8 +273,13 @@ run_inventory(nvkms_ctx *ctx, bool json)
 			json_gpu(g, identified, dev, disps, count, error);
 		else
 			text_gpu(g, identified, disps, count, error);
-		if (dev != NULL)
-			(void)nvkms_device_free(dev);
+		/* A refused release is a failure of the run (what was read is
+		 * still valid, and was printed above). */
+		if (dev != NULL && nvkms_device_free(dev) != NVKMS_OK) {
+			status = NVKMS_INFO_EXIT_FAILURE;
+			fprintf(stderr, "nvkms-info: GPU %u: the driver did not "
+			    "release the device handle\n", g);
+		}
 	}
 	if (json)
 		nvkms_json_end(stdout);

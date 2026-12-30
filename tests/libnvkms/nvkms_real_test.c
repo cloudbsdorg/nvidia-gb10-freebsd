@@ -54,7 +54,7 @@ static const struct {
 };
 static nvrm_ctx mock_rm;
 static bool enumerate_gpus, missing_instance, invalid_instance;
-static bool top_instance;
+static bool top_instance, free_refused;
 static unsigned alloc_calls, free_calls;
 static uint32_t requested_instance;
 
@@ -159,6 +159,10 @@ __wrap_ioctl(int fd, unsigned long request, ...)
 	}
 	case NVKMS_IOCTL_FREE_DEVICE:
 		free_calls++;
+		if (free_refused) {
+			errno = EIO;
+			return (-1);
+		}
 		return (0);
 	default:
 		abort();
@@ -304,6 +308,34 @@ check_instance_allocation(const nvkms_open_opts *opts)
 			assert(nvkms_device_free(dev) == NVKMS_OK);
 			assert(free_calls == 1);
 		}
+	}
+	nvkms_close(ctx);
+	return (failures);
+}
+
+/* The driver refuses to release the device: the caller is told, and the object it held is gone either way. */
+static unsigned
+check_free_refused(const nvkms_open_opts *opts)
+{
+	nvkms_ctx *ctx;
+	nvkms_device *dev = NULL;
+	char err[128];
+	unsigned failures = 0;
+	int rc;
+
+	assert(nvkms_open(&ctx, opts, err, sizeof(err)) == NVKMS_OK);
+	assert(nvkms_device_alloc(ctx, OTHER_GPU_INDEX, &dev, err, sizeof(err)) ==
+	    NVKMS_OK);
+	free_calls = 0;
+	free_refused = true;
+	rc = nvkms_device_free(dev);
+	free_refused = false;
+	if (rc != NVKMS_E_IO || free_calls != 1) {
+		printf("FAIL a refused FREE_DEVICE must be reported as NVKMS_E_IO (got %d after %u calls)\n",
+		    rc, free_calls);
+		failures++;
+	} else {
+		puts("ok a refused FREE_DEVICE is reported as NVKMS_E_IO");
 	}
 	nvkms_close(ctx);
 	return (failures);
@@ -490,6 +522,7 @@ main(void)
 	top_instance = true;
 	failures += check_top_instance(&opts);
 	top_instance = false;
+	failures += check_free_refused(&opts);
 	missing_instance = true;
 	failures += check_instance_refusal(&opts, "RM device instance unavailable");
 	missing_instance = false;

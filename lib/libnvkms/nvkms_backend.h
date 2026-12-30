@@ -92,7 +92,9 @@ typedef struct nvkms_backend_ops {
 	/* The display device of a GPU, with everything read from it. */
 	int		(*alloc_device)(nvkms_backend *be, const nvkms_gpu_entry *gpu,
 		    nvkms_device **devp, char *err, size_t errlen);
-	void		(*free_device)(nvkms_backend *be, nvkms_device *dev);
+	/* NVKMS_OK, or NVKMS_E_IO when the driver refused to release the device: the object
+	 * of the caller is gone either way. */
+	int		(*free_device)(nvkms_backend *be, nvkms_device *dev);
 } nvkms_backend_ops;
 
 const nvkms_backend_ops *nvkms_backend_select(const char *name);
