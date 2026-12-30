@@ -56,13 +56,94 @@ SHARED_NULL = re.compile(r"cvta\.to\.shared\.u64\s+(%\w+), (%\w+);", re.ASCII)
 NO_SHARED_ADDRESS = "0xffffffffffffffff"
 
 
-def use_is_null_test(text, register, statement):
-    """Is the use of the register in this statement an equality test against the address of a named variable?"""
+def occurrences(text, register):
+    return [m.start() for m in re.finditer(rf"{re.escape(register)}(?![\w])", text, re.ASCII)]
+
+
+def statements(text):
+    """The statements of a function, without labels, comments and predicates, with their offsets."""
+    for match in re.finditer(r"[^;{}]*;", text):
+        lines = [line for line in match[0].splitlines() if line.strip() and not line.strip().startswith("//")]
+        lines = [re.sub(r"^\s*(?:\$\w+:\s*)?(?:@!?%\w+\s+)?", "", line.split("//")[0]) for line in lines]
+        if lines:
+            yield match.start(), lines[-1].strip()
+
+
+EQUALITY_TEST = re.compile(r"setp\.(?:eq|ne)\.b64")
+COPY_OR_ADD = re.compile(r"add\.[su]64|mov\.b64")
+SHARED_ACCESS = re.compile(r"(?:ld|st)\.shared\.[\w.]+")
+
+
+def names_of(text):
+    return re.findall(r"%\w+", text, re.ASCII)
+
+
+def destination(operands):
+    """The register an instruction defines: its first operand, when that is a register."""
+    names = names_of(operands)
+    return names[0] if names and operands.lstrip().startswith(names[0]) else None
+
+
+def shared_access_confined(operands, tainted):
+    """A shared load or store may hold the address only as the address operand, never as a value or a result."""
+    outside = re.sub(r"\[[^\]]*\]", "", operands)
+    return not tainted.intersection(names_of(outside))
+
+
+def follow_use(opcode, operands, tainted, before_load):
+    """Is one statement that touches a tainted register a use that keeps the address in shared space?  Returns None when it does
+    not, else the register the statement taints (or an empty string)."""
+    if EQUALITY_TEST.fullmatch(opcode):
+        return None if before_load else ""
+    if COPY_OR_ADD.fullmatch(opcode):
+        return destination(operands) or ""
+    if SHARED_ACCESS.fullmatch(opcode):
+        return "" if shared_access_confined(operands, tainted) else None
+    return None
+
+
+def taint_pass(text, load, register, tainted):
+    """One pass over the statements: grow the set of registers that hold the address; None when a use escapes."""
+    own = " ".join(load[0].rstrip(";").split())
+    grown = False
+    for offset, statement in statements(text):
+        if " ".join(statement.rstrip(";").split()) == own or not tainted.intersection(names_of(statement)):
+            continue
+        opcode, _, operands = statement.partition(" ")
+        if destination(operands) == register:
+            return None
+        target = follow_use(opcode, operands, tainted, offset < load.start())
+        if target is None:
+            return None
+        if target and target not in tainted:
+            tainted.add(target)
+            grown = True
+    return grown
+
+
+def address_confined(text, load):
+    """The register of the load `mov.b64 %a, <variable>;` holds an address that stays in shared space: it is defined only by that load,
+    and what it feeds is an equality test, a copy or an addition (whose result is judged the same way), or the address operand of a
+    `.shared` load or store.  Stored as a value, passed on, converted or used by a generic access, it is not confined."""
+    register = re.match(r"mov\.b64\s+(%\w+)", " ".join(load[0].split()))[1]
+    tainted = {register}
+    grown = True
+    while grown:
+        grown = taint_pass(text, load, register, tainted)
+        if grown is None:
+            return False
+    return True
+
+
+def use_is_null_test(text, register, statement, at):
+    """Is the use of the register in this statement (at the offset at) an equality test against the address of a named variable, loaded
+    once and before the test, that stays in shared space?"""
     test = re.fullmatch(r"setp\.(?:eq|ne)\.b64\s+%\w+, (%\w+), (%\w+)", statement.strip(), re.ASCII)
     if not test or register not in test.groups():
         return False
     other = test[2] if test[1] == register else test[1]
-    return len(re.findall(rf"\bmov\.b64\s+{re.escape(other)}(?![\w]), [A-Za-z_$][\w$]*;", text, re.ASCII)) == 1
+    loads = list(re.finditer(rf"\bmov\.b64\s+{re.escape(other)}(?![\w]), [A-Za-z_$][\w$]*;", text, re.ASCII))
+    return len(loads) == 1 and loads[0].start() < at and address_confined(text, loads[0])
 
 
 def null_tests(text):
@@ -71,14 +152,16 @@ def null_tests(text):
     text is taken a function at a time."""
     def convert(body, match):
         dest, source = match.groups()
-        if len(re.findall(rf"\bmov\.b64\s+{re.escape(source)}(?![\w]), 0;", body, re.ASCII)) != 1:
+        zeros = list(re.finditer(rf"\bmov\.b64\s+{re.escape(source)}(?![\w]), 0;", body, re.ASCII))
+        # the null register is named twice: by its one definition, before the conversion, and by the conversion
+        if len(zeros) != 1 or len(occurrences(body, source)) != 2 or zeros[0].start() > match.start():
             return match[0]
-        for use in re.finditer(rf"{re.escape(dest)}(?![\w])", body, re.ASCII):
-            if use.start() == match.start(1):
+        for use in occurrences(body, dest):
+            if use == match.start(1):
                 continue
-            start = body.rfind(";", 0, use.start()) + 1
-            end = body.find(";", use.end())
-            if not use_is_null_test(body, dest, body[start:end].strip().splitlines()[-1].strip()):
+            start = body.rfind(";", 0, use) + 1
+            end = body.find(";", use)
+            if not use_is_null_test(body, dest, body[start:end].strip().splitlines()[-1].strip(), use):
                 return match[0]
         return f"mov.b64 {dest}, {NO_SHARED_ADDRESS};"
 

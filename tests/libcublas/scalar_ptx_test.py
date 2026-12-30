@@ -47,6 +47,26 @@ class Lowering(unittest.TestCase):
         # four kernels with the same register names: each is judged by its own text
         self.assertEqual(scalarize(self.SHARED_NULL_TEST * 4).count("0xffffffffffffffff"), 4)
 
+    def test_one_address_register_serves_several_null_tests(self):
+        # the shape clang 23 writes in cublas_matinv.cu: the address of the array is loaded once and tested six times, each time
+        # against a null that has been converted again
+        text = (".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+                "\tmov.b64 %rd132, _ZZ1kvE6pivots;\n\tsetp.ne.b64 %p8, %rd132, %rd131;\n"
+                "\tmov.b64 %rd516, 0;\n\tcvta.to.shared.u64 %rd517, %rd516;\n\tsetp.eq.b64 %p145, %rd132, %rd517;\n\tret;\n}\n")
+        out = scalarize(text)
+        self.assertEqual(out.count("0xffffffffffffffff"), 2)
+        self.assertNotIn("cvta", out)
+
+    def test_address_may_index_shared_memory(self):
+        # the array is also read and written through its address in shared space: no escape
+        text = (".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+                "\tmov.b64 %rd132, _ZZ1kvE6pivots;\n\tsetp.ne.b64 %p8, %rd132, %rd131;\n"
+                "\tadd.s64 %rd861, %rd132, 16;\n\tst.shared.b32 [%rd861+-16], %r271;\n\tld.shared.b32 %r2, [%rd861];\n"
+                "\tadd.s64 %rd861, %rd861, 32;\n\tret;\n}\n")
+        out = scalarize(text)
+        self.assertNotIn("cvta", out)
+        self.assertIn("st.shared.b32 [%rd861+-16]", out)
+
     def test_shared_address_escape_is_refused(self):
         refused = {
             "a shared address made generic and stored":
@@ -69,6 +89,27 @@ class Lowering(unittest.TestCase):
             "a harmless kernel does not clear the next one":
                 self.SHARED_NULL_TEST + ".visible .entry m()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
                 "\tst.global.b64 [%rd4], %rd131;\n}\n",
+            "the address register also stored":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n\tmov.b64 %rd132, _ZZ1kvE6tile;\n"
+                "\tsetp.ne.b64 %p8, %rd132, %rd131;\n\tst.global.b64 [%rd4], %rd132;\n\tret;\n}\n",
+            "the address register defined again before the test":
+                ".visible .entry k()\n{\n\tmov.b64 %rd132, 0xffffffffffffffff;\n\tmov.b64 %rd130, 0;\n"
+                "\tcvta.to.shared.u64 %rd131, %rd130;\n\tsetp.eq.b64 %p8, %rd132, %rd131;\n\tmov.b64 %rd132, _ZZ1kvE6tile;\n\tret;\n}\n",
+            "the address register defined after the test":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n"
+                "\tsetp.eq.b64 %p8, %rd132, %rd131;\n\tmov.b64 %rd132, _ZZ1kvE6tile;\n\tret;\n}\n",
+            "the null defined again":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n\tmov.b64 %rd130, %rd9;\n"
+                "\tmov.b64 %rd132, _ZZ1kvE6tile;\n\tsetp.ne.b64 %p8, %rd132, %rd131;\n\tret;\n}\n",
+            "a derived shared address stored":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n\tmov.b64 %rd132, _ZZ1kvE6tile;\n"
+                "\tsetp.ne.b64 %p8, %rd132, %rd131;\n\tadd.s64 %rd9, %rd132, 16;\n\tst.global.b64 [%rd4], %rd9;\n\tret;\n}\n",
+            "a derived shared address used by a generic access":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n\tmov.b64 %rd132, _ZZ1kvE6tile;\n"
+                "\tsetp.ne.b64 %p8, %rd132, %rd131;\n\tadd.s64 %rd9, %rd132, 16;\n\tld.b32 %r1, [%rd9];\n\tret;\n}\n",
+            "a derived shared address stored as the value of a shared store":
+                ".visible .entry k()\n{\n\tmov.b64 %rd130, 0;\n\tcvta.to.shared.u64 %rd131, %rd130;\n\tmov.b64 %rd132, _ZZ1kvE6tile;\n"
+                "\tsetp.ne.b64 %p8, %rd132, %rd131;\n\tst.shared.b64 [%rd3], %rd132;\n\tret;\n}\n",
             "a local address": ".visible .entry k()\n{\n\tcvta.to.local.u64 %rd1, %rd2;\n}\n",
         }
         for name, text in refused.items():
