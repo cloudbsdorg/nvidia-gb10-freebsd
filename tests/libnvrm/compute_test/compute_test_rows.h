@@ -68,7 +68,8 @@ check_qmd(const uint32_t *q, uint32_t cls, uint64_t code, uint64_t cb)
 		target_kib *= 2;
 	const uint64_t want[] = {
 	    hopper ? 0x40 : tu ? 0x22 : 0x30, 1, 7, 5, 3, 1024,
-	    3 /* 8 KiB */, wire_shared_max(cls), target_kib / 4 + 1,
+	    tu ? 9 /* 32 KiB, the least of Turing */ : 3 /* 8 KiB */,
+	    wire_shared_max(cls), target_kib / 4 + 1,
 	    8, 4, 2, LK_NUM_GPRS, code, 1,
 	    hopper ? cb >> 6 : cb, 3 /* 48 bytes in units of 16 */
 	};
@@ -235,11 +236,11 @@ test_compute_rows(void)
 	}
 	check_missing_row();
 	check_small_limit();
-	check_residency(TURING_COMPUTE_A, 32, 512, 8);
-	check_residency(AMPERE_COMPUTE_A, 64, 1024, 64);
+	check_residency(TURING_COMPUTE_A, 32, 512, 16);
+	check_residency(AMPERE_COMPUTE_A, 64, 1024, 50);
 	check_residency(AMPERE_COMPUTE_B, 48, 768, 8);
 	check_residency(ADA_COMPUTE_A, 48, 768, 8);
-	check_residency(HOPPER_COMPUTE_A, 64, 1024, 64);
+	check_residency(HOPPER_COMPUTE_A, 64, 1024, 50);
 	check_residency(CLASS_A, 64, 1024, 8);
 	check_residency(CLASS_B, 48, 768, 8);
 	check_windows(TURING_COMPUTE_A);

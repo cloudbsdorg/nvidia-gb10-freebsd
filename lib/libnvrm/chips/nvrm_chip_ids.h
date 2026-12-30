@@ -55,30 +55,37 @@
  * blocks it holds, the shared memory a work group may use and the sizes a
  * multiprocessor may be given (CUDA C++ Programming Guide, "Technical
  * Specifications per Compute Capability").  The name says the shared memory
- * a work group may use. Warp counts follow the MIT Mesa PTX chip
- * tables (compiler/ptx/chips/sm*x.c) when RM has no value.
+ * a work group may use.  The sizes a multiprocessor may be given are the
+ * capacities the guide names for the column; the public list holds
+ * NVRM_MAX_SMEM of them, so the 196 KiB of 9.0 and 10.0 is left out (a
+ * request between two entries is rounded up to the next one: a legal size,
+ * not the smallest).  The numbers are the columns of the CUDA
+ * Programming Guide tables of the compute capabilities (tests/libnvrm/
+ * sm_limits_test.c holds them and proves each family against them); RM's own
+ * value wins when it reports one.
  */
-#define SM_LIMITS_99K(warps) \
+#define SM_LIMITS_99K(warps, blocks) \
 	.max_warps_per_mp = (warps), \
-	.max_blocks_per_mp = 24,	/* literal: blocks per multiprocessor */ \
+	.max_blocks_per_mp = (blocks), \
 	.max_smem_per_wg = KiB(99), \
 	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64), KiB(100) }
 #define SM_LIMITS_163K \
 	.max_warps_per_mp = 64, \
 	.max_blocks_per_mp = 32,	/* literal: blocks per multiprocessor */ \
 	.max_smem_per_wg = KiB(163), \
-	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64), KiB(128), KiB(164) }
+	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64), KiB(100), \
+	    KiB(132), KiB(164) }
 #define SM_LIMITS_227K \
 	.max_warps_per_mp = 64, \
 	.max_blocks_per_mp = 32,	/* literal: blocks per multiprocessor */ \
 	.max_smem_per_wg = KiB(227), \
 	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64), KiB(100), \
-	    KiB(128), KiB(228) }
+	    KiB(132), KiB(164), KiB(228) }
 #define SM_LIMITS_64K \
 	.max_warps_per_mp = 32, \
-	.max_blocks_per_mp = 32,	/* literal: blocks per multiprocessor */ \
+	.max_blocks_per_mp = 16,	/* literal: blocks per multiprocessor */ \
 	.max_smem_per_wg = KiB(64), \
-	.sm_smem_sizes = { KiB(8), KiB(16), KiB(32), KiB(64) }
+	.sm_smem_sizes = { KiB(32), KiB(64) }
 
 /* The page sizes of a family: up to the 2 MiB big page, or up to 512 MiB. */
 #define PAGE_SIZES_TO_2M	{ KiB(4), KiB(64), MiB(2) }

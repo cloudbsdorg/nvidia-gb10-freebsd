@@ -103,9 +103,9 @@ test_model_engine(void)
 	CHECK_EQ(i->cls_vdec.value, 0xCDB0);
 	CHECK_EQ(i->cls_eng2d.value, 0x902D);
 	CHECK_EQ(i->max_warps_per_mp.value, 64);
-	CHECK_EQ(i->max_blocks_per_mp.value, 24);
-	CHECK_EQ(i->max_smem_per_wg.value, 99ULL << 10);
-	CHECK_EQ(i->sm_smem_sizes.count, 5);
+	CHECK_EQ(i->max_blocks_per_mp.value, 32);
+	CHECK_EQ(i->max_smem_per_wg.value, 227ULL << 10);
+	CHECK_EQ(i->sm_smem_sizes.count, 8);
 	nvrm_close(ctx);
 
 	/* the sparse GPU: the zcull information, the cache line and the names

@@ -311,10 +311,11 @@ test_qmd_occupancy(void)
 		{ 2560, 128, 0, 0, 17, "defaults: 64 warps" },
 		{ 2560, 128, 48, 24, 9, "48 warps override" },
 		{ 2560, 128, 64, 24, 17, "64 warps (GB100)" },
-		/* 1 warp, 1280 bytes: the 24 blocks of the default want 30 KiB
-		 * (code 9); 32 blocks want 40 KiB (code 17); 8 blocks want
+		/* 1 warp, 1280 bytes: the 32 blocks of the default want 40 KiB
+		 * (code 17); 24 blocks want 30 KiB (code 9); 8 blocks want
 		 * 10 KiB (16 KiB, code 5) */
-		{ 1280, 32, 0, 0, 9, "defaults: 24 blocks" },
+		{ 1280, 32, 0, 0, 17, "defaults: 32 blocks" },
+		{ 1280, 32, 64, 24, 9, "24 blocks" },
 		{ 1280, 32, 64, 32, 17, "32 blocks" },
 		{ 1280, 32, 64, 8, 5, "8 blocks" },
 		/* a block of 32 warps on an SM of 16: one block at least */

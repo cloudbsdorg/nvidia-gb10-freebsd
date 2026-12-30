@@ -295,7 +295,7 @@ expect_rc "compute_test (QMD against NAK's, kernel validation, compute context, 
 # headers (qmd_fields.tab); the table itself is proved against the headers
 # when QMD_HEADERS names a directory that holds them (the revision and the
 # files are named in the table)
-cc $CINC -Werror -I"$L/chips/shared" -o "$W/cov/qmd_fields_test" "$T/qmd_fields_test.c" @"$W/covered/objects" >"$W/cc-qmdf.log" 2>&1
+cc $CINC -Werror -I"$L/chips/shared" $coverage -o "$W/cov/qmd_fields_test" "$T/qmd_fields_test.c" @"$W/covered/objects" >"$W/cc-qmdf.log" 2>&1
 rc=$?
 expect_rc "qmd_fields_test compiles" $rc 0
 [ $rc -eq 0 ] || sed -n '1,20p' "$W/cc-qmdf.log"
@@ -317,6 +317,23 @@ else
 	NOT_RUN="$NOT_RUN qmd_fields_check"
 	printf 'skip qmd_fields_check: the class headers are not in %s (run scripts/fetch-qmd-headers.sh): the table is not tied to its source\n' "$QMD_DIR"
 fi
+# the limits of a multiprocessor of each family against the CUDA guide's tables
+cc $CINC -Werror $coverage -o "$W/cov/sm_limits_test" "$T/sm_limits_test.c" @"$W/covered/objects" >"$W/cc-smlim.log" 2>&1
+rc=$?
+expect_rc "sm_limits_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n '1,20p' "$W/cc-smlim.log"
+(cd "$W/cov" && ./sm_limits_test >"$W/sm_limits_test.out" 2>&1)
+rc=$?
+expect_rc "sm_limits_test (warps, blocks and shared memory of every family against the compute capability tables)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/sm_limits_test.out" | head -20
+cc $CINC -Werror $coverage -o "$W/cov/sm_limits_tuning_test" "$T/sm_limits_tuning_test.c" @"$W/covered/objects" >"$W/cc-smlimt.log" 2>&1
+rc=$?
+expect_rc "sm_limits_tuning_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n '1,20p' "$W/cc-smlimt.log"
+(cd "$W/cov" && ./sm_limits_tuning_test >"$W/sm_limits_tuning_test.out" 2>&1)
+rc=$?
+expect_rc "sm_limits_tuning_test (the same limits against the tuning guides, a second document)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/sm_limits_tuning_test.out" | head -20
 # the managed session: the fake UVM transport (managed_test) and the native
 # transport against a scripted UVM node and RM (managed_rm_test)
 cc $CINC -Werror $coverage -Wl,--wrap=pthread_mutex_lock -o "$W/cov/managed_test" "$T/managed_test.c" @"$W/covered/objects" >"$W/cc-managed.log" 2>&1

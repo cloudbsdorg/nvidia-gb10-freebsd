@@ -29,7 +29,7 @@ static const nvrm_family ga10x_families[] = {
 		.cls_copy = AMPERE_DMA_COPY_B,
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_vdec = NVC7B0_VIDEO_DECODER,
-		SM_LIMITS_99K(48),
+		SM_LIMITS_99K(48, 16),
 		.page_sizes = PAGE_SIZES_TO_2M,
 	},
 	{
