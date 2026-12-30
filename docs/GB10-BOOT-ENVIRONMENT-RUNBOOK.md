@@ -206,8 +206,11 @@ selects `kernel.iommu` or `hw.iommu.dma=1` when the stage carries `gb10smmu.ko`.
 2. `dmesg | grep -i -E 'nvidia|gb10smmu|sbsa_wdt'`: the SMMU module programs the SMMU of the
    GPU, an `nvidia` unit attaches at `10de:2e12`, and `sbsa_wdt0` attaches (it is built into
    GENERIC now).
-3. Device nodes: `ls -l /dev/nvidiactl /dev/nvidia0 /dev/nvidia-modeset`
-   (the unit number is not fixed: find the GPU by `sysctl dev.nvidia.<unit>.pci_bus_id`).
+3. Device nodes: find the units of the GPU by its PCI id, never by a fixed number (it changes with
+   the slot and the load order): `pciconf -l | sed -n 's/^nvidia\([0-9][0-9]*\)@.*vendor=0x10de device=0x2e12.*/\1/p'`
+   prints one number per GPU of that id and nothing when the driver is not attached to one.
+   For each number `N`, `sysctl dev.nvidia.N.pci_bus_id` confirms the bus id and
+   `ls -l /dev/nvidiactl /dev/nvidiaN /dev/nvidia-modeset` shows its nodes.
 4. `nvrm-info --json` (the native enumeration): one GPU, `10de:2e12`, compute capability
    12.1, no video memory (unified), `versions.driver` equal to `hw.nvidia.version_*`.
 5. The native monitor `gpu-smi` (README, "gpu-smi") instead of Linux `nvidia-smi`.

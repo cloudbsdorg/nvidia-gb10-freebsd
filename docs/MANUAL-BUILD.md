@@ -75,6 +75,11 @@ sh scripts/build-shim.sh --module=nvidia-modeset-linux   # only to run Linux bin
 sh tests/kmod_symbols_test.sh
 ```
 
+To compile the OS layer without the final link, give the first pass the shell variable
+`GB10_SHIM_PASS=compile` (`GB10_SHIM_PASS=compile sh scripts/build-shim.sh`); the first link then
+still exits 3. `RMCORE_JOBS` (a positive integer of at most six digits) caps the parallel RM
+compilation of `build-rmcore.sh`.
+
 The first `build-shim.sh` pass has no rebuilt open RM core to link yet. On arm64 the
 tree still holds NVIDIA's prebuilt x86-64 `nv-kernel.o`, so the link must fail and the
 script must exit 3, ending with exactly this summary (`make rc 1` is make's status, not

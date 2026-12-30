@@ -186,9 +186,9 @@ without a layout error.
 .Pa mksdk.sh
 compiles
 .Pa libdevice.cu
-with the clang that builds the tree, then with every other compatible clang of the
-search (the base clang, the clang of the llvm21 to llvm23 ports) whose major
-it has no libdevice for yet, each by its own clang;
+with the clang that builds the tree, then with every other compatible clang
+of the search (the base clang, the clang of the llvm21 to llvm23 ports) whose
+major it has no libdevice for yet, each by its own clang;
 .Ev CUDA_NATIVE_LIBDEVICE_CLANGS
 names other clangs instead, and
 .Cm none
@@ -388,7 +388,8 @@ clang builds the host object.
 It leaves the launch calls
 .Pq Fn cudaLaunchKernel , Fn __cudaPushCallConfiguration , Fn __cudaPopCallConfiguration
 for the runtime library to provide.
-Without a host-only or device-only option, clang runs ptxas and fatbinary and can
+Without a host-only or device-only option, clang runs ptxas and fatbinary and
+can
 link the host program against the runtime in
 .Pa lib64 ,
 and a launch goes through
@@ -459,14 +460,16 @@ the versioned tool-version, tool-trace and runtime-trace JSON schemas
 .It Pa lib/cuda-native/mksdk.sh
 the assembler of the tree
 .It Pa tests/cuda_native_toolchain_test.sh
-the test: the tree, PTX for all four arches, full compiles, traces, link and run,
+the test: the tree, PTX for all four arches, full compiles, traces, link and
+run,
 registration IR, provenance and mutants
 .El
 .Sh EXIT STATUS
 .Pa mksdk.sh
 exits 0 when the tree is built, 2 when the arguments or
 .Ar outdir
-are refused, no clang 21 with the NVPTX target is found, and 1 when a step fails.
+are refused, no clang 21 with the NVPTX target is found, and 1 when a step
+fails.
 A failed run leaves no partial tree:
 .Ar outdir
 stays absent or empty, because the tree is built next to it and renamed

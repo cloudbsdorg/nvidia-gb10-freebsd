@@ -73,6 +73,7 @@ if [ -z "$(zfs list -H -o name -- "$WORK" 2> /dev/null | sed -n 1p)" ]; then
 	echo "skip check-be.sh copy-out dataset: no ZFS dataset holds $WORK (environment); its FAIL line is left out of the clone checks"
 fi
 T=$(mktemp -d "$WORK/tmp/nvnt-kit.XXXXXX") || exit 2
+[ "$ENV_FAIL_RE" = '^$^' ] || echo "check-be.sh copy-out dataset" >> "$T/skipped.rows"
 # the stubs find the run directories through this: the work root of the kit
 # runs.  It is in the environment, never in a generated source, so a path
 # with a space, a quote or a newline in it cannot become code.
@@ -158,7 +159,8 @@ if [ -n "$normal_default" ] &&
 else
 	no "the guide does not describe the return and base boot environments"
 fi
-skip() { echo "skip $1: $2 not set ($3)"; }
+# A row that is not run is said, and counted in the last line (a file: the call may be in a subshell).
+skip() { echo "skip $1: $2 not set ($3)"; echo "$1" >> "$T/skipped.rows"; }
 ok "G1 sentinels are first in PATH and the exported shutdown override is a non-setuid executable stub"
 expect() {	# expect <want status> <got status> <what>
 	if [ "$1" = "$2" ]; then ok "$3"; else no "$3 (exit $2, wanted $1)"; fi
@@ -1099,7 +1101,8 @@ mknvk() {	# mknvk <dir>: a build of FreeBSD ELF stand-ins and its hash list
 }
 mknvk "$nvkdir"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
-[ "$_ns" = 0 ] && [ "$(printf '%s\n' "$_nl" | grep -c .)" = 5 ] && ok "guard_nvk_stage: a build whose files equal their hashes passes and lists its files" || no "guard_nvk_stage: the good build gave $_ns: $_nl"
+_nvk_files=$(grep -c . "$nvkdir/SHA256.txt")
+[ "$_ns" = 0 ] && [ "$(printf '%s\n' "$_nl" | grep -c .)" = "$_nvk_files" ] && ok "guard_nvk_stage: a build whose files equal their hashes passes and lists its files" || no "guard_nvk_stage: the good build gave $_ns: $_nl"
 mknvk "$nvkdir"; printf 'x' >> "$nvkdir/bin/nvk-nvrm-compute"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'bin/nvk-nvrm-compute differs from the list' && ok "guard_nvk_stage: a file that differs from its hash fails and is named" || no "guard_nvk_stage: the changed file gave $_ns: $_nl"
@@ -1617,8 +1620,9 @@ EOF
 	mkclone "$T/clone-nvk/root"
 	( cd "$T" && env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-nvk/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990122 -m "$STAGE" -K "$T/nvkglob" > "$T/mb-nvk.out" 2>&1 )
 	expect 0 $? "make-be.sh -K builds the fake clone with a staged NVK build that has a file named *"
-	[ "$(grep -c '^native nvk/' "$T/mb-nvk.out")" = 5 ] && grep -q '^native nvk/\*: checked against' "$T/mb-nvk.out" && ok "make-be.sh -K: the five files of the list are checked, the one named * as itself" || no "make-be.sh -K: the checked files are: $(grep '^native nvk/' "$T/mb-nvk.out" | head -8 | tr '\n' ';')"
-	[ -f "$T/clone-nvk/root/boot/modules.nvnative-test/nvk/*" ] && [ "$(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f | wc -l | tr -d ' ')" = 6 ] && ok "make-be.sh -K: the clone holds the five files, the one named *, and the list" || no "make-be.sh -K: the clone holds $(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f 2> /dev/null | wc -l) files"
+	_nvk_listed=$(grep -c . "$T/nvkglob/SHA256.txt")
+	[ "$(grep -c '^native nvk/' "$T/mb-nvk.out")" = "$_nvk_listed" ] && grep -q '^native nvk/\*: checked against' "$T/mb-nvk.out" && ok "make-be.sh -K: the $_nvk_listed files of the list are checked, the one named * as itself" || no "make-be.sh -K: the checked files are: $(grep '^native nvk/' "$T/mb-nvk.out" | head -8 | tr '\n' ';')"
+	[ -f "$T/clone-nvk/root/boot/modules.nvnative-test/nvk/*" ] && [ "$(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f | wc -l | tr -d ' ')" = $((_nvk_listed + 1)) ] && ok "make-be.sh -K: the clone holds the $_nvk_listed files of the list (the one named * among them) and the list itself" || no "make-be.sh -K: the clone holds $(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f 2> /dev/null | wc -l) files"
 	# the modules of the kit are never blocked: the kit loads its own nvidia.ko and refuses every other one
 	mkdir -p "$T/blkmods"; : > "$T/blkmods/if_rtw89.ko"; : > "$T/blkmods/nvidia_linux.ko"
 	_lkm=$( ( PATH="$T/blkstub:$PATH"; export PATH; guard_linux_modules "$T/blkscr" "$T/blkmods" ) )
@@ -2382,8 +2386,8 @@ EOF
 	[ "$(guard_drv_load_sites "$KIT/nvidia_native_tools_testboot")" = clean ] && ok "guard_drv_load_sites: the real rc script is clean" || no "guard_drv_load_sites: the real rc script gives: $(guard_drv_load_sites "$KIT/nvidia_native_tools_testboot")"
 	printf 'foo()\n{\n\t:\n}\n' > "$T/sites.rc"
 	[ "$(guard_drv_load_sites "$T/sites.rc")" != clean ] && ok "guard_drv_load_sites: a script without the two rows is not clean" || no "guard_drv_load_sites: a script without the two rows is called clean"
-	MT76=${NVNT_MT76:-$HOME/gb10-work/mediatek/mt76-ko}
-	KSRC=${NVNT_KERNEL_TEST:-$HOME/gb10-handoff/GB10TEST/kernel}
+	MT76=${NVNT_MT76:-}
+	KSRC=${NVNT_KERNEL_TEST:-}
 	_bt=$T/btdir; rm -rf "$_bt"; mkdir -p "$_bt"
 	cp "$STAGE/nvidia.ko" "$_bt/ng_ubt.ko"; printf 'stand-in MT7925 Bluetooth firmware\n' > "$_bt/$GUARD_BT_FW_NAME"
 	bt_list() { ( cd "$1" && for _f in ng_ubt.ko "$GUARD_BT_FW_NAME"; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$_f")"; done ) > "$1/SHA256.txt"; }
@@ -2444,7 +2448,9 @@ PY
 		_cr=$1; shift
 		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_cr" -U -s "$SHAFILE" "$@"
 	}
-	if [ ! -f "$MT76/if_mt7925.ko" ] || [ ! -f "$MT76/mt76_core.ko" ] || [ ! -f "$KSRC/kernel" ] || [ ! -f "$KSRC/linuxkpi_wlan.ko" ]; then
+	if [ -z "$MT76" ] || [ -z "$KSRC" ]; then
+		skip wifi-staging "NVNT_MT76 or NVNT_KERNEL_TEST" "the directory of the mt76 modules and the one of the GB10TEST kernel set; the Wi-Fi staging and its driver row are not tested without them"
+	elif [ ! -f "$MT76/if_mt7925.ko" ] || [ ! -f "$MT76/mt76_core.ko" ] || [ ! -f "$KSRC/kernel" ] || [ ! -f "$KSRC/linuxkpi_wlan.ko" ]; then
 		no "the mt76 modules ($MT76) or the GB10TEST kernel set ($KSRC) are missing: the Wi-Fi staging cannot be tested; set NVNT_MT76 and NVNT_KERNEL_TEST"
 	else
 		# Bluetooth: the good stage is built and installed as bt/, and the module is blocked in devmatch
@@ -2920,6 +2926,8 @@ EOF
 		DP2=$(DRV_PRELOAD=if_mt7925; export DRV_PRELOAD; drvrun preload2); reap_stub_children
 		_pd2=$(rowf "$DP2/summary.json" wifi-mt7925 detail 2> /dev/null)
 		[ "$(st wifi-mt7925 "$DP2")" = fail ] && printf '%s' "$_pd2" | grep -q 'already loaded' && ! grep -Eq '^kld(un)?load .*(linuxkpi_wlan|mt76_core)' "$T/drv-calls" && ok "rc one-shot: a Wi-Fi module that is already loaded: no other module of the row is loaded or unloaded" || no "rc one-shot: the preloaded Wi-Fi module: wifi-mt7925 '$(st wifi-mt7925 "$DP2")': $_pd2"
+	elif [ -z "$MT76" ] || [ -z "$KSRC" ]; then
+		skip wifi-driver-row "NVNT_MT76 or NVNT_KERNEL_TEST" "the driver-row run needs the Wi-Fi fixture and the fixture kernel.test, built from them"
 	else
 		no "the driver-row run needs the Wi-Fi fixture ($T/wifidir) and the fixture kernel.test ($T/wkernel)"
 	fi
@@ -3786,5 +3794,6 @@ sh -c 'set -eu; . "$1"; BE_MADE=1; BE_DONE=1; BE=x; BECTL=false; SCRATCH=$2; MNT
 sh -c 'set -eu; . "$1"; BE_MADE=1; BE_DONE=1; BE=x; BECTL=false; SCRATCH=$2; MNTBASE=$2; MNT=$2/root; SR=$2/static-rows; trap cleanup EXIT; exit 7' sh "$_cl" "$T/cleanup-scratch2" > "$T/cleanup-run2.out" 2>&1; _clrc=$?
 [ "$_clrc" = 7 ] && ok "make-be.sh: the EXIT cleanup keeps a failing run's exit status" || no "make-be.sh cleanup: a run that exits 7 left rc=$_clrc"
 
-echo "native_tools_kit_test: $pass passed, $fail failed"
+_skipped=$({ wc -l < "$T/skipped.rows"; } 2> /dev/null | tr -d ' ')
+echo "native_tools_kit_test: $pass passed, $fail failed, ${_skipped:-0} skipped"
 [ "$fail" = 0 ]

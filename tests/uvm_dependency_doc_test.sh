@@ -285,7 +285,7 @@ if [ -r "$README" ] && [ -r "$AUDIT" ]; then
 		printf '%s\n' "$_problems" | sed 's/^/       /'
 	fi
 	# the declarations in the sources, when a uvm-bsd checkout is at hand
-	_src=${UVM_BSD_SRC:-${GB10_WORK:-$HOME/work/gb10}/nvidia-uvm-freebsd}
+	_src=${UVM_BSD_SRC:-$REPO/../nvidia-uvm-freebsd}
 	if [ -r "$_src/sys/uvm_main.c" ] && [ -r "$_src/sys/linux/uvm_linux.c" ]; then
 		src_deps "$_src" | sort > "$T/deps.src"
 		doc_deps "$AUDIT" | sort > "$T/deps.doc"
