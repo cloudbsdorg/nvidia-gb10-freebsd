@@ -94,7 +94,8 @@ libcuda_copy() {	# libcuda_copy TREE
 	mkdir -p "$1/../cuda-native/ptxas" &&
 	    cp "$SRC/lib/cuda-native/ptxas/ptx_lower.h" "$1/../cuda-native/ptxas/" &&
 	    cp "$SRC/lib/cuda-native/ptxas/ptx_lower.h" \
-	    "$SRC/lib/cuda-native/ptxas/ptx_lower_ops.h" "$1/" || exit 98
+	    "$SRC/lib/cuda-native/ptxas/ptx_lower_ops.h" \
+	    "$SRC/lib/cuda-native/ptxas/ptx_lower_mma.h" "$1/" || exit 98
 	# The headers of the cubin reader the sources include.
 	for _f in cncubin.h cnfatbin.h cnfatbin_wire.h cn_names.h; do
 		cp "$SRC/lib/cuda-native/fatbin/$_f" "$1" || {

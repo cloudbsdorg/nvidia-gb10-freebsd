@@ -23,327 +23,13 @@
 #include <string.h>
 
 #include "ptx_lower.h"
-
-#define PTX_WARP_SIZE 32
-#define QUAD 4
-/* Columns n and n + 1 of B start at lane 8 * (n / 2): two quads. */
-#define QUAD_PAIR_SHIFT 3
-#define ACCUMULATORS 4
-#define MAX_A_REGS 4
-#define MAX_B_REGS 2
-#define MAX_CHUNKS 4
-#define OPERAND_SIZE 256
-#define WORD_BITS 32
-#define HALF_BITS 16
-#define BYTE_BITS 8
-#define SINGLE_BIAS 127
-#define SINGLE_FRACTION 23
-#define SINGLE_INFINITY 0x7f800000u
-#define SINGLE_QUIET 0x00400000u
-/* bf16 is the high half of binary32; tf32 keeps the top 19 bits. */
-#define BF16_SHIFT HALF_BITS
-#define TF32_MASK 0xffffe000u
-#define UE8M0_NAN 0xffu
-/*
- * Figure 46 of the PTX ISA draws the M dimension upward, as figure 47 draws
- * N leftward: of the thread pair that thread-id-a selects, thread
- * 2 * thread-id-a + 1 holds the scales of rows 0 to 7 (groupID) and thread
- * 2 * thread-id-a those of rows 8 to 15.  Pending a device check on sm_121.
- */
-#define SCALE_A_FIRST_ROWS_THREAD 1
-#define SCALE_A_LAST_ROWS_THREAD 0
-/* kind::f8f6f4 bytes hold E2M1 in bits 2 to 5 (PTX ISA 9.7.16.5.14). */
-#define E2M1_BYTE_PADDING 2
-
-enum element { BF16, TF32, E4M3, E5M2, E3M2, E2M3, E2M1, UE8M0, UE4M3,
-    ELEMENTS };
-
-/* Small float formats: exponent and mantissa bits, bias, sign and the
- * first magnitude code that is infinity or NaN (0: every code is finite). */
-static const struct small_float {
-	const char *name;
-	unsigned exponent, mantissa, bias;
-	bool sign;
-	unsigned special;
-} formats[ELEMENTS] = {
-	[BF16] = { "bf16", 0, 0, 0, false, 0 },
-	[TF32] = { "tf32", 0, 0, 0, false, 0 },
-	[E4M3] = { "e4m3", 4, 3, 7, true, 0x7f },
-	[E5M2] = { "e5m2", 5, 2, 15, true, 0x7c },
-	[E3M2] = { "e3m2", 3, 2, 3, true, 0 },
-	[E2M3] = { "e2m3", 2, 3, 1, true, 0 },
-	[E2M1] = { "e2m1", 2, 1, 1, true, 0 },
-	[UE8M0] = { "ue8m0", 0, 0, 0, false, 0 },
-	[UE4M3] = { "ue4m3", 4, 3, 7, false, 0x7f },
-};
-
-enum kind { PLAIN, F8F6F4, MXF8F6F4, MXF4, MXF4NVF4 };
-
-struct mma {
-	unsigned k, a_regs, b_regs, per, container, chunks;
-	enum kind kind;
-	enum element a, b, scale;
-	unsigned byte_a, thread_a, byte_b, thread_b;
-	char d[ACCUMULATORS][OPERAND_SIZE], c[ACCUMULATORS][OPERAND_SIZE];
-	char ra[MAX_A_REGS][OPERAND_SIZE], rb[MAX_B_REGS][OPERAND_SIZE];
-	char sa[OPERAND_SIZE], sb[OPERAND_SIZE];
-};
-
-static const char *
-blank(const char *p, const char *end)
-{
-	while (p < end && isspace((unsigned char)*p))
-		p++;
-	return (p);
-}
-
-static const char *
-expect(const char *p, const char *end, char ch)
-{
-	if (p == NULL)
-		return (NULL);
-	p = blank(p, end);
-	return (p < end && *p == ch ? p + 1 : NULL);
-}
-
-/* A plain register that is not one of the scoped temporaries. */
-static const char *
-reg(const char *p, const char *end, char *name)
-{
-	static const char reserved[] = "%__cn_";
-	const char *start;
-	size_t n;
-
-	if (p == NULL)
-		return (NULL);
-	p = start = blank(p, end);
-	if (p == end || *p++ != '%')
-		return (NULL);
-	while (p < end && (isalnum((unsigned char)*p) || *p == '_' || *p == '$'))
-		p++;
-	n = p - start;
-	if (n <= 1 || n >= OPERAND_SIZE ||
-	    (n >= sizeof(reserved) - 1 && !memcmp(start, reserved, sizeof(reserved) - 1)))
-		return (NULL);
-	memcpy(name, start, n);
-	name[n] = 0;
-	return (p);
-}
-
-static const char *
-vector(const char *p, const char *end, char (*names)[OPERAND_SIZE], unsigned n)
-{
-	unsigned i;
-
-	p = expect(p, end, '{');
-	for (i = 0; i < n && p != NULL; i++) {
-		p = reg(p, end, names[i]);
-		p = expect(p, end, i + 1 == n ? '}' : ',');
-	}
-	return (p);
-}
-
-/* Two outputs in one register leave the product undefined. */
-static bool
-distinct(char (*names)[OPERAND_SIZE], unsigned n)
-{
-	unsigned i, j;
-
-	/* Time: O(n^2) for the few accumulators.  Space: O(1). */
-	for (i = 0; i < n; i++)
-		for (j = i + 1; j < n; j++)
-			if (!strcmp(names[i], names[j]))
-				return (false);
-	return (true);
-}
-
-static const char *
-immediate(const char *p, const char *end, unsigned *value)
-{
-	if (p == NULL)
-		return (NULL);
-	p = blank(p, end);
-	if (p == end || !isdigit((unsigned char)*p) ||
-	    (p + 1 < end && isalnum((unsigned char)p[1])))
-		return (NULL);
-	*value = (unsigned)(*p - '0');
-	return (p + 1);
-}
-
-static const char *
-selector(const char *p, const char *end, unsigned *byte, unsigned *thread)
-{
-	p = immediate(expect(p, end, '{'), end, byte);
-	p = immediate(expect(p, end, ','), end, thread);
-	return (expect(p, end, '}'));
-}
-
-/* Consume one dot-separated qualifier when it is next. */
-static bool
-qualifier(const char **p, const char *end, const char *name)
-{
-	size_t n = strlen(name);
-
-	if ((size_t)(end - *p) <= n || memcmp(*p, name, n) ||
-	    ((*p)[n] != '.' && !isspace((unsigned char)(*p)[n])))
-		return (false);
-	*p += n + ((*p)[n] == '.');
-	return (true);
-}
-
-static bool
-element(const char **p, const char *end, enum element *e)
-{
-	unsigned i;
-
-	for (i = 0; i < ELEMENTS; i++)
-		if (qualifier(p, end, formats[i].name)) {
-			*e = i;
-			return (true);
-		}
-	return (false);
-}
-
-static bool
-f8f6f4(enum element e)
-{
-	return (e >= E4M3 && e <= E2M1);
-}
-
-/* PTX ISA Table 45: the scale vectors and scale types of each kind. */
-static bool
-kind_scales(enum kind kind, unsigned vec, enum element scale)
-{
-	switch (kind) {
-	case MXF8F6F4:
-		return (vec == 1 && scale == UE8M0);
-	case MXF4:
-		return (vec == 2 && scale == UE8M0);
-	case MXF4NVF4:
-		return ((vec == 2 && scale == UE8M0) ||
-		    (vec == 4 && (scale == UE8M0 || scale == UE4M3)));
-	default:
-		return (false);
-	}
-}
-
-/* PTX ISA Table 46: a byte-id is a multiple of the vector size. */
-static bool
-valid_scales(const struct mma *m, unsigned vec)
-{
-	return (kind_scales(m->kind, vec, m->scale) &&
-	    m->byte_a % vec == 0 && m->byte_a < QUAD &&
-	    m->byte_b % vec == 0 && m->byte_b < QUAD &&
-	    m->thread_a < 2 && m->thread_b < QUAD);
-}
-
-static bool
-shape(const char **p, const char *end, struct mma *m)
-{
-	static const char *const shapes[] = { "m16n8k4", "m16n8k8", "m16n8k16",
-	    "m16n8k32", "m16n8k64" };
-	static const unsigned k_of[] = { 4, 8, 16, 32, 64 };
-	unsigned i;
-
-	m->k = 0;
-	for (i = 0; i < sizeof(shapes) / sizeof(shapes[0]) && m->k == 0; i++)
-		if (qualifier(p, end, shapes[i]))
-			m->k = k_of[i];
-	return (m->k != 0 && qualifier(p, end, "row") && qualifier(p, end, "col"));
-}
-
-/* The optional .kind, .block_scale and .scale_vec qualifiers. */
-static bool
-kind(const char **p, const char *end, struct mma *m, unsigned *vec,
-    bool *scaled)
-{
-	static const char *const kinds[] = { [F8F6F4] = "kind::f8f6f4",
-	    [MXF8F6F4] = "kind::mxf8f6f4", [MXF4] = "kind::mxf4",
-	    [MXF4NVF4] = "kind::mxf4nvf4" };
-	static const char *const vectors[] = { [1] = "scale_vec::1X",
-	    [2] = "scale_vec::2X", [4] = "scale_vec::4X" };
-	unsigned i;
-
-	m->kind = PLAIN;
-	for (i = F8F6F4; i <= MXF4NVF4; i++)
-		if (qualifier(p, end, kinds[i]))
-			m->kind = i;
-	*scaled = qualifier(p, end, "block_scale");
-	/* mxf4 defaults to 2X and mxf8f6f4 to 1X; mxf4nvf4 names its own. */
-	*vec = m->kind == MXF4 ? 2 : m->kind == MXF4NVF4 ? 0 : 1;
-	for (i = 1; *scaled && i < sizeof(vectors) / sizeof(vectors[0]); i++)
-		if (vectors[i] != NULL && qualifier(p, end, vectors[i]))
-			*vec = i;
-	return (*vec != 0 && *scaled == (m->kind >= MXF8F6F4));
-}
-
-/* Parse the opcode after "mma.sync.aligned.". */
-static bool
-opcode(const char **p, const char *end, struct mma *m, unsigned *vec,
-    bool *scaled)
-{
-	if (!shape(p, end, m) || !kind(p, end, m, vec, scaled))
-		return (false);
-	if (!qualifier(p, end, "f32") || !element(p, end, &m->a) ||
-	    !element(p, end, &m->b) || !qualifier(p, end, "f32"))
-		return (false);
-	if (*scaled && !element(p, end, &m->scale))
-		return (false);
-	return (*p < end && isspace((unsigned char)**p));
-}
-
-static bool
-fp8(enum element e)
-{
-	return (e == E4M3 || e == E5M2);
-}
-
-/* The container of a form without .kind: BF16, TF32 or FP8, or 0. */
-static unsigned
-plain_container(const struct mma *m)
-{
-	if (m->a == BF16 && m->b == BF16 && (m->k == 8 || m->k == 16))
-		return (HALF_BITS);
-	if (m->a == TF32 && m->b == TF32 && (m->k == 4 || m->k == 8))
-		return (WORD_BITS);
-	return (m->k == 32 && fp8(m->a) && fp8(m->b) ? BYTE_BITS : 0);
-}
-
-/* The element container in bits of a form this file takes, or 0. */
-static unsigned
-container(const struct mma *m)
-{
-	switch (m->kind) {
-	case PLAIN:
-		return (plain_container(m));
-	case F8F6F4:
-	case MXF8F6F4:
-		return (m->k == 32 && f8f6f4(m->a) && f8f6f4(m->b) ? BYTE_BITS : 0);
-	default:
-		return (m->k == 64 && m->a == E2M1 && m->b == E2M1 ?
-		    BYTE_BITS / 2 : 0);
-	}
-}
-
-/* Shapes, element types and kinds of the PTX ISA mma syntax this file takes. */
-static bool
-form(struct mma *m)
-{
-	m->container = container(m);
-	if (m->container == 0)
-		return (false);
-	/* A quad holds a column of B: k / 4 elements in each lane. */
-	m->per = WORD_BITS / m->container;
-	m->b_regs = m->k / QUAD / m->per;
-	m->a_regs = 2 * m->b_regs;
-	return (true);
-}
+#include "ptx_lower_mma.h"
 
 /* Emit the binary32 bits of the element at bit shift of src into %__cn_v. */
 static void
 decode(FILE *out, enum element type, const char *src, unsigned shift)
 {
-	const struct small_float *f = &formats[type];
+	const struct small_float *f = &mma_formats[type];
 	unsigned magnitude, width;
 
 	if (type == BF16) {
@@ -548,24 +234,24 @@ ptx_mma(FILE *out, const char *p, const char *end)
 	    memcmp(p, prefix, sizeof(prefix) - 1))
 		return (NULL);
 	p += sizeof(prefix) - 1;
-	if (!opcode(&p, end, &m, &vec, &scaled) || !form(&m))
+	if (!mma_opcode(&p, end, &m, &vec, &scaled) || !mma_form(&m))
 		return (NULL);
-	p = vector(p, end, m.d, ACCUMULATORS);
-	if (p == NULL || !distinct(m.d, ACCUMULATORS))
+	p = mma_vector(p, end, m.d, ACCUMULATORS);
+	if (p == NULL || !mma_distinct(m.d, ACCUMULATORS))
 		return (NULL);
-	p = vector(expect(p, end, ','), end, m.ra, m.a_regs);
-	p = vector(expect(p, end, ','), end, m.rb, m.b_regs);
-	p = vector(expect(p, end, ','), end, m.c, ACCUMULATORS);
+	p = mma_vector(mma_expect(p, end, ','), end, m.ra, m.a_regs);
+	p = mma_vector(mma_expect(p, end, ','), end, m.rb, m.b_regs);
+	p = mma_vector(mma_expect(p, end, ','), end, m.c, ACCUMULATORS);
 	if (scaled) {
-		p = reg(expect(p, end, ','), end, m.sa);
-		p = selector(expect(p, end, ','), end, &m.byte_a, &m.thread_a);
-		p = reg(expect(p, end, ','), end, m.sb);
-		p = selector(expect(p, end, ','), end, &m.byte_b, &m.thread_b);
-		if (p == NULL || !valid_scales(&m, vec))
+		p = mma_reg(mma_expect(p, end, ','), end, m.sa);
+		p = mma_selector(mma_expect(p, end, ','), end, &m.byte_a, &m.thread_a);
+		p = mma_reg(mma_expect(p, end, ','), end, m.sb);
+		p = mma_selector(mma_expect(p, end, ','), end, &m.byte_b, &m.thread_b);
+		if (p == NULL || !mma_valid_scales(&m, vec))
 			return (NULL);
 		m.chunks = vec;
 	}
-	p = expect(p, end, ';');
+	p = mma_expect(p, end, ';');
 	if (p == NULL)
 		return (NULL);
 	emit(out, &m);
