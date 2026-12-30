@@ -49,7 +49,12 @@ typedef struct nvrm_context {
 	 * (pending_lock). */
 	pthread_mutex_t pending_lock;
 	struct nvrm_object *pending;
+	unsigned pending_count;
 } nvrm_context;
+
+/* The most allocations that wait for the client to unmap them: past it no
+ * new allocation is made until the client has taken some. */
+#define NVRM_PENDING_MAX	64
 
 /* One allocation: the RM's memory object and the address the GPU knows it
  * by. */

@@ -25,6 +25,9 @@
 
 #include "vmm_nvrm_script.h"
 
+_Static_assert(SCRIPT_MEMS > NVRM_PENDING_MAX + 2,
+    "the scripted client holds the bound of the list and a few more");
+
 /* The record a test watches: the number of times it is handed back to the
  * allocator.  The library sources are in this program, so this free is the
  * one they call. */
@@ -310,40 +313,89 @@ check_unmap_refused(void)
 	CHECK_EQ(ops->phys_release(object), CUDA_SUCCESS);
 }
 
-/* The free of a device allocation: memory the GPU still has mapped is not
- * given back, nor its range of addresses, and the record stays for a
- * second free. */
+/* The free of a device allocation the client refuses to unmap: for the
+ * caller the memory is gone (the call succeeds), the memory and its range of
+ * addresses stay with the client and the record waits on the list; the next
+ * call that reaches the provider asks again, and the memory is freed once. */
 static void
 check_device_free_refused(void)
 {
-	void *object = NULL;
-	uint64_t device_ptr = 0;
+	void *object = NULL, *second = NULL;
+	uint64_t device_ptr = 0, first_ptr;
 	unsigned frees, releases;
 
 	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, 2 * GRANULARITY,
 	    &object, &device_ptr), CUDA_SUCCESS);
+	first_ptr = device_ptr;
 	frees = script.frees;
 	releases = script.releases;
 	watched = object;
 	watched_frees = 0;
 	script.fail_unmap = NVRM_E_INVAL;
-	CHECK_EQ(cuda_nvrm_mem_ops.device_free(object),
-	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
 	CHECK_EQ(script.frees, frees);
 	CHECK_EQ(script.releases, releases);
 	CHECK_EQ(watched_frees, 0);
-	if (watched_frees != 0) {	/* the record is gone: no second free */
-		watched = NULL;
-		script.fail_unmap = 0;
-		return;
-	}
+	CHECK_EQ(script.freed_mapped, 0);
 	script.fail_unmap = 0;
-	CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
+	/* the next allocation asks again, once */
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &second,
+	    &device_ptr), CUDA_SUCCESS);
 	CHECK_EQ(script.frees, frees + 1);
 	CHECK_EQ(script.releases, releases + 1);
-	CHECK_EQ(script.released_va, device_ptr);
 	CHECK_EQ(watched_frees, 1);
 	watched = NULL;
+	/* the range of the freed memory is the one released */
+	CHECK_EQ(script.released_va, first_ptr);
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(second), CUDA_SUCCESS);
+}
+
+/* Refused frees pile up on the list up to its bound: past it the next
+ * allocation fails with the cause in the reason, and the memory is not lost;
+ * when the client takes them the allocations work again.  A context that goes
+ * with more of them than the text holds says how many it left out. */
+static void
+check_pending_bound(void)
+{
+	void *other = NULL, *object = NULL;
+	uint64_t device_ptr = 0;
+	unsigned live = script.live_objects, i;
+	const char *reason;
+
+	CHECK_EQ(cuda_nvrm_test_context(&other), CUDA_SUCCESS);
+	((nvrm_context *)other)->client = (nvrm_client *)&script;
+	script.fail_unmap = NVRM_E_INVAL;
+	for (i = 0; i < NVRM_PENDING_MAX; i++) {
+		CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY,
+		    &object, &device_ptr), CUDA_SUCCESS);
+		CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
+	}
+	CHECK_EQ(script.live_objects, live + NVRM_PENDING_MAX);
+	cuda_reason_clear();
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	reason = cudaNativeFailureReason();
+	CHECK(reason != NULL && strstr(reason, "no new allocation") != NULL);
+	CHECK_EQ(script.live_objects, live + NVRM_PENDING_MAX);
+	/* the client takes them: the allocations work again */
+	script.fail_unmap = 0;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY, &object,
+	    &device_ptr), CUDA_SUCCESS);
+	CHECK_EQ(script.live_objects, live + 1);
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
+	CHECK_EQ(script.live_objects, live);
+	/* the context goes with more refused objects than the text holds */
+	script.fail_unmap = NVRM_E_INVAL;
+	for (i = 0; i < NVRM_PENDING_MAX / 2; i++) {
+		CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY,
+		    &object, &device_ptr), CUDA_SUCCESS);
+		CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
+	}
+	cuda_reason_clear();
+	CHECK_EQ(cuda_nvrm_test_destroy(other), CUDA_SUCCESS);
+	reason = cudaNativeFailureReason();
+	CHECK(reason != NULL && strstr(reason, " more") != NULL);
+	script.fail_unmap = 0;
 }
 
 /* An allocation that fails after the memory is mapped for the GPU, and
@@ -514,6 +566,7 @@ main(void)
 	check_host_attribute_refused();
 	check_pending_at_free();
 	check_pending_at_teardown();
+	check_pending_bound();
 	CHECK_EQ(cuda_nvrm_test_destroy(context), CUDA_SUCCESS);
 	return (t_done("vmm_nvrm_test"));
 }

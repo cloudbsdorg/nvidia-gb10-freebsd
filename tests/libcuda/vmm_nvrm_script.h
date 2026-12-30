@@ -19,7 +19,7 @@
 /* The scripted device has room for the successful VMM allocations. */
 #define SCRIPT_HEAP_BYTES (4 * GRANULARITY)
 /* The memory objects the client can hold at once, each with its own token. */
-#define SCRIPT_MEMS	8
+#define SCRIPT_MEMS	80
 
 /* One memory object of the scripted client: live from its allocation to its
  * free, and mapped for the GPU between a map and an unmap that was taken. */

@@ -55,8 +55,12 @@ nvrm_context_create(unsigned index, void **context)
 	return (CUDA_SUCCESS);
 }
 
-/* The room for the names of the allocations that stay at the teardown. */
-#define NVRM_PENDING_TEXT	512
+/* The reason of the library holds 256 bytes; one entry of the list at the
+ * teardown ("0x<16 digits> (<20 digits> bytes), ") and the "and N more" that
+ * ends it are never longer than these. */
+#define NVRM_PENDING_TEXT	256
+#define NVRM_PENDING_ENTRY	48
+#define NVRM_PENDING_MORE	24
 
 static CUresult nvrm_object_release(nvrm_object *object);
 
@@ -69,6 +73,7 @@ nvrm_defer(nvrm_context *model, nvrm_object *object)
 	pthread_mutex_lock(&model->pending_lock);
 	object->next = model->pending;
 	model->pending = object;
+	model->pending_count++;
 	pthread_mutex_unlock(&model->pending_lock);
 }
 
@@ -80,8 +85,21 @@ nvrm_release_or_defer(nvrm_context *model, nvrm_object *object)
 		nvrm_defer(model, object);
 }
 
+/* Whether the list is full (under its lock). */
+static bool
+nvrm_pending_full(nvrm_context *model)
+{
+	bool full;
+
+	pthread_mutex_lock(&model->pending_lock);
+	full = model->pending_count >= NVRM_PENDING_MAX;
+	pthread_mutex_unlock(&model->pending_lock);
+	return (full);
+}
+
 /* Ask again for every pending object; the ones the client still refuses
- * stay.  Time: O(pending); Space: O(1). */
+ * stay.  Time: O(pending), with the list bounded by NVRM_PENDING_MAX and one
+ * call to the client for each; Space: O(1). */
 static void
 nvrm_pending_retry(nvrm_context *model)
 {
@@ -90,6 +108,7 @@ nvrm_pending_retry(nvrm_context *model)
 	pthread_mutex_lock(&model->pending_lock);
 	list = model->pending;
 	model->pending = NULL;
+	model->pending_count = 0;
 	pthread_mutex_unlock(&model->pending_lock);
 	for (object = list; object != NULL; object = next) {
 		next = object->next;
@@ -114,19 +133,27 @@ nvrm_pending_close(nvrm_context *model)
 	nvrm_object *object;
 	char text[NVRM_PENDING_TEXT];
 	size_t used = 0;
+	unsigned more = 0;
 
 	nvrm_pending_retry(model);
 	text[0] = '\0';
 	while ((object = model->pending) != NULL) {
 		model->pending = object->next;
-		if (used < sizeof(text))
+		if (used + NVRM_PENDING_ENTRY + NVRM_PENDING_MORE <=
+		    sizeof(text))
 			used += (size_t)snprintf(text + used, sizeof(text) - used,
 			    "%s0x%llx (%zu bytes)", used == 0 ? "the resource "
 			    "manager did not unmap for the GPU, closed with the "
 			    "client: " : ", ", (unsigned long long)object->va,
 			    object->bytes);
+		else
+			more++;
 		free(object);
 	}
+	model->pending_count = 0;
+	if (more != 0)
+		(void)snprintf(text + used, sizeof(text) - used, " and %u more",
+		    more);
 	if (text[0] != '\0')
 		cuda_reason_set(text);
 }
@@ -168,6 +195,12 @@ nvrm_allocate(nvrm_context *model, uint32_t kind, size_t bytes,
 	int rc;
 
 	nvrm_pending_retry(model);
+	if (nvrm_pending_full(model)) {
+		cuda_reason_set("the resource manager has not unmapped the "
+		    "allocations freed before for the GPU: no new allocation "
+		    "until it has");
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
 	created = calloc(1, sizeof(*created));
 	if (created == NULL)
 		return (CUDA_ERROR_OUT_OF_MEMORY);
@@ -282,15 +315,19 @@ nvrm_device_free(void *object)
 	nvrm_object *allocation = object;
 
 	nvrm_context *model;
-	CUresult result;
 
 	if (allocation == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	model = allocation->owner;
-	result = nvrm_object_release(allocation);
-	if (model != NULL)
-		nvrm_pending_retry(model);
-	return (result);
+	if (model == NULL)
+		return (nvrm_object_release(allocation));
+	/* The memory the caller gives back is gone for the caller.  The only
+	 * answer a release can refuse is the unmap for the GPU, and the object
+	 * waits on the list for it; the others on the list are asked first, so
+	 * that this object is not tried twice in one call. */
+	nvrm_pending_retry(model);
+	nvrm_release_or_defer(model, allocation);
+	return (CUDA_SUCCESS);
 }
 
 static CUresult
