@@ -7,6 +7,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "device_target.h"
+
 #define CHECK(call) do { \
 	CUresult err = (call); \
 	const char *name = "unknown"; \
@@ -41,7 +43,12 @@ main(void)
 		    ".pragma \"nounroll\";\nret;\n}\n", versions[i], INITIAL_VALUE);
 		if (len < 0 || (size_t)len >= sizeof(text))
 			return (1);
-		CHECK(cuModuleLoadData(&mod, text));
+		char target[DEVICE_TARGET_TEXT];
+		const char *loaded = device_ptx_text(text, target, sizeof(target));
+
+		if (loaded == NULL)
+			return (1);
+		CHECK(cuModuleLoadData(&mod, loaded));
 		CHECK(cuModuleGetGlobal(&address, &size, mod, "count"));
 		if (size != sizeof(value))
 			return (1);

@@ -176,6 +176,7 @@ struct session {
 	CUmodule module;
 	CUdeviceptr dev, res;
 	void *host;
+	char target[DEVICE_TARGET_TEXT];	/* the text of the kernels with the target of the card */
 	int have_ctx, have_module, have_host, have_res;
 	struct shared_run run;
 	pthread_t cpu;
@@ -295,7 +296,9 @@ setup(struct session *s)
 	if (STEP(cuInit(0)) || STEP(cuDeviceGet(&device, 0)) || STEP(cuCtxCreate(&s->ctx, 0, device)))
 		return (1);
 	s->have_ctx = 1;
-	if (STEP(cuModuleLoadData(&s->module, ptx_text)))
+	const char *loaded = device_ptx_text(ptx_text, s->target, sizeof(s->target));
+
+	if (loaded == NULL || STEP(cuModuleLoadData(&s->module, loaded)))
 		return (1);
 	s->have_module = 1;
 	if (STEP(cuMemHostAlloc(&s->host, AREA_BYTES, CU_MEMHOSTALLOC_DEVICEMAP)))

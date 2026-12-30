@@ -230,6 +230,9 @@ main(int argc, char **argv)
 {
 	int calls[EXERCISES], bad = 0, planned = 0;
 
+	/* the target of the module is the one of the capability named here: the driver is not asked, and no counted call is spent on it */
+	setenv("DEVICE_PTX_SM", "121", 1);
+
 	for (int i = 0; i < EXERCISES; i++)
 		bad |= control_case(exercises[i], &calls[i]);
 	if (argc > 1 && strcmp(argv[1], "control") == 0)

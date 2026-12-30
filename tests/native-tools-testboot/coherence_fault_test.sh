@@ -132,7 +132,7 @@ mutate_overlap() { # mutate_overlap NAME SED-SCRIPT DESCRIPTION
 		return
 	fi
 	# the test includes the exercise by name from its own directory: the test and its headers are copied beside the mutant
-	cp "$device/coherence_overlap_test.c" "$device/coherence_layout.h" "$device/coherence_stand_in.h" "$device/device_math.h" "$work/$1.d/"
+	cp "$device/coherence_overlap_test.c" "$device/coherence_layout.h" "$device/coherence_stand_in.h" "$device/device_math.h" "$device/device_target.h" "$work/$1.d/"
 	if cc -std=gnu11 -g -Wall -Wextra -isystem "$inc" -I"$work/$1.d" "$work/$1.d/coherence_overlap_test.c" "$device/coherence_stand_in.c" \
 	    -pthread -o "$work/$1" 2> "$work/$1.log"; then
 		if "$work/$1" > "$work/$1.out" 2>&1; then

@@ -22,11 +22,15 @@ int
 device_load(const char *ptx, CUcontext *ctx, CUmodule *module, CUfunction *fn)
 {
 	CUdevice dev;
+	char target[DEVICE_TARGET_TEXT];
+	const char *loaded = device_ptx_text(ptx, target, sizeof(target));
 
+	if (loaded == NULL)
+		return (1);
 	CHECK(cuInit(0));
 	CHECK(cuDeviceGet(&dev, 0));
 	CHECK(cuCtxCreate(ctx, 0, dev));
-	CHECK(cuModuleLoadData(module, ptx));
+	CHECK(cuModuleLoadData(module, loaded));
 	CHECK(cuModuleGetFunction(fn, *module, "probe"));
 	return (0);
 }
@@ -84,6 +88,38 @@ static const struct exercise cases[] = {
 	    "bar.sync 0;ld.shared.b32 %d,[%addr];", HALF_PAIR, 0, HALF_PAIR),
 };
 
+/*
+ * The exercises that exist for one generation only: on a card whose target is below the first one they are skipped by name (device_requires)
+ * and not failed.  Matched by the start of the name; the first row that fits is the one.  Everything else runs on every target the compiler
+ * knows, and the compiler refuses an instruction form the target lacks with a message that names it.
+ */
+enum { SM_AMPERE = 80, SM_ADA = 89, SM_HOPPER = 90, SM_VOLTA = 70, SM_BLACKWELL_12 = 120 };
+
+static const struct {
+	const char *prefix;
+	int min_sm;
+	const char *why;
+} generations[] = {
+	{ "hints", SM_HOPPER, "griddepcontrol is a Hopper instruction" },
+	{ "scalar_redux", SM_AMPERE, "redux.sync is an Ampere instruction" },
+	{ "mma_bf16", SM_AMPERE, "mma with BF16 operands is an Ampere form" },
+	{ "mma_tf32", SM_AMPERE, "mma with TF32 operands is an Ampere form" },
+	{ "mma_fp8", SM_ADA, "mma with FP8 operands is an Ada form" },
+	{ "mma_", SM_BLACKWELL_12, "the f8f6f4, FP4 and block scaled mma kinds are forms of compute capability 12" },
+	{ "sys", SM_VOLTA, "atom.sys and ld.acquire.sys need the memory model of Volta" },
+};
+
+/* Skip the exercise by name when it is not one of this card's generation (the program ends with DEVICE_SKIPPED). */
+static void
+require_generation(const char *name)
+{
+	for (size_t i = 0; i < sizeof(generations) / sizeof(*generations); i++)
+		if (strncmp(name, generations[i].prefix, strlen(generations[i].prefix)) == 0) {
+			device_requires(name, generations[i].min_sm, generations[i].why);
+			return;
+		}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -101,6 +137,8 @@ main(int argc, char **argv)
 		return ((scalar_dump(argv[1]) != 0 && coherence_dump(argv[1]) != 0));
 	if (argc != 2)
 		return (1);
+	if (strcmp(argv[1], "scalar_selftest") != 0)
+		require_generation(argv[1]);
 	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
 		if (strcmp(argv[1], cases[i].name) == 0)
 			test = &cases[i];

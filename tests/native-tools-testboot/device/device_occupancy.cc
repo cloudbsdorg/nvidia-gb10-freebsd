@@ -5,8 +5,11 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <cuda_native/runtime/templates.h>
+
+#include "device_target.h"
 
 #include <cassert>
 #define CHECK(x) assert(x)
@@ -46,11 +49,16 @@ main()
 	static char container[FatbinBufferBytes];
 	static const char header[] =
 	    "CUDA-NATIVE-STUB-FATBIN 1\n"
-	    "member kind=ptx sm=120 size=%zu sha256="
+	    "member kind=ptx sm=%d size=%zu sha256="
 	    "0000000000000000000000000000000000000000000000000000000000000000\n"
 	    "---\n%s";
-	int length = snprintf(container, sizeof(container), header,
-	    sizeof(ptx) - 1, ptx);
+	/* the module is built for the target of the card, and the member says which */
+	char target[DEVICE_TARGET_TEXT];
+	const char *loaded = device_ptx_text(ptx, target, sizeof(target));
+
+	if (loaded == nullptr)
+		return (1);
+	int length = snprintf(container, sizeof(container), header, device_target_sm(), strlen(loaded), loaded);
 	CHECK(length > 0 && static_cast<size_t>(length) < sizeof(container));
 	if (length <= 0 || static_cast<size_t>(length) >= sizeof(container))
 		return (1);

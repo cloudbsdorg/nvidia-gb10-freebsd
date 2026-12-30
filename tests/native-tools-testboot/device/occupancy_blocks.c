@@ -39,7 +39,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WARP = 32, BLOCKS_PER_SM = 64, MAX_SM = 256, SPIN = 4000000,
+#include "device_target.h"
+
+enum { WARP = 32, BLOCKS_PER_SM = 64, MAX_SM = 256, SPIN = 4000000, GB20X_SM = 120,
     SHARED_BYTES = 1024 };
 
 static const char ptx[] =
@@ -87,13 +89,21 @@ main(int argc, char **argv)
 		fputs(ptx, stdout);
 		return (0);
 	}
+	device_requires("occupancy_blocks", GB20X_SM, "the resident blocks per multiprocessor of compute capability 12.x are the question it asks");
 	CHECK(cuInit(0));
 	CHECK(cuDeviceGet(&dev, 0));
 	CHECK(cuCtxCreate(&ctx, 0, dev));
 	CHECK(cuDeviceGetAttribute(&sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev));
 	if (sms > MAX_SM)
 		sms = MAX_SM;
-	CHECK(cuModuleLoadData(&mod, ptx));
+	{
+		char target[DEVICE_TARGET_TEXT];
+		const char *loaded = device_ptx_text(ptx, target, sizeof(target));
+
+		if (loaded == NULL)
+			return (1);
+		CHECK(cuModuleLoadData(&mod, loaded));
+	}
 	CHECK(cuModuleGetFunction(&fn, mod, "occ"));
 	CHECK(cuMemAlloc(&cur, MAX_SM * sizeof(uint32_t)));
 	CHECK(cuMemAlloc(&top, MAX_SM * sizeof(uint32_t)));

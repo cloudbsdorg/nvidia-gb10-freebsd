@@ -51,6 +51,15 @@ release(_Atomic int *held)
 	}
 }
 
+/* The capability of the card is the one DEVICE_PTX_SM names in the host tests; the driver is not asked, so that no counted call is spent on it. */
+CUresult
+cuDeviceGetAttribute(int *value, CUdevice_attribute attribute, CUdevice dev)
+{
+	(void)attribute; (void)dev;
+	*value = 0;
+	return (CUDA_ERROR_NOT_SUPPORTED);
+}
+
 CUresult cuInit(unsigned int flags) { (void)flags; return (count_call("cuInit")); }
 CUresult cuDeviceGet(CUdevice *device, int ordinal) { *device = ordinal; return (count_call("cuDeviceGet")); }
 

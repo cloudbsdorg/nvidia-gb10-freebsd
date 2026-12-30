@@ -172,5 +172,13 @@ else
 	bad "device/scalar_words_test.c: $(grep -m1 'FAIL\|error' "$work/scalar-words.out" "$work/scalar-words.log")"
 fi
 
+# the target of the PTX of the device programs: a card gets the highest target the compiler knows that it can run, and no program has a fixed one
+sh "$here/device_target_test.sh" > "$work/device-target.out" 2>&1
+case $? in
+0) ok "the device programs build for the target of the card, and the compiler judges every exercise for every capability of the chip tables (device_target_test.sh)" ;;
+3) printf 'skip %s\n' "$(grep -m1 '^skip' "$work/device-target.out" | sed 's/^skip //')" ;;
+*) bad "device_target_test.sh: $(grep -m1 'FAIL' "$work/device-target.out")" ;;
+esac
+
 echo "device_runs_check_test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

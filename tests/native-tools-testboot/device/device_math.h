@@ -8,6 +8,8 @@
 #include <cuda.h>
 #include <stdio.h>
 
+#include "device_target.h"
+
 #define CHECK(call) do { \
 	CUresult err = (call); \
 	const char *name = "unknown"; \

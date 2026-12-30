@@ -7,6 +7,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "device_target.h"
+
 #define CHECK(call) do { \
 	CUresult err = (call); \
 	const char *name = "unknown"; \
@@ -49,7 +51,12 @@ main(void)
 	CHECK(cuInit(0));
 	CHECK(cuDeviceGet(&device, 0));
 	CHECK(cuCtxCreate(&context, 0, device));
-	CHECK(cuModuleLoadData(&module, kernel));
+	char target[DEVICE_TARGET_TEXT];
+	const char *loaded = device_ptx_text(kernel, target, sizeof(target));
+
+	if (loaded == NULL)
+		return (1);
+	CHECK(cuModuleLoadData(&module, loaded));
 	CHECK(cuModuleGetFunction(&fn, module, "exercise"));
 	CHECK(cuOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, fn, WARP_THREADS, 0));
 	if (blocks < 1)
