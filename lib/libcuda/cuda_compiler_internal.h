@@ -21,6 +21,26 @@
  * like a complaint of the helper. */
 #define CUDA_COMPILER_MESSAGE_MAX 4096
 
+/* The versions of the answer of the helper (the first line, NVPTXIMG 1 or
+ * NVPTXIMG 2): none read yet, kernels only, kernels with a module data
+ * region and the constant data of each entry. */
+enum {
+	CUDA_ANSWER_NONE = 0,
+	CUDA_ANSWER_V1 = 1,
+	CUDA_ANSWER_V2 = 2
+};
+/* The numbers on an entry line: the bytes of code, the registers, the shared
+ * and local memory and, from version 2, the constant data. */
+enum {
+	CUDA_ENTRY_NUMBERS_V1 = 4,
+	CUDA_ENTRY_NUMBERS_V2 = 5
+};
+/* The most registers a thread has (the register file addresses 255). */
+#define CUDA_COMPILER_REGISTERS_MAX	255UL
+/* The most bytes of shared memory, of local memory, or of a module data
+ * region a kernel may name. */
+#define CUDA_COMPILER_REGION_MAX_BYTES	(1UL << 30)
+
 /* The answer of the helper, read: the code of the kernels, or the refusal
  * of an answer that does not fit the format, with its result and its
  * diagnostic.  The path names the helper, for the diagnostic that tells

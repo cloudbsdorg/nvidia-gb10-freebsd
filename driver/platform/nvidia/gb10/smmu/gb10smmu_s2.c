@@ -147,8 +147,8 @@ sid_is_gpu(u_long sid)
 	uint32_t base;
 
 	if (sc.mode == MODE_TRAP) {
-		base = sc.gpu_sid - (sc.gpu_rid & 7);
-		return (sid >= base && sid <= base + 7);
+		base = sc.gpu_sid - (sc.gpu_rid & RID_FUNCTION_MASK);
+		return (sid >= base && sid <= base + RID_FUNCTION_MASK);
 	}
 	return (sid == sc.gpu_sid);
 }

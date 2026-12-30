@@ -19,7 +19,7 @@
 #include "cuda_compiler_internal.h"
 #include "cuda_internal.h"
 
-#define MODULE_MAX_BYTES (1UL << 30)
+#define MODULE_MAX_BYTES CUDA_COMPILER_REGION_MAX_BYTES
 #define MODULE_MAX_VARS 65536U
 #define MODULE_MAX_ALIGN 4096UL
 /* The most digits of a number of a line: it cannot wrap an unsigned long. */

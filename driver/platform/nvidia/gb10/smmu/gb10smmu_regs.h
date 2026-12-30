@@ -46,6 +46,9 @@
 #define	R_EVENTQ_CONS	0x100ac
 #define	MAPSIZE		0x20000
 
+/* A PCI function number: bits 2:0 of a requester ID.  The functions of one
+ * device sit next to each other in the requester and the stream ID spaces. */
+#define	RID_FUNCTION_MASK	0x7u
 #define	IDR1_SIDSIZE_MASK	0x3fu	/* IDR1.SIDSIZE, bits 5:0 */
 #define	IDR0_ST_LVL_S		27	/* IDR0.ST_LVL, bits 28:27 */
 #define	IDR0_ST_LVL_M		(0x3u << IDR0_ST_LVL_S)

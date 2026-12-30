@@ -309,11 +309,10 @@ gb10smmu_size_strtab(uint32_t idr0, uint32_t idr1)
 	    max_sid, sidsize, lvl, (idr0 & IDR0_ST_LVL_2LEVEL) != 0 ?
 	    "supports" : "does not support");
 	if (sc.mode == MODE_TRAP) {
-		enum { function_mask = 7 };
-		uint32_t function = sc.gpu_rid & function_mask;
+		uint32_t function = sc.gpu_rid & RID_FUNCTION_MASK;
 
 		if (sc.gpu_sid < function || sc.gpu_sid - function +
-		    function_mask >= (1u << sc.strtab_log2))
+		    RID_FUNCTION_MASK >= (1u << sc.strtab_log2))
 			return (EINVAL);
 	}
 	if (need > sidsize) {

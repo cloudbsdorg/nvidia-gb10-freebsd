@@ -97,7 +97,8 @@ A client is in at most one session.
 undoes a GPU's registrations.
 .Fn nvrm_chan_destroy
 defers destruction if the channel cannot drain or the module refuses
-unregistration. The channel remains counted and destruction can be retried.
+unregistration.
+The channel remains counted and destruction can be retried.
 .Pp
 .Fn nvrm_managed_alloc
 makes a range.

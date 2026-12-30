@@ -101,7 +101,7 @@ cuda_code_free(cuda_code *code)
 	free(code->entries);
 	code->entries = NULL;
 	code->nentries = 0;
-	code->version = 0;
+	code->version = CUDA_ANSWER_NONE;
 	cuda_code_module_free(code);
 }
 
@@ -146,16 +146,19 @@ entry_line_parse(const char *line, int version, entry_line *e)
 	unsigned long n[5];
 
 	if (cuda_code_fields(line, "entry", e->name, n,
-	    version == 2 ? 5 : 4) != 0)
+	    version == CUDA_ANSWER_V2 ? CUDA_ENTRY_NUMBERS_V2 :
+	    CUDA_ENTRY_NUMBERS_V1) != 0)
 		return (-1);
 	e->bytes = n[0];
 	e->gprs = n[1];
 	e->shared = n[2];
 	e->local = n[3];
-	e->constant = version == 2 ? n[4] : 0;
+	e->constant = version == CUDA_ANSWER_V2 ? n[CUDA_ENTRY_NUMBERS_V1] : 0;
 	if (e->bytes == 0 || e->bytes > COMPILER_ENTRY_MAX_BYTES ||
-	    e->gprs > 255 || e->shared > (1UL << 30) ||
-	    e->local > (1UL << 30) || e->constant > COMPILER_CONST_MAX_BYTES)
+	    e->gprs > CUDA_COMPILER_REGISTERS_MAX ||
+	    e->shared > CUDA_COMPILER_REGION_MAX_BYTES ||
+	    e->local > CUDA_COMPILER_REGION_MAX_BYTES ||
+	    e->constant > COMPILER_CONST_MAX_BYTES)
 		return (-1);
 	return (0);
 }
@@ -210,7 +213,7 @@ entry_fits(const entry_line *e, int version, const unsigned char *data,
 	if (e->bytes > room || room - e->bytes < 1 ||
 	    data[pos + e->bytes] != '\n')
 		return (0);
-	if (version != 2)
+	if (version != CUDA_ANSWER_V2)
 		return (1);
 	room -= e->bytes + 1;
 	pos += e->bytes + 1;
@@ -228,14 +231,14 @@ code_head(const unsigned char *data, size_t len, cuda_code *code, size_t *pos)
 
 	n = cuda_code_line(data, len, *pos, line, sizeof(line));
 	if (n >= 0 && strcmp(line, "NVPTXIMG 1") == 0)
-		code->version = 1;
+		code->version = CUDA_ANSWER_V1;
 	else if (n >= 0 && strcmp(line, "NVPTXIMG 2") == 0)
-		code->version = 2;
+		code->version = CUDA_ANSWER_V2;
 	else
 		return ("the compiler's answer does not start with NVPTXIMG 1 "
 		    "or NVPTXIMG 2");
 	*pos += (size_t)n;
-	if (code->version != 2 || *pos >= len)
+	if (code->version != CUDA_ANSWER_V2 || *pos >= len)
 		return (NULL);
 	n = cuda_code_line(data, len, *pos, line, sizeof(line));
 	if (n < 0 || strncmp(line, "module ", 7) != 0)
@@ -259,7 +262,7 @@ code_entry(const unsigned char *data, size_t len, const char *line,
 	if (code_add(code, &e, data + *pos) != 0)
 		return ("the compiler's answer has too many kernels or no "
 		    "memory is left");
-	*pos += (size_t)e.bytes + 1 + (code->version == 2 ?
+	*pos += (size_t)e.bytes + 1 + (code->version == CUDA_ANSWER_V2 ?
 	    (size_t)e.constant + 1 : 0);
 	return (NULL);
 }

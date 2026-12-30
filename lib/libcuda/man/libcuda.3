@@ -974,7 +974,9 @@ For dedicated video memory the native provider returns the resource
 manager's device-wide live free count, accounting for all clients.
 For an SoC with zero dedicated memory, both this call and
 .Fn cuDeviceTotalMem
-use the physical pages managed by FreeBSD as total capacity.
+use the physical pages managed by
+.Fx
+as total capacity.
 Free bytes are a snapshot of system-wide free pages, excluding swap.
 Other clients can change this value at any time.
 .Pp
@@ -1062,7 +1064,8 @@ The library scans the PTX for the kernels, the layout of the parameters of
 each kernel and the globals of the module.
 The parameters are laid out as the PTX ISA says: each at the next offset
 that is a multiple of its alignment.
-The globals are device memory of the context, initialized at load and owned by the
+The globals are device memory of the context, initialized at load and owned by
+the
 module: freeing one with
 .Fn cuMemFree
 fails;
@@ -1076,7 +1079,8 @@ and
 It infers an omitted array extent from the list of initial values.
 Any remaining elements start at zero.
 Symbolic addresses and constant expressions are unsupported.
-With a compiler whose answer describes the module data region: one device allocation that
+With a compiler whose answer describes the module data region:
+one device allocation that
 holds every
 .Li .global
 object of the module, with the values the PTX gave them (zeros for the
@@ -1407,7 +1411,8 @@ and priority.
 A handle names a stream or an event only while it lives: a destroyed handle,
 a handle that was never made and a second destroy return
 .Dv CUDA_ERROR_INVALID_HANDLE ,
-and for operations requiring a current owner, a handle of another context returns
+and for operations requiring a current owner,
+a handle of another context returns
 .Dv CUDA_ERROR_INVALID_CONTEXT
 except for
 .Fn cuEventQuery
