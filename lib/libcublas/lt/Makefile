@@ -22,10 +22,20 @@ LDFLAGS+=	-Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 CUDA_NATIVE_SDK?=
 .if !empty(CUDA_NATIVE_SDK)
 CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
+CB_MODE=	plain
 .if ${CB_SCALAR_PTX:Uno} == "yes"
 CB_LOWER=	${.CURDIR}/../device/scalar_ptx.py
 CUDA_CXX:=	python3 ${CB_LOWER} ${CUDA_CXX}
+CB_MODE=	scalar
 .endif
+# The lowering is a mode of the build: see the Makefile of libcublas.
+CB_MODE_STAMP=	cb-scalar-ptx-${CB_MODE}.stamp
+CB_SDK_DEPS!=	ls ${SDKINC}/cublas*.h ${SDKINC}/cuComplex.h ${SDKINC}/library_types.h 2> /dev/null || :
+CB_LOWER_DEP=	${CB_LOWER} ${CB_MODE_STAMP} ${CB_SDK_DEPS}
+${CB_MODE_STAMP}:
+	rm -f cb-scalar-ptx-*.stamp
+	touch ${.TARGET}
+CLEANFILES+=	cb-scalar-ptx-*.stamp
 CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
 		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
 		-Wall -Wextra -Werror -I${SDKINC}
@@ -34,7 +44,7 @@ LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart
 OBJS+=		cublaslt_narrow.o cublaslt_transform_kernel.o
 NARROW_CUDA=	${.CURDIR}/../device/cublaslt_narrow.cu
-NARROW_DEPS=	${CB_LOWER} ${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_math.h
+NARROW_DEPS=	${CB_LOWER_DEP} ${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_math.h
 cublaslt_narrow.o: ${NARROW_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${NARROW_CUDA} -o ${.TARGET}
@@ -42,7 +52,7 @@ cublaslt_narrow.pico: ${NARROW_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${NARROW_CUDA} -o ${.TARGET}
 TRANSFORM_CUDA=	${.CURDIR}/../device/cublaslt_transform.cu
-TRANSFORM_DEPS=	${CB_LOWER} ${TRANSFORM_CUDA} ${.CURDIR}/cublaslt_transform.h \
+TRANSFORM_DEPS=	${CB_LOWER_DEP} ${TRANSFORM_CUDA} ${.CURDIR}/cublaslt_transform.h \
 		${.CURDIR}/../matrix_add_math.h ${.CURDIR}/../vector_value.h \
 		${.CURDIR}/../gemm_math.h \
 		${SDKINC}/cublasLt.h

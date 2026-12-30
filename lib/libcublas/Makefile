@@ -67,10 +67,25 @@ CUDA_CXX!=	${CUDA_SDK_PATH}/bin/cuda-native-clang
 # native ptxas accepts (device/scalar_ptx.py) before it is assembled.
 CB_LOWER=
 CB_LOWER_RUN=
+CB_MODE=	plain
 .if ${CB_SCALAR_PTX:Uno} == "yes"
 CB_LOWER=	${.CURDIR}/device/scalar_ptx.py
 CB_LOWER_RUN=	python3 ${CB_LOWER:Q}
+CB_MODE=	scalar
 .endif
+# The lowering is a mode of the build, not only a script: an object made in the other mode is
+# not the one to keep.  Every device object depends on a stamp that is named for the mode; a run
+# in another mode finds no stamp of that name, makes it (and removes the other one), and the
+# objects of the old mode are older than it.
+CB_MODE_STAMP=	cb-scalar-ptx-${CB_MODE}.stamp
+# The headers of the SDK that belong to the library are read by every device source (through
+# cublas_v2.h and the headers it includes): all of them, so that no list has to be kept right by hand.
+CB_SDK_DEPS!=	ls ${SDKINC}/cublas*.h ${SDKINC}/cuComplex.h ${SDKINC}/library_types.h 2> /dev/null || :
+CB_LOWER_DEP=	${CB_LOWER} ${CB_MODE_STAMP} ${CB_SDK_DEPS}
+${CB_MODE_STAMP}:
+	rm -f cb-scalar-ptx-*.stamp
+	touch ${.TARGET}
+CLEANFILES+=	cb-scalar-ptx-*.stamp
 CUDA_COMPILE=	PATH=${CUDA_SDK_PATH}/bin:${PATH:Q} ${CB_LOWER_RUN} ${CUDA_CXX:Q}
 CUDAFLAGS=	-x cuda --cuda-path=${CUDA_SDK_PATH} --cuda-gpu-arch=sm_120 \
 		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
@@ -84,20 +99,20 @@ GEAM_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
 GEAM_DEVICE=	${.CURDIR}/device/cublas_geam.cu
 GEAM_DEPS=	${GEAM_DEVICE} ${.CURDIR}/cublas_geam.h ${.CURDIR}/matrix_add_math.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h ${SDKINC}/cublas_geam_api.h
-cublas_geam_device.o: ${GEAM_DEPS} ${CB_LOWER}
+cublas_geam_device.o: ${GEAM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GEAM_CUDAFLAGS} \
 	    -c ${GEAM_DEVICE} -o ${.TARGET}
-cublas_geam_device.pico: ${GEAM_DEPS} ${CB_LOWER}
+cublas_geam_device.pico: ${GEAM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GEAM_CUDAFLAGS} -fPIC \
 	    -c ${GEAM_DEVICE} -o ${.TARGET}
 CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_cell.h \
 		${.CURDIR}/gemm_math.h \
 		${.CURDIR}/cublas_backend.h ${.CURDIR}/cublas_internal.h \
 		${API}/cb_gemm.h ${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
-cublas_device.o: ${CUDA_DEPS} ${CB_LOWER}
+cublas_device.o: ${CUDA_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} -I${SDKINC} \
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
-cublas_device.pico: ${CUDA_DEPS} ${CB_LOWER}
+cublas_device.pico: ${CUDA_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} -I${SDKINC} -fPIC \
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
 GEMV_DEVICE=	${.CURDIR}/device/cublas_gemv_device.cu
@@ -105,10 +120,10 @@ GEMV_DEPS=	${.CURDIR}/device/scalar_load.h ${GEMV_DEVICE} ${.CURDIR}/gemv_math.h
 		${SDKINC}/cublas_v2.h ${SDKINC}/cublas_gemv_api.h \
 		${SDKINC}/cuComplex.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h ${.CURDIR}/gemm_math.h
-cublas_gemv_device.o: ${GEMV_DEPS} ${CB_LOWER}
+cublas_gemv_device.o: ${GEMV_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${GEMV_DEVICE} -o ${.TARGET}
-cublas_gemv_device.pico: ${GEMV_DEPS} ${CB_LOWER}
+cublas_gemv_device.pico: ${GEMV_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -iquote${SDKINC} -fPIC -c ${GEMV_DEVICE} -o ${.TARGET}
 OBJS+=		cublas_vector_update_device.o
@@ -116,10 +131,10 @@ VECTOR_UPDATE_DEPS= ${.CURDIR}/device/cublas_vector_update.cu \
 		${.CURDIR}/cublas_vector_update.h ${.CURDIR}/vector_value.h \
 		${.CURDIR}/gemm_math.h
 
-cublas_vector_update_device.o: ${VECTOR_UPDATE_DEPS} ${CB_LOWER}
+cublas_vector_update_device.o: ${VECTOR_UPDATE_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
-cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS} ${CB_LOWER}
+cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
 OBJS+=		cublas_trsm_device.o
@@ -129,22 +144,22 @@ TRSM_DEPS=	${.CURDIR}/device/scalar_load.h ${TRSM_DEVICE} ${.CURDIR}/trsm_math.h
 		${.CURDIR}/gemm_math.h ${SDK_HEADERS}/cuComplex.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
 		${SDK_HEADERS}/cublas_solver_api.h
-cublas_trsm_device.o: ${TRSM_DEPS} ${CB_LOWER}
+cublas_trsm_device.o: ${TRSM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}
-cublas_trsm_device.pico: ${TRSM_DEPS} ${CB_LOWER}
+cublas_trsm_device.pico: ${TRSM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}
 OBJS+=		cublas_lu_solve_device.o
-LU_SOLVE_MATH_DEPS=	${.CURDIR}/lu_solve_math.h \
+LU_SOLVE_MATH_DEPS=	${.CURDIR}/lu_solve_math.h ${.CURDIR}/device/scalar_load.h \
 		${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
 		${.CURDIR}/complex_f64_math.h ${.CURDIR}/gemm_math.h \
 		${SDK_HEADERS}/cublas_solver_api.h
 LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${LU_SOLVE_MATH_DEPS}
-cublas_lu_solve_device.o: ${LU_SOLVE_DEPS} ${CB_LOWER}
+cublas_lu_solve_device.o: ${LU_SOLVE_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
-cublas_lu_solve_device.pico: ${LU_SOLVE_DEPS} ${CB_LOWER}
+cublas_lu_solve_device.pico: ${LU_SOLVE_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
 .endif
@@ -155,10 +170,10 @@ OBJS+=		cublas_vector_reduce_device.o
 REDUCE_CUDA=	${.CURDIR}/device/cublas_vector_reduce.cu
 REDUCE_DEPS=	${.CURDIR}/device/norm_root.h ${REDUCE_CUDA} ${.CURDIR}/vector_reduce_math.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h
-cublas_vector_reduce_device.o: ${REDUCE_DEPS} ${CB_LOWER}
+cublas_vector_reduce_device.o: ${REDUCE_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${REDUCE_CUDA} -o ${.TARGET}
-cublas_vector_reduce_device.pico: ${REDUCE_DEPS} ${CB_LOWER}
+cublas_vector_reduce_device.pico: ${REDUCE_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${REDUCE_CUDA} -o ${.TARGET}
 .endif
@@ -171,10 +186,10 @@ LU_FACTOR_MATH_DEPS=	${.CURDIR}/lu_factor_math.h \
 		${.CURDIR}/lu_scalar_math.h ${.CURDIR}/complex_f64_math.h \
 		${SDK_HEADERS}/cuComplex.h ${SDK_HEADERS}/cublas_solver_api.h
 LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${LU_FACTOR_MATH_DEPS}
-cublas_lu_factor_device.o: ${LU_FACTOR_DEPS} ${CB_LOWER}
+cublas_lu_factor_device.o: ${LU_FACTOR_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
-cublas_lu_factor_device.pico: ${LU_FACTOR_DEPS} ${CB_LOWER}
+cublas_lu_factor_device.pico: ${LU_FACTOR_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
 .endif
@@ -189,10 +204,10 @@ GETRI_DEPS=	${GETRI_DEVICE} ${.CURDIR}/cublas_getri.h \
 		${.CURDIR}/matrix_memory_region.h \
 		${.CURDIR}/lu_inverse_math.h ${LU_SOLVE_MATH_DEPS} \
 		${.CURDIR}/vector_value.h
-cublas_getri_device.o: ${GETRI_DEPS} ${CB_LOWER}
+cublas_getri_device.o: ${GETRI_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GETRI_CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${GETRI_DEVICE} -o ${.TARGET}
-cublas_getri_device.pico: ${GETRI_DEPS} ${CB_LOWER}
+cublas_getri_device.pico: ${GETRI_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GETRI_CUDAFLAGS} -fPIC \
 	    -iquote${SDKINC} -c ${GETRI_DEVICE} -o ${.TARGET}
 .endif
@@ -206,10 +221,10 @@ MATINV_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
 MATINV_DEPS=	${MATINV_DEVICE} ${.CURDIR}/cublas_matinv.h \
 		${.CURDIR}/lu_inverse_math.h ${LU_SOLVE_MATH_DEPS} \
 		${.CURDIR}/vector_value.h ${LU_FACTOR_MATH_DEPS}
-cublas_matinv_device.o: ${MATINV_DEPS} ${CB_LOWER}
+cublas_matinv_device.o: ${MATINV_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${MATINV_CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${MATINV_DEVICE} -o ${.TARGET}
-cublas_matinv_device.pico: ${MATINV_DEPS} ${CB_LOWER}
+cublas_matinv_device.pico: ${MATINV_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${MATINV_CUDAFLAGS} -fPIC \
 	    -iquote${SDKINC} -c ${MATINV_DEVICE} -o ${.TARGET}
 .endif
@@ -221,13 +236,14 @@ QR_DEVICE=	${.CURDIR}/device/cublas_qr.cu
 # The native PTX module loader does not support initialized lookup tables.
 QR_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
 QR_DEPS=	${QR_DEVICE} ${.CURDIR}/cublas_qr.h ${.CURDIR}/qr_factor_math.h \
-		${.CURDIR}/vector_reduce_math.h ${.CURDIR}/vector_value.h \
+		${.CURDIR}/vector_reduce_math.h ${.CURDIR}/device/norm_root.h \
+		${.CURDIR}/vector_value.h \
 		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h \
 		${SDKINC}/cublas_solver_api.h
-cublas_qr_device.o: ${QR_DEPS} ${CB_LOWER}
+cublas_qr_device.o: ${QR_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${QR_CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${QR_DEVICE} -o ${.TARGET}
-cublas_qr_device.pico: ${QR_DEPS} ${CB_LOWER}
+cublas_qr_device.pico: ${QR_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${QR_CUDAFLAGS} -fPIC \
 	    -iquote${SDKINC} -c ${QR_DEVICE} -o ${.TARGET}
 .endif
@@ -238,17 +254,17 @@ OBJS+=		cublas_gels_device.o
 GELS_DEVICE=	${.CURDIR}/device/cublas_gels.cu
 # The native PTX loader does not accept initialized lookup tables.
 GELS_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
-GELS_DEPS=	${GELS_DEVICE} ${.CURDIR}/gels_math.h ${.CURDIR}/cublas_qr.h \
+GELS_DEPS=	${GELS_DEVICE} ${.CURDIR}/device/scalar_load.h ${.CURDIR}/device/norm_root.h ${.CURDIR}/gels_math.h ${.CURDIR}/cublas_qr.h \
 		${.CURDIR}/qr_factor_math.h \
 		${.CURDIR}/vector_reduce_math.h ${.CURDIR}/vector_value.h \
 		${.CURDIR}/trsm_math.h \
 		${.CURDIR}/complex_f64_math.h ${.CURDIR}/cublas_trsm.h \
 		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h \
 		${SDKINC}/cublas_solver_api.h
-cublas_gels_device.o: ${GELS_DEPS} ${CB_LOWER}
+cublas_gels_device.o: ${GELS_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GELS_CUDAFLAGS} \
 	    -c ${GELS_DEVICE} -o ${.TARGET}
-cublas_gels_device.pico: ${GELS_DEPS} ${CB_LOWER}
+cublas_gels_device.pico: ${GELS_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GELS_CUDAFLAGS} -fPIC \
 	    -c ${GELS_DEVICE} -o ${.TARGET}
 .endif
@@ -262,10 +278,10 @@ DGMM_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
 DGMM_DEPS=	${DGMM_DEVICE} ${.CURDIR}/cublas_dgmm.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h \
 		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
-cublas_dgmm_device.o: ${DGMM_DEPS} ${CB_LOWER}
+cublas_dgmm_device.o: ${DGMM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${DGMM_CUDAFLAGS} \
 	    -c ${DGMM_DEVICE} -o ${.TARGET}
-cublas_dgmm_device.pico: ${DGMM_DEPS} ${CB_LOWER}
+cublas_dgmm_device.pico: ${DGMM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${DGMM_CUDAFLAGS} -fPIC \
 	    -c ${DGMM_DEVICE} -o ${.TARGET}
 .endif
@@ -277,10 +293,10 @@ RANKK_DEVICE=	${.CURDIR}/device/cublas_rankk.cu
 RANKK_DEPS=	${RANKK_DEVICE} ${.CURDIR}/cublas_rankk.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h
 RANKK_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
-cublas_rankk_device.o: ${RANKK_DEPS} ${CB_LOWER}
+cublas_rankk_device.o: ${RANKK_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${RANKK_CUDAFLAGS} \
 	    -c ${RANKK_DEVICE} -o ${.TARGET}
-cublas_rankk_device.pico: ${RANKK_DEPS} ${CB_LOWER}
+cublas_rankk_device.pico: ${RANKK_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${RANKK_CUDAFLAGS} -fPIC \
 	    -c ${RANKK_DEVICE} -o ${.TARGET}
 
@@ -292,10 +308,10 @@ GER_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
 GER_DEPS=	${GER_DEVICE} ${.CURDIR}/cublas_ger.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h \
 		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
-cublas_ger_device.o: ${GER_DEPS} ${CB_LOWER}
+cublas_ger_device.o: ${GER_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GER_CUDAFLAGS} \
 	    -c ${GER_DEVICE} -o ${.TARGET}
-cublas_ger_device.pico: ${GER_DEPS} ${CB_LOWER}
+cublas_ger_device.pico: ${GER_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${GER_CUDAFLAGS} -fPIC \
 	    -c ${GER_DEVICE} -o ${.TARGET}
 .endif
@@ -309,10 +325,10 @@ TRMM_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
 TRMM_DEPS=	${TRMM_DEVICE} ${.CURDIR}/cublas_trmm.h \
 		${.CURDIR}/matrix_add_math.h ${.CURDIR}/vector_value.h \
 		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
-cublas_trmm_device.o: ${TRMM_DEPS} ${CB_LOWER}
+cublas_trmm_device.o: ${TRMM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${TRMM_CUDAFLAGS} \
 	    -c ${TRMM_DEVICE} -o ${.TARGET}
-cublas_trmm_device.pico: ${TRMM_DEPS} ${CB_LOWER}
+cublas_trmm_device.pico: ${TRMM_DEPS} ${CB_LOWER_DEP}
 	${CUDA_COMPILE} ${TRMM_CUDAFLAGS} -fPIC \
 	    -c ${TRMM_DEVICE} -o ${.TARGET}
 .endif
