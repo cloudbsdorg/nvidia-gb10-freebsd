@@ -96,10 +96,17 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 git_() { git -c safe.directory="$REPO" --no-optional-locks -C "$REPO" "$@"; }
 case ${COMMIT:-HEAD} in -*) echo "check-be.sh: the commit must not start with a dash" >&2; exit 2 ;; esac
 NO_GIT=0
-if [ "${GB10_TEST_HOOKS:-0}" = 1 ] && [ "$(id -u)" != 0 ] && [ "${NVNT_NO_GIT_CHECK:-0}" = 1 ] && ! git_ rev-parse --git-dir > /dev/null 2>&1; then
+# A tree with no history to compare with: an archive (no git directory) or a repository that has no commit yet.
+NO_HISTORY=0
+git_ rev-parse --git-dir > /dev/null 2>&1 && git_ rev-parse --verify --quiet "HEAD^{commit}" > /dev/null 2>&1 || NO_HISTORY=1
+if [ "${GB10_TEST_HOOKS:-0}" = 1 ] && [ "$(id -u)" != 0 ] && [ "${NVNT_NO_GIT_CHECK:-0}" = 1 ] && [ "$NO_HISTORY" = 1 ]; then
 	# An archive has no commit id: keep COMMIT empty and use NO_GIT to record the deliberate rev-parse bypass.
 	NO_GIT=1; COMMIT=${COMMIT:-}
 else
+	if [ "$NO_HISTORY" = 1 ] && [ -z "$COMMIT" ]; then
+		echo "check-be.sh: $REPO has no commit to compare with (give -c, or run it from a repository that has history)" >&2
+		exit 2
+	fi
 	COMMIT=$(git_ rev-parse --verify --end-of-options "${COMMIT:-HEAD}^{commit}" 2> /dev/null) || { echo "check-be.sh: -c names no commit of $REPO" >&2; exit 2; }
 fi
 
