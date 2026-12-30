@@ -341,6 +341,9 @@ def cond_constant(line):
     Time:  O(1).
     Space: O(1).
     """
+    # a comment on the directive line says nothing about the condition
+    line = re.sub(r"/\*.*?\*/", " ", line)
+    line = re.sub(r"//.*$", "", line).rstrip()
     if COND_ZERO.match(line):
         return False
     if COND_NONZERO.match(line):

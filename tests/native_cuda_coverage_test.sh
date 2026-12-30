@@ -138,14 +138,20 @@ elif mode == "test-body-inactive":
     set_repo(r, "tests/fixtures/coverage-name.c", "inactive_body_name")
     r["item"] = "cuFixtureSymbol"
 elif mode in ("test-body-elif", "test-body-elif-live", "test-body-paren",
-              "test-body-elif-taken", "test-body-hex", "test-body-octal"):
+              "test-body-elif-taken", "test-body-hex", "test-body-octal",
+              "test-body-line-comment", "test-body-block-comment",
+              "test-body-comment-inside", "test-body-line-comment-live"):
     r = first(repo_covered)
     name = {"test-body-elif": "elif_dead_body_name",
             "test-body-elif-live": "elif_live_body_name",
             "test-body-paren": "paren_dead_body_name",
             "test-body-elif-taken": "elif_taken_body_name",
             "test-body-hex": "hex_dead_body_name",
-            "test-body-octal": "octal_dead_body_name"}[mode]
+            "test-body-octal": "octal_dead_body_name",
+            "test-body-line-comment": "line_comment_dead_body_name",
+            "test-body-block-comment": "block_comment_dead_body_name",
+            "test-body-comment-inside": "comment_inside_dead_body_name",
+            "test-body-line-comment-live": "line_comment_live_body_name"}[mode]
     set_repo(r, "tests/fixtures/coverage-name.c", name)
     r["item"] = "cuFixtureSymbol"
 elif mode == "test-body-cublas":
@@ -478,6 +484,9 @@ for CASE in "no-status status-missing" "unknown-status status-unknown" \
     "test-body-elif-taken test-body-missing" \
     "test-body-hex test-body-missing" \
     "test-body-octal test-body-missing" \
+    "test-body-line-comment test-body-missing" \
+    "test-body-block-comment test-body-missing" \
+    "test-body-comment-inside test-body-missing" \
     "test-body-cublas test-body-missing" \
     "test-name-quoted-label test-name-not-found" \
     "test-body-global test-body-missing" \
@@ -523,7 +532,7 @@ done
 # The names a file really holds are taken: a definition of the fixture, and a
 # definition whose brace is on the line of its parameter list, are both
 # accepted, and nothing is reported.
-for CASE in "test-name-ok" "test-name-same-line-brace" "test-body-elif-live" "test-name-shell-if" "test-name-shell-ok" \
+for CASE in "test-name-ok" "test-name-same-line-brace" "test-body-elif-live" "test-body-line-comment-live" "test-name-shell-if" "test-name-shell-ok" \
     "test-name-shell-keyword" "test-name-bash-keyword" "stream-refusal-ok"; do
 	if ! python3 -I "$W/plant.py" "$CASE" "$DATA" "$W/ok-$CASE.jsonl" 2> "$W/err"; then
 		fail "(c) $CASE: could not plant the row"

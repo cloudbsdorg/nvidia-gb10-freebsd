@@ -87,6 +87,38 @@ octal_dead_body_name(void)
 }
 
 static void
+line_comment_dead_body_name(void)
+{
+#if 0 // the old body
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+block_comment_dead_body_name(void)
+{
+#if 0 /* the old body */
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+comment_inside_dead_body_name(void)
+{
+#if /* never */ 0
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+line_comment_live_body_name(void)
+{
+#if 1 // the live body
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
 paren_dead_body_name(void)
 {
 #if (0)
