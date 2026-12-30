@@ -31,4 +31,22 @@ void warp_names(FILE *);
 /* Run the warp mma exercise of that name: 0 passed, 1 failed, -1 unknown. */
 int warp_exercise(const char *);
 
+/* Print the names of the scalar, warp and block exercises, one per line. */
+void scalar_names(FILE *);
+
+/* Run the exercise of that name on the card: 0 passed, 1 failed, -1 unknown. */
+int scalar_exercise(const char *);
+
+/* Print the PTX of an exercise without a card: 0 printed, -1 unknown. */
+int scalar_dump(const char *);
+
+/* Print the names of the CPU and GPU coherence exercises, one per line. */
+void coherence_names(FILE *);
+
+/* Run the coherence exercise of that name: 0 passed, 1 failed, -1 unknown. */
+int coherence_exercise(const char *);
+
+/* Print the PTX of a coherence exercise without a card: 0 printed, -1 unknown. */
+int coherence_dump(const char *);
+
 #endif

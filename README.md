@@ -326,26 +326,34 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | `nvidia-modeset.ko` and `nvidia-drm.ko` load | works |
 | Display (DRM/KMS on the NVIDIA card: mode set, scan-out) | works: colour bars on the NVIDIA card's DRM node, found by PCI bus; Xorg modesetting at 2560x1440 on HDMI, software rendering only |
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
-| Device enumeration, native (`nvrm-info`, libnvrm) | untested on hardware (passes against a simulated device only) |
+| Device enumeration, native (`nvrm-info`, libnvrm) | passes against a simulated device; on a GB10 (`10de:2e12`) the test boot of 2026-12-22 (kit commit 7beea01d) ran it against `nvidia.ko` and 64 checks passed |
 | GPU monitoring, native (`gpu-smi`, libnvrm) | in the tree, against the fake backend and a scripted kernel; the test-boot kit runs it on the card, not yet on hardware |
-| Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
-| Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`), not yet on hardware |
+| Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`); that row passed on a GB10 in the test boot of 2026-12-22 (kit commit 7beea01d) |
+| Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`); that row passed on a GB10 in the test boot of 2026-12-22 (kit commit 7beea01d) |
 | Semaphore pool, CPU wait and OS event (libnvrm, `nvrm_sem(3)`, `nvrm_event(3)`) | passes against a simulated device only (the fake backend); untested on hardware |
 | Managed-memory session (libnvrm, `nvrm_managed(3)`) | passes against a simulated UVM device (the fake backend) and against a scripted `/dev/nvidia-uvm` and RM (the native transport); untested against the real module (`managed_probe` is the check to run there) |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
-| CUDA, native | in progress: the SDK tree carries `ptxas`, which compiles device code ahead of time through the PTX compiler helper, the real runtime (`libcudart.so.13`, `libcudart_static.a`), `libcudadevrt.a` and `libcuda.so.1`, so compile, link and launch work; a launch goes through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider, which runs no device code |
+| CUDA, native | in progress: the SDK tree carries `ptxas`, which compiles device code ahead of time through the PTX compiler helper, the real runtime (`libcudart.so.13`, `libcudart_static.a`), `libcudadevrt.a` and `libcuda.so.1`, so compile, link and launch work; a launch goes through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti in the test boot of 2026-12-15, and on a GB10 in the test boot of 2026-12-22, kit commit 7beea01d: 17 launch steps passed and 159 device rows of the coverage inventory passed) or on the fake provider, which runs no device code |
 | Wayfire on the NVIDIA output | not yet: Wayfire runs on the other GPU and the NVIDIA output stays blank. It needs cross-GPU import. A framebuffer without NVIDIA memory is refused with `EINVAL` |
 | Cross-GPU buffer import (PRIME) of system-memory buffers | implemented; not tested on hardware yet; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) |
 | Accelerated native rendering and native Vulkan (Mesa NVK) | The desktop render interface is a contract ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)). The NVK compute backend uses libnvrm and has run against a simulated RM. A native NVIDIA Vulkan LLM run has yet to be measured. |
 
-Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
-5060 Ti (GB206). The DGX Spark (GB10, `10de:2e12`, FreeBSD 16.0-CURRENT arm64) is the
-primary GB10 test target, next to the Altra box: native CUDA, this driver and basalt are to be
-tested there. Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
-GPUs, amd64. The SMMU module of ours is a separate piece and has not run on a GB10 either, so
-what follows is what it is written to do, not a measured result.
+Tested on two machines: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
+5060 Ti (GB206), and the DGX Spark (GB10, `10de:2e12`, FreeBSD 16.0-CURRENT arm64), the
+primary GB10 test target. On the GB10 the native test boot of 2026-12-22 (kit commit 7beea01d)
+loaded `gb10smmu.ko`, the GSP firmware module, `nvidia.ko`, `nvidia-modeset.ko` and
+`nvidia-uvm.ko` with no Linux layer, and 53 rows ran with none failed: `nvrm-info`, the UVM
+ioctl and owner checks, the libnvrm memory, channel and launch rows, `cuda_mem_probe`, the
+native CUDA launch row and the device rows of the coverage inventory: its table lists 159
+rows with a pass, 156 of them carry the evidence of the run in the inventory, and three
+(`runtime_api-0046`, `runtime_api-0062`, `runtime_api-0068`: `cudaStreamAddCallback`,
+`cudaLaunchHostFunc`, `cudaEventRecordWithFlags`) are excluded because `libcudart` of this tree
+does not export them and the program that ran under those ids is not in the tree. That run is marked
+incomplete: PRIME import, the render uAPI and NVK on libnvrm were not available in its kit.
+Not tested yet: other arm64 machines, other GPUs, amd64. What follows outside those rows is
+what the code is written to do, not a measured result.
 
 On the DGX Spark (GB10) FreeBSD leaves the SMMU in front of the GPU in global bypass, so the GPU's
 firmware cannot translate its own addresses.
@@ -1919,8 +1927,12 @@ format is version 3.1. The inventory uses one schema file per major version, cur
 
 The statuses are `covered-tested` (a test of ours drives it), `covered-untested` (a test of ours drives
 it as well, but no run on a device proves it), `implemented-untested` and `missing`; an entry point that is
-exported but refuses its work is `missing`. A `covered-tested` row makes no claim about a device: the
-rows the test boot proved carry the evidence of the run and the others carry none. `covered-tested` for
+exported but refuses its work is `missing`. A `covered-tested` row makes no claim about a device. A row carries the
+evidence of a run on a card only when the table of that run in `tests/native-tools-testboot/device/runs/`
+names its row ID with a pass; the evidence says the date, the card and the kit commit of the run, and no
+row has it because another row ran. The one table in the tree is the GB10 test boot of 2026-12-22 (kit
+commit 7beea01d, 159 rows listed with a pass, 156 with evidence, 3 excluded as above); `device/record_run.py` writes the evidence into the inventory
+and `device/coverage_test.py` checks it against the tables and the log of the run (the output files of the programs were not kept). `covered-tested` for
 PTX means the CPU evaluator of the compiler suites, never a device. A kernel of ours has run on a GPU:
 the saxpy and the shared-memory kernel of the 2026-12-15 test boot on the RTX 5060 Ti (sm_120), and the
 rows that carry that run say so. A row is `covered-untested` when the fix of the nvrm provider of

@@ -43,7 +43,8 @@ done
 build startup "$source_dir/device_startup.c"
 build sgemm "$source_dir/device_sgemm.c" -I.
 build ptx "$source_dir/device_ptx.c"
-build math "$source_dir/device_math.c" "$source_dir/device_math_warp.c"
+build math "$source_dir/device_math.c" "$source_dir/device_math_warp.c" "$source_dir/device_math_scalar.c" "$source_dir/device_math_coherence.c" -pthread
 build occupancy "$source_dir/device_occupancy.cc"
+build occupancy_blocks "$source_dir/occupancy_blocks.c"
 build directives "$source_dir/device_directives.c"
 cp "$source_dir/device-cuda-rows.txt" "$p/"

@@ -1,0 +1,3 @@
+runtime_api-0046	cudaStreamAddCallback is not exported by libcudart of this tree (Version.map has no name, no source, the inventory says missing); the program that ran under this id is not in the tree
+runtime_api-0062	cudaLaunchHostFunc is not exported by libcudart of this tree (Version.map has no name, no source, the inventory says missing); the program that ran under this id is not in the tree
+runtime_api-0068	cudaEventRecordWithFlags is not exported by libcudart of this tree (Version.map has no name, no source, the inventory says missing); the program that ran under this id is not in the tree

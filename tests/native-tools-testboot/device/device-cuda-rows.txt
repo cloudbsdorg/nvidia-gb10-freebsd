@@ -141,3 +141,21 @@ cublas_types-0007 device_fast
 cublas_types-0008 device_fast
 cublas_types-0011 device_fp8
 cublas_types-0012 device_fp4
+ptx-0004 device_math scalar_mad
+ptx-0008 device_math scalar_div
+ptx-0019 device_math scalar_bfe
+ptx-0023 device_math scalar_dp4a
+ptx-0058 device_math scalar_selp
+ptx-0110 device_math scalar_barrier
+ptx-0115 device_math scalar_membar
+ptx-0121 device_math scalar_red
+ptx-0123 device_math scalar_vote
+ptx-0125 device_math scalar_redux
+ptx-0153 device_math scalar_vsub4
+ptx-0154 device_math scalar_vset4
+ptx-0223 device_math scalar_trap
+ptx-0224 device_math scalar_brkpt
+ptx-0117 device_math sysatomic
+ptx-0072 device_math sysflag
+ptx-0076 device_math sysflag
+gb20x_blocks_per_sm-0001 device_occupancy_blocks

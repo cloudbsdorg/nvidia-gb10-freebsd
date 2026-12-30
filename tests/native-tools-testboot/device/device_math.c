@@ -97,13 +97,20 @@ main(int argc, char **argv)
 	void *params[] = { &ptr };
 	uint32_t data[BUFFER_BYTES / sizeof(uint32_t)] = { 0 };
 
+	if (argc == 3 && strcmp(argv[2], "--ptx") == 0)
+		return ((scalar_dump(argv[1]) != 0 && coherence_dump(argv[1]) != 0));
 	if (argc != 2)
 		return (1);
 	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
 		if (strcmp(argv[1], cases[i].name) == 0)
 			test = &cases[i];
 	if (!test) {
-		int status = warp_exercise(argv[1]);
+		int status = scalar_exercise(argv[1]);
+
+		if (status < 0)
+			status = warp_exercise(argv[1]);
+		if (status < 0)
+			status = coherence_exercise(argv[1]);
 
 		if (status < 0) {
 			fprintf(stderr, "device_math: unknown exercise %s; the names are:\n",
@@ -111,6 +118,8 @@ main(int argc, char **argv)
 			for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
 				fprintf(stderr, "%s\n", cases[i].name);
 			warp_names(stderr);
+			scalar_names(stderr);
+			coherence_names(stderr);
 		}
 		return (status != 0);
 	}

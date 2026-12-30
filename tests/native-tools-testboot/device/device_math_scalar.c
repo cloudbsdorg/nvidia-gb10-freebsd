@@ -1,0 +1,620 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * device_math_scalar.c - the scalar, warp and block forms of PTX that no
+ * program of the kit checked on a card: mad, div, bfe, dp4a, selp, bar.sync,
+ * membar and fence, red, vote, redux, vsub4, vset4, trap and brkpt.  Each
+ * exercise runs one block of 64 threads, every thread with its own inputs
+ * a, b and c (words of a deterministic table that holds the edge values),
+ * and compares every word the kernel writes with a host reference written
+ * from the PTX manual.  The names are scalar_NAME; `device_math scalar_NAME
+ * --ptx` prints the program without a card and `device_math scalar_selftest`
+ * checks the references against numbers worked out by hand.
+ */
+#include <cuda.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "device_math.h"
+
+enum {
+	THREADS = 64,
+	WARP = 32,
+	ARRAYS = 8,		/* a, b, c in; d, e, f out; two spare */
+	SPARE_WORDS = 16,	/* scratch of the exercises that need memory */
+	WORDS = ARRAYS * THREADS + SPARE_WORDS,
+	PTX_BYTES = 4096,
+	IN_A = 0, IN_B = THREADS, IN_C = 2 * THREADS,
+	OUT_D = 3 * THREADS, OUT_E = 4 * THREADS, OUT_F = 5 * THREADS,
+	SCRATCH = ARRAYS * THREADS,
+	WORD_BYTES = 4,
+	SPIN_LIMIT = 20000000,
+	POISON = 0xdead0000u,
+};
+
+typedef void (*reference)(const uint32_t *in, uint32_t *expect);
+
+struct scalar_case {
+	const char *name;
+	const char *code;	/* statements; see the registers in kernel_text */
+	reference ref;
+	int must_fail;		/* the launch must not complete (trap, brkpt) */
+};
+
+/* ---- the inputs -------------------------------------------------------- */
+
+static uint32_t
+next_random(uint32_t *state)
+{
+	*state ^= *state << 13;
+	*state ^= *state >> 17;
+	*state ^= *state << 5;
+	return (*state);
+}
+
+/* Edge values first, then pseudo random words from a fixed seed. */
+static void
+make_inputs(uint32_t *in)
+{
+	static const uint32_t edges[] = { 0, 1, 2, 0x7f, 0x80, 0xff, 0x100,
+	    0x7fffffffu, 0x80000000u, 0x80000001u, 0xffffffffu, 0xfffffffeu,
+	    0x01020304u, 0xfffefdfcu, 0x80ff7f01u, 0x7f80017fu };
+	uint32_t state = 0x2545f491u;
+	unsigned i;
+
+	for (i = 0; i < ARRAYS * THREADS; i++)
+		in[i] = next_random(&state);
+	for (i = 0; i < THREADS; i++) {
+		in[IN_A + i] = i < sizeof(edges) / sizeof(*edges) ?
+		    edges[i] : in[IN_A + i];
+		in[IN_B + i] = (i + 5) < sizeof(edges) / sizeof(*edges) ?
+		    edges[i + 5] : in[IN_B + i];
+	}
+	for (i = 0; i < SPARE_WORDS; i++)
+		in[SCRATCH + i] = 0;
+}
+
+
+/* ---- the references (PTX manual of the instruction, section named) ------- */
+
+static uint32_t
+byte_of(uint32_t w, unsigned i)
+{
+	return ((w >> (8 * i)) & 0xffu);
+}
+
+static int32_t
+sbyte_of(uint32_t w, unsigned i)
+{
+	return ((int8_t)byte_of(w, i));
+}
+
+/* 9.7.1.5 mad.lo.s32: the low 32 bits of a * b + c. */
+static void
+ref_mad(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++)
+		x[OUT_D + i] = (uint32_t)((uint64_t)in[IN_A + i] * in[IN_B + i] +
+		    in[IN_C + i]);
+}
+
+/* The divisor of a lane: never zero, never -1 with INT_MIN (undefined). */
+static uint32_t
+divisor(const uint32_t *in, unsigned i)
+{
+	uint32_t b = in[IN_B + i];
+
+	if (b == 0 || b == 0xffffffffu)
+		b = 3;
+	return (b);
+}
+
+/* 9.7.1.8 div.s32, div.u32: the quotient truncated toward zero. */
+
+static float
+as_float(uint32_t w)
+{
+	float f;
+
+	memcpy(&f, &w, sizeof(f));
+	return (f);
+}
+
+static uint32_t
+float_bits(float f)
+{
+	uint32_t w;
+
+	memcpy(&w, &f, sizeof(w));
+	return (w);
+}
+
+/* 9.7.3 div.rn.f32 on inputs that are normal numbers: IEEE division. */
+static uint32_t
+finite_input(uint32_t w, unsigned i)
+{
+	return (0x3f800000u | (w & 0x007fffffu) | ((i & 7u) << 23));
+}
+
+/* d and e: the integer quotients; f: div.rn.f32 of two normal numbers. */
+static void
+ref_div(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++) {
+		uint32_t a = in[IN_A + i], b = divisor(in, i);
+
+		x[OUT_D + i] = (uint32_t)((int32_t)a / (int32_t)b);
+		x[OUT_E + i] = a / b;
+		x[OUT_F + i] = float_bits(as_float(finite_input(in[IN_A + i], i)) /
+		    as_float(finite_input(in[IN_B + i], i + 3)));
+	}
+}
+
+/* 9.7.1.20 bfe: the pseudo code of the manual, bit by bit.  The compiler takes
+ * constant position and length that stay inside the register: three pairs, one
+ * per result array. */
+static uint64_t
+bfe_ref(uint64_t a, uint32_t b, uint32_t c, int is_signed, unsigned msb)
+{
+	unsigned pos = b & 0xff, len = c & 0xff, sbit, i;
+	uint64_t d = 0;
+
+	if (!is_signed || len == 0)
+		sbit = 0;
+	else {
+		unsigned top = pos + len - 1 < msb ? pos + len - 1 : msb;
+
+		sbit = (a >> top) & 1;
+	}
+	for (i = 0; i <= msb; i++) {
+		unsigned bit = (i < len && pos + i <= msb) ? (a >> (pos + i)) & 1 : sbit;
+
+		d |= (uint64_t)bit << i;
+	}
+	return (d);
+}
+
+static void
+ref_bfe(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++) {
+		uint32_t a = in[IN_A + i];
+
+		x[OUT_D + i] = (uint32_t)bfe_ref(a, 4, 8, 0, 31);
+		x[OUT_E + i] = (uint32_t)bfe_ref(a, 4, 8, 1, 31);
+		x[OUT_F + i] = (uint32_t)bfe_ref(a, 16, 16, 1, 31);
+	}
+}
+
+/* 9.7.1.24 dp4a: c plus the four byte products, unsigned and signed. */
+static void
+ref_dp4a(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++) {
+		uint32_t a = in[IN_A + i], b = in[IN_B + i], c = in[IN_C + i];
+		uint32_t u = c;
+		uint32_t s = c;	/* the sum wraps modulo 2^32 as the PTX says */
+
+		for (unsigned k = 0; k < 4; k++) {
+			u += byte_of(a, k) * byte_of(b, k);
+			s += (uint32_t)(sbyte_of(a, k) * sbyte_of(b, k));
+		}
+		x[OUT_D + i] = u;
+		x[OUT_E + i] = s;
+	}
+}
+
+/* 9.7.6 selp: a when the predicate is true, else b; the predicate is the low bit of c. */
+static void
+ref_selp(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++)
+		x[OUT_D + i] = (in[IN_C + i] & 1) ? in[IN_A + i] : in[IN_B + i];
+}
+
+/* 9.7.11 bar.sync: after the barrier a thread reads what the thread of the
+ * other warp wrote before it. */
+static void
+ref_barrier(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++)
+		x[OUT_D + i] = in[IN_A + (i + WARP) % THREADS];
+}
+
+/* 9.7.11 membar and fence: the consumer in the second warp sees the data the
+ * producer in the first warp wrote before its fences and its flag. */
+static void
+ref_membar(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++)
+		x[OUT_D + i] = in[IN_A + i];
+	x[OUT_D + WARP] = in[IN_A] ^ 0x5a5a5a5au;
+	x[SCRATCH] = in[IN_A] ^ 0x5a5a5a5au;
+	x[SCRATCH + 1] = 1;
+}
+
+/* 9.7.11 red: add, max, or, min and and into five words, all 64 threads. */
+static void
+ref_red(const uint32_t *in, uint32_t *x)
+{
+	uint32_t sum = 0, max = 0, or = 0, min = 0xffffffffu, and = 0xffffffffu;
+
+	for (unsigned i = 0; i < THREADS; i++) {
+		uint32_t a = in[IN_A + i];
+
+		sum += a;
+		if (a > max)
+			max = a;
+		or |= a;
+		if (a < min)
+			min = a;
+		and &= a;
+	}
+	/* the words start at the values below: 0, 0, 0, all ones, all ones */
+	x[SCRATCH] = sum;
+	x[SCRATCH + 1] = max;
+	x[SCRATCH + 2] = or;
+	x[SCRATCH + 3] = min;
+	x[SCRATCH + 4] = and;
+}
+
+/* The predicate of the vote exercises: the low two bits of a, true when set. */
+static unsigned
+vote_pred(const uint32_t *in, unsigned i)
+{
+	unsigned warp = i / WARP;
+
+	/* warp 0: mixed, warp 1: all lanes true */
+	return (warp == 1 ? 1 : (in[IN_A + i] & 3) != 0);
+}
+
+/* 9.7.13 vote.sync: ballot of the lanes, and all, any and uni of the warp. */
+static void
+ref_vote(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned w = 0; w < THREADS / WARP; w++) {
+		uint32_t ballot = 0;
+		unsigned all = 1, any = 0, i;
+
+		for (i = 0; i < WARP; i++) {
+			unsigned p = vote_pred(in, w * WARP + i);
+
+			ballot |= (uint32_t)p << i;
+			all &= p;
+			any |= p;
+		}
+		for (i = 0; i < WARP; i++) {
+			x[OUT_D + w * WARP + i] = ballot;
+			x[OUT_E + w * WARP + i] = all | (any << 1) |
+			    ((all || !any) << 2);
+		}
+	}
+}
+
+/* 9.7.13 redux.sync: add, min (unsigned) and max (signed) of a over the warp in
+ * d, e and f, and lane 0 of each warp writes the and, the or and the xor to the
+ * scratch words 3 * warp .. 3 * warp + 2. */
+static void
+ref_redux(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned w = 0; w < THREADS / WARP; w++) {
+		uint32_t sum = 0, min = 0xffffffffu;
+		int32_t max = INT32_MIN;
+
+		for (unsigned i = 0; i < WARP; i++) {
+			uint32_t a = in[IN_A + w * WARP + i];
+
+			sum += a;
+			if (a < min)
+				min = a;
+			if ((int32_t)a > max)
+				max = (int32_t)a;
+		}
+		for (unsigned i = 0; i < WARP; i++) {
+			x[OUT_D + w * WARP + i] = sum;
+			x[OUT_E + w * WARP + i] = min;
+			x[OUT_F + w * WARP + i] = (uint32_t)max;
+		}
+		uint32_t and = 0xffffffffu, or = 0, xor = 0;
+
+		for (unsigned i = 0; i < WARP; i++) {
+			uint32_t a = in[IN_A + w * WARP + i];
+
+			and &= a;
+			or |= a;
+			xor ^= a;
+		}
+		x[SCRATCH + 3 * w] = and;
+		x[SCRATCH + 3 * w + 1] = or;
+		x[SCRATCH + 3 * w + 2] = xor;
+	}
+}
+
+/* 9.7.20.2.3 vsub4, default selectors (a bytes 0..3, b bytes 0..3) and mask:
+ * the merge form keeps the low byte of each difference; the three results are
+ * unsigned, signed, and a signed a with an unsigned b.  The compiler refuses
+ * .sat, the accumulate form and a mask. */
+static void
+ref_vsub4(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++) {
+		uint32_t a = in[IN_A + i], b = in[IN_B + i];
+		uint32_t merge = 0, smerge = 0, mixed = 0;
+
+		for (unsigned k = 0; k < 4; k++) {
+			int32_t t = (int32_t)byte_of(a, k) - (int32_t)byte_of(b, k);
+			int32_t ts = sbyte_of(a, k) - sbyte_of(b, k);
+
+			merge |= ((uint32_t)t & 0xffu) << (8 * k);
+			smerge |= ((uint32_t)ts & 0xffu) << (8 * k);
+			mixed |= (((uint32_t)(sbyte_of(a, k) - (int32_t)byte_of(b, k))) & 0xffu) << (8 * k);
+		}
+		x[OUT_D + i] = merge;
+		x[OUT_E + i] = smerge;
+		x[OUT_F + i] = mixed;
+	}
+}
+
+/* 9.7.20.2.4 vset4: each byte compares to 1 or 0 and lands in its byte.  The
+ * compiler takes .eq and .ne and no accumulate form. */
+static void
+ref_vset4(const uint32_t *in, uint32_t *x)
+{
+	for (unsigned i = 0; i < THREADS; i++) {
+		uint32_t a = in[IN_A + i], b = in[IN_B + i];
+		uint32_t eq = 0, ne = 0, une = 0;
+
+		for (unsigned k = 0; k < 4; k++) {
+			eq |= (uint32_t)(byte_of(a, k) == byte_of(b, k)) << (8 * k);
+			ne |= (uint32_t)(sbyte_of(a, k) != sbyte_of(b, k)) << (8 * k);
+			une |= (uint32_t)(byte_of(a, k) != byte_of(b, k)) << (8 * k);
+		}
+		x[OUT_D + i] = eq;
+		x[OUT_E + i] = ne;
+		x[OUT_F + i] = une;
+	}
+}
+
+static void
+ref_none(const uint32_t *in, uint32_t *x)
+{
+	(void)in;
+	(void)x;
+}
+
+/* ---- the programs ------------------------------------------------------ */
+/* scratch words at the start: add, max, or start at 0, min and and at all ones */
+static void
+scratch_init(uint32_t *in)
+{
+	in[SCRATCH + 3] = 0xffffffffu;
+	in[SCRATCH + 4] = 0xffffffffu;
+}
+/* Registers: %a %b %c the inputs of the thread, %d %e %f its results (stored at
+ * the arrays d, e, f), %t its number, %p %q predicates, %rd the address of its
+ * word of array a (b is +256, c +512, d +768, e +1024, f +1280; %scr the first
+ * scratch word, +2048 + ...), %n and %m scratch b32. */
+
+#define SCRATCH_OFFSET (ARRAYS * THREADS * WORD_BYTES)
+
+static const struct scalar_case cases[] = {
+	{ "scalar_mad", "mad.lo.s32 %d,%a,%b,%c;", ref_mad, 0 },
+	{ "scalar_div", "mov.b32 %n,%b; setp.eq.u32 %p,%n,0; @%p mov.b32 %n,3;"
+	    "setp.eq.u32 %p,%n,0xffffffff; @%p mov.b32 %n,3;"
+	    "div.s32 %d,%a,%n; div.u32 %e,%a,%n;"
+	    "and.b32 %n,%a,0x007fffff; or.b32 %n,%n,0x3f800000;"
+	    "and.b32 %m,%t,7; shl.b32 %m,%m,23; or.b32 %n,%n,%m;"
+	    "and.b32 %x,%b,0x007fffff; or.b32 %x,%x,0x3f800000;"
+	    "add.u32 %m,%t,3; and.b32 %m,%m,7; shl.b32 %m,%m,23; or.b32 %x,%x,%m;"
+	    "div.rn.f32 %f,%n,%x;", ref_div, 0 },
+	{ "scalar_bfe", "bfe.u32 %d,%a,4,8; bfe.s32 %e,%a,4,8; bfe.s32 %f,%a,16,16;",
+	    ref_bfe, 0 },
+	{ "scalar_dp4a", "dp4a.u32.u32 %d,%a,%b,%c; dp4a.s32.s32 %e,%a,%b,%c;",
+	    ref_dp4a, 0 },
+	{ "scalar_selp", "and.b32 %n,%c,1; setp.ne.u32 %p,%n,0;"
+	    "selp.b32 %d,%a,%b,%p;", ref_selp, 0 },
+	{ "scalar_barrier", "add.u64 %sw,%sa,%rt; st.shared.b32 [%sw],%a; bar.sync 0;"
+	    "add.u32 %n,%t,32; and.b32 %n,%n,63; shl.b32 %n,%n,2;"
+	    "cvt.u64.u32 %sx,%n; add.u64 %sx,%sa,%sx; ld.shared.b32 %d,[%sx];",
+	    ref_barrier, 0 },
+	{ "scalar_membar", "mov.b32 %d,%a; setp.eq.u32 %p,%t,0; @%p bra produce;"
+	    "setp.eq.u32 %p,%t,32; @!%p bra finish; mov.u32 %n,0;"
+	    "wait: ld.volatile.global.b32 %m,[%scr+4]; setp.ne.u32 %p,%m,0;"
+	    "@%p bra seen; add.u32 %n,%n,1; setp.lt.u32 %p,%n,20000000;"
+	    "@%p bra wait; mov.b32 %d,0xdead0000; bra finish;"
+	    "seen: membar.gl; ld.volatile.global.b32 %d,[%scr]; bra finish;"
+	    "produce: xor.b32 %n,%a,0x5a5a5a5a; st.global.b32 [%scr],%n;"
+	    "membar.cta; membar.gl; membar.sys; fence.sc.gpu; fence.acq_rel.sys;"
+	    "mov.u32 %m,1; st.volatile.global.b32 [%scr+4],%m; finish:",
+	    ref_membar, 0 },
+	{ "scalar_red", "red.global.add.u32 [%scr],%a; red.global.max.u32 [%scr+4],%a;"
+	    "red.global.or.b32 [%scr+8],%a; red.global.min.u32 [%scr+12],%a;"
+	    "red.global.and.b32 [%scr+16],%a;", ref_red, 0 },
+	{ "scalar_vote", "and.b32 %n,%a,3; setp.ne.u32 %q,%n,0; shr.u32 %m,%t,5; setp.eq.u32 %p,%m,1;"
+	    "or.pred %q,%q,%p;"
+	    "vote.sync.ballot.b32 %d,%q,0xffffffff;"
+	    "vote.sync.all.pred %p,%q,0xffffffff; selp.b32 %e,1,0,%p;"
+	    "vote.sync.any.pred %p,%q,0xffffffff; selp.b32 %n,2,0,%p; or.b32 %e,%e,%n;"
+	    "vote.sync.uni.pred %p,%q,0xffffffff; selp.b32 %n,4,0,%p; or.b32 %e,%e,%n;",
+	    ref_vote, 0 },
+	{ "scalar_redux", "redux.sync.add.u32 %d,%a,0xffffffff;"
+	    "redux.sync.min.u32 %e,%a,0xffffffff; redux.sync.max.s32 %f,%a,0xffffffff;"
+	    "redux.sync.and.b32 %x,%a,0xffffffff; redux.sync.or.b32 %y,%a,0xffffffff;"
+	    "redux.sync.xor.b32 %z,%a,0xffffffff; and.b32 %n,%t,31;"
+	    "setp.eq.u32 %p,%n,0; shr.u32 %n,%t,5; mul.wide.u32 %rt,%n,12;"
+	    "add.u64 %rt,%scr,%rt; @%p st.global.b32 [%rt],%x;"
+	    "@%p st.global.b32 [%rt+4],%y; @%p st.global.b32 [%rt+8],%z;",
+	    ref_redux, 0 },
+	{ "scalar_vsub4", "vsub4.u32.u32.u32 %d,%a,%b,%c;"
+	    "vsub4.s32.s32.s32 %e,%a,%b,%c;"
+	    "vsub4.s32.u32.u32 %f,%a,%b,%c;", ref_vsub4, 0 },
+	{ "scalar_vset4", "vset4.u32.u32.eq %d,%a,%b,%c;"
+	    "vset4.s32.s32.ne %e,%a,%b,%c; vset4.u32.u32.ne %f,%a,%b,%c;",
+	    ref_vset4, 0 },
+	{ "scalar_trap", "setp.eq.u32 %p,%t,0; @%p trap;", ref_none, 1 },
+	{ "scalar_brkpt", "brkpt;", ref_none, 1 },
+};
+
+static const struct scalar_case *
+find_case(const char *name)
+{
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
+		if (strcmp(name, cases[i].name) == 0)
+			return (&cases[i]);
+	return (NULL);
+}
+
+static int
+kernel_text(const struct scalar_case *c, char *text, size_t size)
+{
+	int n = snprintf(text, size,
+	    ".version 8.8\n.target sm_120\n.address_size 64\n"
+	    ".visible .entry probe(.param .u64 ptr) {\n"
+	    ".reg .b64 %%rd; .reg .b64 %%scr; .reg .b64 %%rt; .reg .b64 %%sa; .reg .b64 %%sw; .reg .b64 %%sx;"
+	    " .reg .b32 %%a; .reg .b32 %%b; .reg .b32 %%c; .reg .b32 %%d;"
+	    " .reg .b32 %%e; .reg .b32 %%f; .reg .b32 %%t; .reg .b32 %%n;"
+	    " .reg .b32 %%m; .reg .b32 %%o; .reg .b32 %%x; .reg .b32 %%y; .reg .b32 %%z;"
+	    " .reg .pred %%p; .reg .pred %%q;\n"
+	    ".shared .align 4 .b8 sh[%d];\n"
+	    "ld.param.u64 %%rd,[ptr]; mov.u32 %%t,%%tid.x; shl.b32 %%o,%%t,2;"
+	    " cvt.u64.u32 %%rt,%%o; add.u64 %%scr,%%rd,%d; add.u64 %%rd,%%rd,%%rt;\n"
+	    "ld.global.b32 %%a,[%%rd]; ld.global.b32 %%b,[%%rd+%d];"
+	    " ld.global.b32 %%c,[%%rd+%d];\n"
+	    "mov.b32 %%d,0; mov.b32 %%e,0; mov.b32 %%f,0; mov.u64 %%sa,sh;\n"
+	    "%s\n"
+	    "st.global.b32 [%%rd+%d],%%d; st.global.b32 [%%rd+%d],%%e;"
+	    " st.global.b32 [%%rd+%d],%%f; ret;}\n",
+	    THREADS * WORD_BYTES, SCRATCH_OFFSET, THREADS * WORD_BYTES,
+	    2 * THREADS * WORD_BYTES, c->code, OUT_D * WORD_BYTES,
+	    OUT_E * WORD_BYTES, OUT_F * WORD_BYTES);
+
+	return (n < 0 || (size_t)n >= size ? -1 : 0);
+}
+
+void
+scalar_names(FILE *out)
+{
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
+		fprintf(out, "%s\n", cases[i].name);
+	fprintf(out, "scalar_selftest\n");
+}
+
+/* Print the program of an exercise, no card: 0 printed, -1 unknown. */
+int
+scalar_dump(const char *name)
+{
+	const struct scalar_case *c = find_case(name);
+	char text[PTX_BYTES];
+
+	if (c == NULL || kernel_text(c, text, sizeof(text)) != 0)
+		return (-1);
+	fputs(text, stdout);
+	return (0);
+}
+
+/* The references against numbers worked out by hand from the manual. */
+static int
+selftest_check(const char *what, uint32_t got, uint32_t want)
+{
+	if (got == want)
+		return (0);
+	printf("scalar_selftest: %s is %#x, the manual gives %#x\n", what, got, want);
+	return (1);
+}
+
+static int
+selftest(void)
+{
+	static uint32_t in[ARRAYS * THREADS], x[ARRAYS * THREADS];
+	int bad = 0;
+
+	memset(in, 0, sizeof(in));
+	/* bfe: pos 4 len 8 of 0xabcdef12 is 0xf1 (zero) and 0xfffffff1 (sign);
+	 * len 0 is 0; pos 40 of a negative number is all ones when signed */
+	bad += selftest_check("bfe.u32", (uint32_t)bfe_ref(0xabcdef12u, 4, 8, 0, 31), 0xf1);
+	bad += selftest_check("bfe.s32", (uint32_t)bfe_ref(0xabcdef12u, 4, 8, 1, 31), 0xfffffff1u);
+	bad += selftest_check("bfe len 0", (uint32_t)bfe_ref(0xffffffffu, 4, 0, 1, 31), 0);
+	bad += selftest_check("bfe pos beyond msb", (uint32_t)bfe_ref(0x80000000u, 40, 8, 1, 31), 0xffffffffu);
+	bad += selftest_check("bfe.s32 field past the msb", (uint32_t)bfe_ref(0x80000000u, 28, 8, 1, 31), 0xfffffff8u);
+	in[IN_A] = 0x01020304u;	/* bytes 4 3 2 1 */
+	in[IN_B] = 0x04030201u;	/* bytes 1 2 3 4 */
+	in[IN_C] = 10;
+	ref_dp4a(in, x);
+	bad += selftest_check("dp4a.u32", x[OUT_D], 10 + 4 + 6 + 6 + 4);
+	in[IN_A] = 0xff020304u;	/* bytes 4 3 2 -1 */
+	ref_dp4a(in, x);
+	bad += selftest_check("dp4a.s32", x[OUT_E], 10 + 4 + 6 + 6 - 4);
+	in[IN_A] = 0x05040302u;	/* bytes 2 3 4 5 */
+	in[IN_B] = 0x01020304u;	/* bytes 4 3 2 1 */
+	in[IN_C] = 7;
+	ref_vsub4(in, x);
+	/* the differences are -2 0 2 4 */
+	bad += selftest_check("vsub4 merge", x[OUT_D], 0x040200feu);
+	bad += selftest_check("vsub4 mixed", x[OUT_F], 0x040200feu);
+	ref_vset4(in, x);
+	bad += selftest_check("vset4.eq", x[OUT_D], 0x00000100u);
+	in[IN_A] = 0x00ff0080u;	/* signed bytes -128 0 -1 0 */
+	in[IN_B] = 0x00000000u;
+	ref_vset4(in, x);
+	bad += selftest_check("vset4.s32.ne", x[OUT_E], 0x00010001u);
+	return (bad != 0);
+}
+
+int
+scalar_exercise(const char *name)
+{
+	static uint32_t in[WORDS], expect[WORDS], got[WORDS];
+	const struct scalar_case *c = find_case(name);
+	char text[PTX_BYTES];
+	CUcontext ctx;
+	CUmodule module;
+	CUfunction fn;
+	CUdeviceptr ptr;
+	void *params[] = { &ptr };
+	unsigned i, failed = 0;
+
+	if (strcmp(name, "scalar_selftest") == 0)
+		return (selftest());
+	if (c == NULL)
+		return (-1);
+	make_inputs(in);
+	scratch_init(in);
+	memcpy(expect, in, sizeof(expect));
+	for (i = OUT_D; i < SCRATCH; i++)
+		expect[i] = 0;
+	c->ref(in, expect);
+	if (kernel_text(c, text, sizeof(text)) != 0)
+		return (1);
+	if (device_load(text, &ctx, &module, &fn) != 0)
+		return (1);
+	CHECK(cuMemAlloc(&ptr, sizeof(in)));
+	CHECK(cuMemcpyHtoD(ptr, in, sizeof(in)));
+	if (c->must_fail) {
+		CUresult launched = cuLaunchKernel(fn, 1, 1, 1, THREADS, 1, 1, 0,
+		    NULL, params, NULL);
+		CUresult synced = launched == CUDA_SUCCESS ? cuCtxSynchronize() : launched;
+		const char *error = "unknown";
+
+		cuGetErrorName(synced, &error);
+		printf("%s: the launch ended with %s, an error is expected\n", name, error);
+		return (synced == CUDA_SUCCESS);
+	}
+	if (device_launch(fn, THREADS, params) != 0)
+		return (1);
+	CHECK(cuMemcpyDtoH(got, ptr, sizeof(got)));
+	CHECK(cuMemFree(ptr));
+	if (device_unload(module, ctx) != 0)
+		return (1);
+	for (i = OUT_D; i < WORDS; i++)
+		if (got[i] != expect[i]) {
+			if (failed++ < 8)
+				printf("%s word %u (array %c lane %u) expected %#x received %#x\n",
+				    name, i, i < SCRATCH ? 'a' + (int)(i / THREADS) : 's',
+				    i % THREADS, expect[i], got[i]);
+		}
+	printf("%s %u of %u words differ\n", name, failed, WORDS - OUT_D);
+	return (failed != 0);
+}
