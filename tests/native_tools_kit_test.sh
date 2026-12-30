@@ -1708,7 +1708,7 @@ EOF
 	) && ok "GB10 requires live SBSA WCS.EN" || no "GB10 requires live SBSA WCS.EN"
 	sh "$KIT/recovery_test.sh" "$T" && ok "early wrappers, logged refusals, one shutdown and LOGIN handoff" || no "early wrappers, logged refusals, one shutdown and LOGIN handoff"
 	# the longest first stage the driver accepts, the base of an Altra host, the card programs and the evidence of the card record
-	for _bt in watchdog_plan boot_base ptx_card_row build_manifest compiler_record; do
+	for _bt in watchdog_plan boot_base ptx_card_row build_manifest compiler_record boot_dmesg; do
 		sh "$KIT/${_bt}_test.sh" "$T" > "$T/$_bt.test.out" 2>&1 && ok "${_bt}_test.sh: $(grep -c '^ok' "$T/$_bt.test.out") checks$(grep -q '^skip' "$T/$_bt.test.out" && echo ", part skipped (see the variables at its head)")" || no "${_bt}_test.sh failed: $(grep '^FAIL' "$T/$_bt.test.out" | head -3 | tr '\n' ';')"
 	done
 	# Replace the absolute hardware command before sourcing the functions.

@@ -146,6 +146,11 @@ ALLOW_FAKE_NOTE=
 [ -n "$BOOT_ALLOW_FAKE" ] || unset NVRM_BACKEND NVRM_FAKE_PROFILE NVRM_FAKE_FAIL BOOT_KLDSTAT BOOT_PCICONF BOOT_SYSCTL
 [ -z "$BOOT_ALLOW_FAKE" ] || ALLOW_FAKE_NOTE=1
 
+# the kernel messages of THIS boot: the buffer keeps the boots before it (see guard_boot_dmesg in the kit's guard.sh)
+boot_dmesg()
+{
+	dmesg | awk '/^---<<BOOT>>---/ { n = NR } { l[NR] = $0 } END { for (i = n; i <= NR; i++) if (i > 0) print l[i] }'
+}
 OUT=${1:?usage: BOOT_EXPECT_VRAM_BYTES=N BOOT_EXPECT_VRAM_RESERVE_MAX_BYTES=R BOOT_EXPECT_SM=M.m boot_nvrm_info.sh OUTDIR [NVRM_INFO [SCHEMA]]}
 INFO=${2:-nvrm-info}
 SCHEMA=${3:-}
@@ -206,7 +211,7 @@ info "linuxkpi modules loaded (not a Linux layer): $(awk '{print $5}' "$OUT/klds
 	$SYSCTL dev.nvidia
 } >"$OUT/sysctl.txt" 2>&1
 $PCICONF -lvb >"$OUT/pciconf.txt" 2>&1
-dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm-before.txt" 2>&1
+boot_dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm-before.txt" 2>&1
 
 # nvrm-info, every mode
 "$INFO" --json >"$OUT/nvrm-info.json" 2>"$OUT/nvrm-info.json.err"
@@ -535,7 +540,7 @@ linux_check "after nvrm-info ran" "$OUT/kldstat-after.txt"
 # the kernel log of the whole run, the probes included: what the driver and
 # the RM said about the channel is in it (the reason a refusal gave is in
 # the lines the driver printed when it refused)
-dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm.txt" 2>&1
+boot_dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm.txt" 2>&1
 
 # compare with the driver, GPU by GPU (boot_compare.py)
 python3 -I "$HERE/boot_compare.py" "$OUT" "$HERE/../.." >>"$R" 2>&1
