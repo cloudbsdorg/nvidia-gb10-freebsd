@@ -165,6 +165,11 @@ edit_rows "$R/$INV" 'for r in rows:
 expect "an id that changed its item is refused" "id-changed"
 reset
 edit_rows "$R/$INV" 'for r in rows:
+    if r.get("id") == "driver_api-0001":
+        r["item"] = r["item"].swapcase()'
+expect "an id whose item changed only its letter case is accepted" ""
+reset
+edit_rows "$R/$INV" 'for r in rows:
     if r.get("id") == "arch_matrix-0001":
         r["min_sm"] = 80'
 expect "an id that changed only min_sm is refused" "id-changed"

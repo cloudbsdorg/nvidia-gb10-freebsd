@@ -1029,9 +1029,25 @@ def base_of_dir(base_dir, rel, list_rel):
     return label, listed, rows
 
 
+def same_key(old, now):
+    """Whether two keys (item, arch_limits, min_sm) are the same row: the item
+    may differ in its letter case only.
+    Time:  O(len(item)).
+    Space: O(1).
+    """
+    if old[1:] != now[1:]:
+        return False
+    first, second = old[0], now[0]
+    if isinstance(first, str) and isinstance(second, str):
+        return first.casefold() == second.casefold()
+    return first == second
+
+
 def id_rules(records, label, before):
     """An id never changes its item or its GPU generation: the matrix of
-    the project keys on the id alone.  A new target gets a new id.
+    the project keys on the id alone.  A new target gets a new id.  The
+    spelling of the item may change in its letter case (the name of the
+    function is the same: cublasrotEx is cublasRotEx).
     Time:  O(rows).
     Space: O(rows).
     """
@@ -1041,7 +1057,7 @@ def id_rules(records, label, before):
         old = before.get(rid) if before and rec.get("record") == "item" \
             and isinstance(rid, str) else None
         now = (rec.get("item"), rec.get("arch_limits"), rec.get("min_sm"))
-        if old is not None and old != now:
+        if old is not None and same_key(old, now) is False:
             out.append(violation(RULE_ID_CHANGED, rec.get("id"), n,
                                  "the id is for %r (%r, %r) on %s, here it is %r "
                                  "(%r, %r): a new item or target gets a new id"

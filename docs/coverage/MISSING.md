@@ -46,6 +46,7 @@ A shared row counts once in the total and once per tagged audience.
 | features | multi-GPU | 2 | 2 | 2 | 0 | SDK and runtime support |
 | features | performance | 2 | 1 | 2 | 0 | SDK and runtime support |
 | ptx | 11 directives and the module structure | 7 | 2 | 2 | 5 | parser, lowering and target code generation |
+| cublas | level3 BLAS | 27 | 0 | 1 | 26 | handle, stream and kernel dispatch |
 | cublas_lt | cuBLASLt | 11 | 0 | 1 | 10 | matrix descriptors and GEMM dispatch |
 | driver_api | Device management | 9 | 0 | 1 | 8 | device and context state |
 | driver_api | Peer context memory access | 2 | 0 | 1 | 1 | device and context state |
@@ -64,7 +65,6 @@ A shared row counts once in the total and once per tagged audience.
 | cublas | level1 BLAS | 18 | 0 | 0 | 18 | handle, stream and kernel dispatch |
 | cublas | level1 Ex | 7 | 0 | 0 | 7 | handle, stream and kernel dispatch |
 | cublas | level2 BLAS | 64 | 0 | 0 | 64 | handle, stream and kernel dispatch |
-| cublas | level3 BLAS | 26 | 0 | 0 | 26 | handle, stream and kernel dispatch |
 | driver_api | Driver entry point | 1 | 0 | 0 | 1 | device and context state |
 | driver_api | External resource interop | 8 | 0 | 0 | 8 | device and context state |
 | driver_api | Module management | 2 | 0 | 0 | 2 | device and context state |

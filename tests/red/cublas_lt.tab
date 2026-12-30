@@ -1,0 +1,28 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The missing rows of the cuBLASLt area (docs/coverage/native-cuda.jsonl,
+# area cublas_lt).  Format and rules: the header of run.sh.
+# Sources: the public cuBLASLt reference of CUDA 13.5, the section named
+# per entry.
+#
+# The parts of an item of the generator have the same meaning in
+# every family: the name of the function, the width of a value, the
+# size of an element, twice, three times and four times that size,
+# and the patterns of one, two, three, four, five, minus one and six.
+@area cublas_lt
+@lib libcublasLt.so.13
+@prelude cublasLtCreate(&lt)==OK
+#
+# id | symbol | reason | section | promise | contract
+cublas_lt-0033 | cublasLtLoggerSetCallback | symbol-absent | 3.4.11 cublasLtLoggerSetCallback() (CUDA 13.5) | The call succeeds, the one result the documentation gives; that the logger takes the callback shows only in the log of a call that launches a kernel, which needs a device, so this entry shows that the function exists and answers, beside a logger that refuses a level it does not know. | cublasLtLoggerSetLevel(CUBLASLT_LOG_LEVEL_OUT_OF_RANGE)==CUBLAS_INVALID_VALUE; cublasLtLoggerSetCallback(0)==OK
+cublas_lt-0034 | cublasLtLoggerSetFile | symbol-absent | 3.4.12 cublasLtLoggerSetFile() (CUDA 13.5) | The call succeeds, the one result the documentation gives; that the logger takes the file shows only in the log of a call that launches a kernel, which needs a device, so this entry shows that the function exists and answers, beside a logger that refuses a level it does not know. | cublasLtLoggerSetLevel(CUBLASLT_LOG_LEVEL_OUT_OF_RANGE)==CUBLAS_INVALID_VALUE; cublasLtLoggerSetFile(0)==OK
+cublas_lt-0035 | cublasLtLoggerOpenFile | symbol-absent | 3.4.13 cublasLtLoggerOpenFile() (CUDA 13.5) | The call succeeds, the one result the documentation gives; that the logger opens the file shows only in the log of a call that launches a kernel, which needs a device, so this entry shows that the function exists and answers, beside a logger that refuses a level it does not know. | cublasLtLoggerSetLevel(CUBLASLT_LOG_LEVEL_OUT_OF_RANGE)==CUBLAS_INVALID_VALUE; cublasLtLoggerOpenFile("/dev/null")==OK
+cublas_lt-0036 | cublasLtLoggerSetLevel | symbol-absent | 3.4.14 cublasLtLoggerSetLevel() (CUDA 13.5) | The logger takes the level that is set, and a level the documentation does not name is refused. | cublasLtLoggerSetLevel(CUBLASLT_LOG_LEVEL_ERROR)==OK; cublasLtLoggerSetLevel(CUBLASLT_LOG_LEVEL_OUT_OF_RANGE)==CUBLAS_INVALID_VALUE
+cublas_lt-0037 | cublasLtLoggerSetMask | symbol-absent | 3.4.15 cublasLtLoggerSetMask() (CUDA 13.5) | The logger takes the mask that is set, and a mask with a bit the documentation does not name is refused. | cublasLtLoggerSetMask(CUBLASLT_LOG_MASK_ERROR)==OK; cublasLtLoggerSetMask(CUBLASLT_LOG_MASK_OUT_OF_RANGE)==CUBLAS_INVALID_VALUE
+cublas_lt-0038 | cublasLtLoggerForceDisable | symbol-absent | 3.4.16 cublasLtLoggerForceDisable() (CUDA 13.5) | The call succeeds, the one result the documentation gives; that the logger is disabled shows only in the log of a call that launches a kernel, which needs a device, so this entry shows that the function exists and answers, beside a logger that refuses a level it does not know. | cublasLtLoggerSetLevel(CUBLASLT_LOG_LEVEL_OUT_OF_RANGE)==CUBLAS_INVALID_VALUE; cublasLtLoggerForceDisable()==OK
+cublas_lt-0039 | cublasLtDisableCpuInstructionsSetMask | symbol-absent | 3.4.3 cublasLtDisableCpuInstructionsSetMask() (CUDA 13.5) | The mask of the instructions the library does not use is the mask that was set before. | cublasLtDisableCpuInstructionsSetMask(1)==0; cublasLtDisableCpuInstructionsSetMask(2)==1
+cublas_lt-0040 | cublasLtHeuristicsCacheGetCapacity | symbol-absent | 3.4.8 cublasLtHeuristicsCacheGetCapacity() (CUDA 13.5) | The capacity of the cache of the heuristics is the capacity that was set, written to the pointer, and a null pointer is refused. | cublasLtHeuristicsCacheGetCapacity(0)==CUBLAS_INVALID_VALUE; cublasLtHeuristicsCacheSetCapacity(1024)==OK; set cap = 99; cublasLtHeuristicsCacheGetCapacity(&cap)==OK; cap==1024
+cublas_lt-0041 | cublasLtHeuristicsCacheSetCapacity | symbol-absent | 3.4.9 cublasLtHeuristicsCacheSetCapacity() (CUDA 13.5) | The capacity of the cache of the heuristics that is set is the capacity that is read back. | cublasLtHeuristicsCacheSetCapacity(1024)==OK; cublasLtHeuristicsCacheGetCapacity(&cap)==OK; cap==1024
+cublas_lt-0042 | cublasLtGroupedMatrixLayoutCreate | symbol-absent | 3.4.39 cublasLtGroupedMatrixLayoutCreate() (CUDA 13.5) | The grouped matrix layout is created from the groups, and a null pointer is refused. | set rows:8 = 2; set cols:8 = 2; set ld:8 = 2; cublasLtGroupedMatrixLayoutCreate(&lay, CUDA_R_32F, 1, &rows, &cols, &ld)==OK; lay!=0; cublasLtGroupedMatrixLayoutCreate(0, CUDA_R_32F, 1, &rows, &cols, &ld)==CUBLAS_INVALID_VALUE
+cublas_lt-0043 | cublasLtMatmulMatrixScaleCreate | row-wrong: the public cuBLASLt documentation of 12.4, 12.9 and 13.5 (the page cublas/index.html of each, searched for the name on 2026-12-29) names no cublasLtMatmulMatrixScaleCreate; the scaling mode is the attribute CUBLASLT_MATMUL_DESC_A_SCALE_MODE | 3.3.28 cublasLtMatmulMatrixScale_t (CUDA 13.5) | The scaling of a matrix of a matmul is a descriptor of its mode and of the pointer to its factors. | -
