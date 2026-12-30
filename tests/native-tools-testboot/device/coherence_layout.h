@@ -19,6 +19,9 @@
 #define COHERENCE_OFF_GPU_HALF 256
 #define COHERENCE_OFF_CPU_DONE 384
 #define COHERENCE_OFF_LATE 512
+#define COHERENCE_OFF_CPU_SAMPLED 640
+#define COHERENCE_OFF_GPU_SAMPLED 768
+#define COHERENCE_OFF_GPU_BAD 896
 
 /* the exchange area of sysflag: the data and the flag of each direction */
 #define COHERENCE_OFF_DATA_TO_GPU 0

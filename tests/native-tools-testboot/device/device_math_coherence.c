@@ -46,7 +46,7 @@ enum {
 	GPU_SPIN_LIMIT = 1 << 26,	/* polls of the GPU before it gives up */
 	CPU_WAIT_SECONDS = 20,		/* the CPU waits this long for the GPU */
 	LINE = 128,			/* a cache line of its own for each word */
-	AREA_BYTES = 9 * LINE,
+	AREA_BYTES = 12 * LINE,
 	RESULT_WORDS = 2,
 	PTX_BYTES = 4096
 };
@@ -61,13 +61,19 @@ enum {
 #define CTL_GPU_HALF_BYTES COHERENCE_OFF_GPU_HALF
 #define CTL_CPU_DONE_BYTES COHERENCE_OFF_CPU_DONE
 #define CTL_LATE_BYTES COHERENCE_OFF_LATE
+#define CTL_CPU_SAMPLED_BYTES COHERENCE_OFF_CPU_SAMPLED
+#define CTL_GPU_SAMPLED_BYTES COHERENCE_OFF_GPU_SAMPLED
+#define CTL_GPU_BAD_BYTES COHERENCE_OFF_GPU_BAD
 _Static_assert(CTL_BYTES == 4 * LINE && CTL_CPU_HALF_BYTES == LINE && CTL_GPU_HALF_BYTES == 2 * LINE && CTL_CPU_DONE_BYTES == 3 * LINE &&
-    CTL_LATE_BYTES == 4 * LINE, "the control words are a line each, as coherence_layout.h says");
+    CTL_LATE_BYTES == 4 * LINE && CTL_CPU_SAMPLED_BYTES == 5 * LINE && CTL_GPU_SAMPLED_BYTES == 6 * LINE && CTL_GPU_BAD_BYTES == 7 * LINE, "the control words are a line each, as coherence_layout.h says");
 #define CTL_ARRIVED (CTL_BYTES / sizeof(uint32_t))
 #define CTL_CPU_HALF ((CTL_BYTES + CTL_CPU_HALF_BYTES) / sizeof(uint32_t))
 #define CTL_GPU_HALF ((CTL_BYTES + CTL_GPU_HALF_BYTES) / sizeof(uint32_t))
 #define CTL_CPU_DONE ((CTL_BYTES + CTL_CPU_DONE_BYTES) / sizeof(uint32_t))
 #define CTL_LATE ((CTL_BYTES + CTL_LATE_BYTES) / sizeof(uint32_t))
+#define CTL_CPU_SAMPLED ((CTL_BYTES + CTL_CPU_SAMPLED_BYTES) / sizeof(uint32_t))
+#define CTL_GPU_SAMPLED ((CTL_BYTES + CTL_GPU_SAMPLED_BYTES) / sizeof(uint32_t))
+#define CTL_GPU_BAD ((CTL_BYTES + CTL_GPU_BAD_BYTES) / sizeof(uint32_t))
 
 /* The words of the exchange area: data and flag of each direction, a line each. */
 #define DATA_TO_GPU (COHERENCE_OFF_DATA_TO_GPU / sizeof(uint32_t))
@@ -83,18 +89,37 @@ _Static_assert(COHERENCE_RESULT_STALE_BYTES == 0 && COHERENCE_RESULT_LATE_BYTES 
 
 static const char ptx_text[] =
     ".version 8.8\n.target sm_120\n.address_size 64\n"
-    /* count: every thread adds one, n times, at the scope of the system; it arrives, adds half, meets the CPU, adds the rest, and
-     * stays until the CPU is done (ctl: the control words, a line apart: arrived, cpu half, gpu half, cpu done, late) */
-    ".visible .entry count(.param .u64 ctr, .param .u32 n, .param .u64 ctl, .param .u32 limit) {\n"
-    ".reg .b64 %c; .reg .b64 %k; .reg .b32 %n; .reg .b32 %h; .reg .b32 %i; .reg .b32 %old; .reg .b32 %f; .reg .b32 %lim; .reg .b32 %s;\n"
-    ".reg .pred %p;\n"
-    "ld.param.u64 %c,[ctr]; ld.param.u32 %n,[n]; ld.param.u64 %k,[ctl]; ld.param.u32 %lim,[limit];\n"
+    /* count: every thread adds one, n times, at the scope of the system.  It arrives, adds half, and meets the CPU at the midpoint:
+     * both sides announce their midpoints (a release) and read the other's (an acquire); once both are in, each side samples the counter
+     * (the GPU threads and the CPU thread each; nothing adds in that window), announces that it has sampled and waits for the other
+     * side's announcement; only then the second halves run.  It stays until the CPU is done.  ctl is the control words, a line each
+     * (coherence_layout.h); mid is the counter the samples must see, threads the number of threads of the block. */
+    ".visible .entry count(.param .u64 ctr, .param .u32 n, .param .u64 ctl, .param .u32 limit, .param .u32 mid, .param .u32 thr) {\n"
+    ".reg .b64 %c; .reg .b64 %k; .reg .b32 %n; .reg .b32 %h; .reg .b32 %i; .reg .b32 %old; .reg .b32 %f; .reg .b32 %g; .reg .b32 %v;\n"
+    ".reg .b32 %lim; .reg .b32 %s; .reg .b32 %mid; .reg .b32 %thr; .reg .pred %p; .reg .pred %q;\n"
+    "ld.param.u64 %c,[ctr]; ld.param.u32 %n,[n]; ld.param.u64 %k,[ctl]; ld.param.u32 %lim,[limit]; ld.param.u32 %mid,[mid];\n"
+    "ld.param.u32 %thr,[thr];\n"
     "shr.u32 %h,%n,1; mov.u32 %i,0;\n"
     "atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_ARRIVED) "],1;\n"
     "first: setp.ge.u32 %p,%i,%h; @%p bra half; atom.sys.global.add.u32 %old,[%c],1; add.u32 %i,%i,1; bra first;\n"
-    "half: atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_GPU_HALF) "],1; mov.u32 %s,0;\n"
-    "meet: ld.acquire.sys.global.u32 %f,[%k+" TEXT(COHERENCE_OFF_CPU_HALF) "]; setp.eq.u32 %p,%f,1; @%p bra second;\n"
-    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra meet; atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_LATE) "],1;\n"
+    /* the midpoint of this side: atom.release.sys is a release at the scope of the system, so every first-half add of this thread
+     * (each a relaxed atom.sys on the counter) is ordered before the announcement for every observer of system memory that reads the
+     * announcement with acquire at that scope (the CPU's acquire load of the word, and the acquire loads of the other GPU threads).
+     * Each thread's announcement is a release add on the same word, and the reader takes the last of them (the count of all threads),
+     * which is in the release sequence of every one of them, so it synchronizes with all of them.  The same fence and scope are used
+     * for the announcement of the sample below. */
+    "half: atom.release.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_GPU_HALF) "],1; mov.u32 %s,0;\n"
+    /* in when the CPU's announcement (a release store, read here with ld.acquire.sys) and all the threads' announcements are seen */
+    "meet: ld.acquire.sys.global.u32 %f,[%k+" TEXT(COHERENCE_OFF_CPU_HALF) "]; ld.acquire.sys.global.u32 %g,[%k+"
+    TEXT(COHERENCE_OFF_GPU_HALF) "]; setp.eq.u32 %p,%f,1; setp.eq.u32 %q,%g,%thr; and.pred %p,%p,%q; @%p bra sample;\n"
+    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra meet; atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_LATE) "],1; bra second;\n"
+    /* the sample, while both sides are held: it is the first halves of both sides, no more (the second halves have not started: they
+     * wait for the CPU's announcement below) and no less (the announcements above ordered every first-half add before it) */
+    "sample: ld.acquire.sys.global.u32 %v,[%c]; setp.ne.u32 %p,%v,%mid; @%p atom.sys.global.add.u32 %old,[%k+"
+    TEXT(COHERENCE_OFF_GPU_BAD) "],1;\n"
+    "atom.release.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_GPU_SAMPLED) "],1; mov.u32 %s,0;\n"
+    "sampled: ld.acquire.sys.global.u32 %f,[%k+" TEXT(COHERENCE_OFF_CPU_SAMPLED) "]; setp.eq.u32 %p,%f,1; @%p bra second;\n"
+    "add.u32 %s,%s,1; setp.lt.u32 %p,%s,%lim; @%p bra sampled; atom.sys.global.add.u32 %old,[%k+" TEXT(COHERENCE_OFF_LATE) "],1;\n"
     "second: setp.ge.u32 %p,%i,%n; @%p bra stay; atom.sys.global.add.u32 %old,[%c],1; add.u32 %i,%i,1; bra second;\n"
     "stay: mov.u32 %s,0;\n"
     "until: ld.acquire.sys.global.u32 %f,[%k+" TEXT(COHERENCE_OFF_CPU_DONE) "]; setp.eq.u32 %p,%f,1; @%p bra done;\n"
@@ -122,6 +147,8 @@ struct shared_run {
 	_Atomic int cancel;		/* the exercise is ending: the worker stops waiting and returns */
 	int cpu_stale;
 	int cpu_late;
+	uint32_t midpoint;		/* the counter as the CPU sampled it while both sides were held at their midpoints */
+	int sample_bad;			/* the sample was not the first halves of both sides */
 };
 
 /*
@@ -192,10 +219,30 @@ add_to_counter(struct shared_run *run, int n)
 }
 
 /*
+ * The rendezvous of the CPU side at the midpoints: wait until every GPU thread has announced its midpoint (an acquire load of the count,
+ * the last of the threads' release adds, so every first-half add of the GPU is visible here), take the sample of the counter while both
+ * sides are held (the GPU threads wait for CPU_SAMPLED below and this thread has not started its second half), wait until every GPU
+ * thread has taken its sample too, and only then announce the end of the sampling with a release.  1: the second half may start.
+ */
+static int
+cpu_meets_gpu(struct shared_run *run)
+{
+	if (!wait_for(run, &run->area[CTL_GPU_HALF], GPU_THREADS))
+		return (0);
+	run->midpoint = atomic_load_explicit(run->counter, memory_order_acquire);
+	run->sample_bad = run->midpoint != GPU_THREADS * (GPU_ADDS / 2) + CPU_ADDS / 2;
+	if (!wait_for(run, &run->area[CTL_GPU_SAMPLED], GPU_THREADS))
+		return (0);
+	atomic_store_explicit(&run->area[CTL_CPU_SAMPLED], 1, memory_order_release);
+	return (1);
+}
+
+/*
  * The CPU side of sysatomic: nothing is added before every GPU thread has arrived at its loop (the start barrier); the first half is
- * added; the midpoint is announced and the GPU's is waited for (the rendezvous, after which the second halves of both sides run
- * together); the second half is added.  The end is announced in every case, so that the GPU does not wait for a CPU that gave up.
- * A wait that gives up (the GPU never came, or the exercise is ending) counts as late and skips what follows it.
+ * added; the midpoint is announced with a release and the GPU's is met (the rendezvous above, after which the second halves of both
+ * sides run together); the second half is added.  The end is announced in every case, and so is the end of the sampling, so that the GPU
+ * does not wait for a CPU that gave up.  A wait that gives up (the GPU never came, or the exercise is ending) counts as late and skips
+ * what follows it.
  */
 static void *
 cpu_adds(void *arg)
@@ -208,11 +255,12 @@ cpu_adds(void *arg)
 	} else {
 		add_to_counter(run, CPU_ADDS / 2);
 		atomic_store_explicit(&run->area[CTL_CPU_HALF], 1, memory_order_release);
-		if (!wait_for(run, &run->area[CTL_GPU_HALF], GPU_THREADS))
-			run->cpu_late++;
-		else
+		if (cpu_meets_gpu(run))
 			add_to_counter(run, CPU_ADDS - CPU_ADDS / 2);
+		else
+			run->cpu_late++;
 	}
+	atomic_store_explicit(&run->area[CTL_CPU_SAMPLED], 1, memory_order_release);
 	atomic_store_explicit(&run->area[CTL_CPU_DONE], 1, memory_order_release);
 	atomic_fetch_sub(&workers_live, 1);
 	return (NULL);
@@ -324,7 +372,8 @@ run_atomic(struct session *s, int *got_out)
 	CUfunction fn;
 	uint32_t n = GPU_ADDS, limit = GPU_SPIN_LIMIT;
 	CUdeviceptr ctl;
-	void *params[] = { &s->dev, &n, &ctl, &limit };
+	uint32_t mid = GPU_THREADS * (GPU_ADDS / 2) + CPU_ADDS / 2, threads = GPU_THREADS;
+	void *params[] = { &s->dev, &n, &ctl, &limit, &mid, &threads };
 
 	if (setup(s) || STEP(cuModuleGetFunction(&fn, s->module, "count")))
 		return (1);
@@ -353,12 +402,13 @@ exercise_atomic(void)
 	memset(&s, 0, sizeof(s));
 	bad = run_atomic(&s, &got);
 	if (!bad) {
-		uint32_t gpu_late = atomic_load(&s.run.area[CTL_LATE]);
+		uint32_t gpu_late = atomic_load(&s.run.area[CTL_LATE]), gpu_bad = atomic_load(&s.run.area[CTL_GPU_BAD]);
 
 		printf("sysatomic expected %u received %u (lost updates %d); the two sides met at their midpoints: "
-		    "%u GPU waits and %d CPU waits gave up\n", want, (uint32_t)got, (int)(want - (uint32_t)got), gpu_late,
-		    s.run.cpu_late);
-		bad = (uint32_t)got != want || gpu_late != 0 || s.run.cpu_late != 0;
+		    "%u GPU waits and %d CPU waits gave up; the sample taken while both were held was %u for the CPU (the first halves are %u) "
+		    "and wrong for %u GPU threads\n", want, (uint32_t)got, (int)(want - (uint32_t)got), gpu_late, s.run.cpu_late,
+		    s.run.midpoint, (uint32_t)(GPU_THREADS * (GPU_ADDS / 2) + CPU_ADDS / 2), gpu_bad);
+		bad = (uint32_t)got != want || gpu_late != 0 || s.run.cpu_late != 0 || s.run.sample_bad || gpu_bad != 0;
 	}
 	return (finish(&s) || bad);
 }

@@ -123,6 +123,30 @@ else
 	bad "the overlap test builds: $(head -1 "$work/overlap.log")"
 fi
 
+# Mutants of the CPU side of the midpoint protocol: the overlap test, built with the mutated exercise, must refuse each.
+mutate_overlap() { # mutate_overlap NAME SED-SCRIPT DESCRIPTION
+	mkdir -p "$work/$1.d"
+	sed "$2" "$device/device_math_coherence.c" > "$work/$1.d/device_math_coherence.c"
+	if cmp -s "$work/$1.d/device_math_coherence.c" "$device/device_math_coherence.c"; then
+		bad "the mutant $1 changes nothing: the edit does not apply to the exercise"
+		return
+	fi
+	# the test includes the exercise by name from its own directory: the test and its headers are copied beside the mutant
+	cp "$device/coherence_overlap_test.c" "$device/coherence_layout.h" "$device/coherence_stand_in.h" "$device/device_math.h" "$work/$1.d/"
+	if cc -std=gnu11 -g -Wall -Wextra -isystem "$inc" -I"$work/$1.d" "$work/$1.d/coherence_overlap_test.c" "$device/coherence_stand_in.c" \
+	    -pthread -o "$work/$1" 2> "$work/$1.log"; then
+		if "$work/$1" > "$work/$1.out" 2>&1; then
+			bad "the overlap test accepts the exercise that $3"
+		else
+			ok "the overlap test refuses the exercise that $3"
+		fi
+	else
+		bad "the mutant $1 does not build: $(head -1 "$work/$1.log")"
+	fi
+}
+mutate_overlap no-sample 's/run->sample_bad = run->midpoint != GPU_THREADS \* (GPU_ADDS \/ 2) + CPU_ADDS \/ 2;/run->sample_bad = 0;/' "never judges its sample of the midpoint"
+mutate_overlap announce-first '/^\t\tadd_to_counter(run, CPU_ADDS \/ 2);$/{h;d;};/^\t\tatomic_store_explicit(&run->area\[CTL_CPU_HALF\], 1, memory_order_release);$/{G;}' "announces its midpoint before its first half"
+
 echo "coherence_fault_test: $passed passed, $failed failed, $skipped skipped"
 [ "$failed" -eq 0 ] || exit 1
 [ "$skipped" -eq 0 ] || exit 3

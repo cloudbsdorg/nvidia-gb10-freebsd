@@ -210,13 +210,20 @@ static void
 play_count(unsigned threads, void **params)
 {
 	CUdeviceptr ctr = *(CUdeviceptr *)params[0], ctl = *(CUdeviceptr *)params[2];
-	uint32_t n = *(uint32_t *)params[1], limit = *(uint32_t *)params[3], half = n >> 1;
+	uint32_t n = *(uint32_t *)params[1], limit = *(uint32_t *)params[3], mid = *(uint32_t *)params[4], half = n >> 1;
 
 	atomic_fetch_add(word_at(ctl, COHERENCE_OFF_ARRIVED), threads);
 	atomic_fetch_add(word_at(ctr, 0), threads * half);
-	atomic_fetch_add(word_at(ctl, COHERENCE_OFF_GPU_HALF), threads);
-	if (!poll_for(word_at(ctl, COHERENCE_OFF_CPU_HALF), 1, limit))
+	atomic_fetch_add_explicit(word_at(ctl, COHERENCE_OFF_GPU_HALF), threads, memory_order_release);
+	if (poll_for(word_at(ctl, COHERENCE_OFF_CPU_HALF), 1, limit)) {
+		if (atomic_load_explicit(word_at(ctr, 0), memory_order_acquire) != mid)
+			atomic_fetch_add(word_at(ctl, COHERENCE_OFF_GPU_BAD), threads);
+		atomic_fetch_add_explicit(word_at(ctl, COHERENCE_OFF_GPU_SAMPLED), threads, memory_order_release);
+		if (!poll_for(word_at(ctl, COHERENCE_OFF_CPU_SAMPLED), 1, limit))
+			atomic_fetch_add(word_at(ctl, COHERENCE_OFF_LATE), threads);
+	} else {
 		atomic_fetch_add(word_at(ctl, COHERENCE_OFF_LATE), threads);
+	}
 	atomic_fetch_add(word_at(ctr, 0), threads * (n - half));
 	if (!poll_for(word_at(ctl, COHERENCE_OFF_CPU_DONE), 1, limit))
 		atomic_fetch_add(word_at(ctl, COHERENCE_OFF_LATE), threads);
