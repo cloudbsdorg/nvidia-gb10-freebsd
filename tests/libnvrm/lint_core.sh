@@ -20,11 +20,12 @@
 DIR=$1
 bad=0
 [ -d "$DIR" ] || { echo "lint_core: no such directory $DIR" >&2; exit 1; }
-# Exempt from the chip check, by name: the chip family table and the fake
+# Exempt from the chip check, by name: the chip family table, the table of
+# the address limits by class (nvrm_va_limit.c), and the fake
 # backend's profile data and channel model and its header (data), and the RM backend with its
 # NVIDIA header constants.  Every other source and header is core and is checked,
 # so a new file is covered by default.
-EXEMPT=" nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fake_priv.h nvrm_fake_chan.c nvrm_fake.h nvrm_rm_sys.h nvrm_fake_kernel.h "
+EXEMPT=" nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fake_priv.h nvrm_fake_chan.c nvrm_fake.h nvrm_rm_sys.h nvrm_fake_kernel.h nvrm_va_limit.c "
 B='[[:<:]]'
 E='[[:>:]]'
 # the marketing names of the generations: never a name of a chip or a family

@@ -11,7 +11,7 @@
 static void
 test_reserve_below_limit(void)
 {
-	nvrm_va_params p = { 0, 0, 1 * MiB, 0, 0 };
+	nvrm_va_params p = { .bytes = 1 * MiB };
 	nvrm_client *cl;
 	uint64_t va, limit, full_hi;
 

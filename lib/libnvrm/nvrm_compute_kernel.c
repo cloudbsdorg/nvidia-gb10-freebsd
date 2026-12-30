@@ -79,7 +79,7 @@ int
 nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
     const nvrm_compute_kernel_params *p, nvrm_compute_kernel **kp)
 {
-	nvrm_va_params vp = { 0, 0, 0, 0, 0 };
+	nvrm_va_params vp = { 0 };
 	nvrm_mem_params mp = { 0, kind, 0, 0, 0, 0, 0, 0, 0 };
 	nvrm_gpu_map_params gp = { 0 };
 	nvrm_compute_kernel *k;

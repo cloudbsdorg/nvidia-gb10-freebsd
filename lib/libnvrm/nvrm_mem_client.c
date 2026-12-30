@@ -16,6 +16,13 @@
 
 #include "nvrm_mem_priv.h"
 
+/* The class the device reports for an engine: 0 when it reports none. */
+static uint32_t
+class_of(const nvrm_u64 *f)
+{
+	return (NVRM_HAVE(*f) ? (uint32_t)f->value : 0);
+}
+
 int (*nvrm_capmode_hook)(void);
 void (*nvrm_mem_adopt_hook)(void);
 
@@ -308,6 +315,9 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	}
 	cl->va_base = vi.base;
 	cl->va_end = vi.end;
+	cl->va_class[NVRM_VA_CLASS_HOST] = class_of(&info->cls_gpfifo);
+	cl->va_class[NVRM_VA_CLASS_COMPUTE] = class_of(&info->cls_compute);
+	cl->va_class[NVRM_VA_CLASS_COPY] = class_of(&info->cls_copy);
 	rc = pool_fill(cl, NVRM_DESC_MAP, cfg.map_slots);
 	if (rc == NVRM_OK)
 		rc = pool_fill(cl, NVRM_DESC_MAP_CTL, cfg.map_slots);
@@ -472,6 +482,15 @@ nvrm_client_stats_get(nvrm_client *cl, nvrm_client_stats *st)
 	    cl->pool[NVRM_DESC_MAP_CTL].n + cl->pool[NVRM_DESC_EXPORT].n;
 	unlock_client(cl);
 	memcpy(st, &full, want);
+	return (NVRM_OK);
+}
+
+int
+nvrm_client_va_limit(nvrm_client *cl, enum nvrm_va_use use, uint64_t *limit)
+{
+	if (cl == NULL || limit == NULL)
+		return (NVRM_E_INVAL);
+	*limit = nvrm_va_limit_of_use(cl->va_class, use);
 	return (NVRM_OK);
 }
 

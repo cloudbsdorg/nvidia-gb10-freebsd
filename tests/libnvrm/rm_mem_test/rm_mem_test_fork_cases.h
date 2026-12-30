@@ -13,7 +13,7 @@ test_fork_child(void)
 	nvrm_client *cl, *cl2;
 	NVOS00_PARAMETERS parent_free;
 	nvrm_mem *m, *m2, *x;
-	nvrm_va_params vp = { 0, 0, 1 * MiB, 0, 0 };
+	nvrm_va_params vp = { .bytes = 1 * MiB };
 	nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, 4096, 0, 0 };
 	nvrm_gpu_map_params gp;
 	static char pages[65536] __attribute__((aligned(65536)));

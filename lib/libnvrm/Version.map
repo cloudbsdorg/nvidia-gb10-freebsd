@@ -192,3 +192,12 @@ NVRM_2.4 {
 		nvrm_managed_range_get;
 		nvrm_managed_info_get;
 } NVRM_2.3;
+
+/* API minor 2.5: the limit of a VA reservation (nvrm_va_params.limit) and
+ * the address limits of the classes (nvrm_mem(3)).  Additive: nothing in
+ * NVRM_2.4 moved. */
+NVRM_2.5 {
+	global:
+		nvrm_class_va_limit;
+		nvrm_client_va_limit;
+} NVRM_2.4;

@@ -146,7 +146,7 @@ step_bad(gpu_ctx *g)
 	nvrm_compute_kernel_params p = kernel_params();
 	nvrm_compute_kernel *k = NULL;
 	nvrm_compute_launch_params lp;
-	nvrm_va_params vp = { 0, 0, 64 * KiB, 0, 0 };
+	nvrm_va_params vp = { .bytes = 64 * KiB };
 	nvrm_compute_desc d;
 	nvrm_compute_launch_result r = { .size = sizeof(r) };
 	nvrm_submit_opts o = { .size = sizeof(o), .flags = 0,

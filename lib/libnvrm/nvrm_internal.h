@@ -30,6 +30,7 @@
 #include "nvrm_backend.h"
 #include "nvrm_mem_ops.h"
 #include "nvrm_chan_ops.h"
+#include "nvrm_va_limit.h"
 #include "nvrm_client.h"
 #include "nvrm_support.h"
 

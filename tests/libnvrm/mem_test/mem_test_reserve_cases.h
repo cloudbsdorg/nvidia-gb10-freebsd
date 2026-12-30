@@ -11,7 +11,7 @@ test_reserve(void)
 	nvrm_client *cl;
 	nvrm_va_params p;
 	nvrm_vaspace_info vi = { sizeof(vi) };
-	uint64_t va, va2, free0;
+	uint64_t va, va2, free0, limit;
 	int n;
 
 	setup("discrete", NULL);
@@ -36,6 +36,14 @@ test_reserve(void)
 	p = (nvrm_va_params){ 7, 0, 4096, 0, 0 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "nvrm_va_params.size must be 0 or sizeof(nvrm_va_params)") != NULL);
+	/* the structure of NVRM_2.4, without the limit, is served */
+	p = (nvrm_va_params){ .size = NVRM_VA_PARAMS_SIZE_2_4, .bytes = 4096 };
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
+	/* the limit of the client: an answer for a use, a refusal of no place to put it */
+	CHECK_EQ(nvrm_client_va_limit(cl, NVRM_VA_USE_PUSHBUFFER, &limit), NVRM_OK);
+	CHECK(limit != 0);
+	CHECK_EQ(nvrm_client_va_limit(cl, NVRM_VA_USE_PUSHBUFFER, NULL), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_client_va_limit(NULL, NVRM_VA_USE_PUSHBUFFER, &limit), NVRM_E_INVAL);
 	p = (nvrm_va_params){ 0, 0x8, 4096, 0, 0 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
 	p = (nvrm_va_params){ 0, 0, 4096, 3, 0 };

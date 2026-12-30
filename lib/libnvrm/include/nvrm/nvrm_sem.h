@@ -36,8 +36,6 @@ typedef struct nvrm_sem_slot nvrm_sem_slot;
 
 /* A slot is one 64-bit value. */
 #define NVRM_SEM_SLOT_BYTES	8
-/* The bits of address the narrowest semaphore field of a device holds. */
-#define NVRM_SEM_ADDRESS_BITS	40
 #define NVRM_SEM_SLOTS_DEFAULT	256
 #define NVRM_SEM_SLOTS_MAX	65536
 

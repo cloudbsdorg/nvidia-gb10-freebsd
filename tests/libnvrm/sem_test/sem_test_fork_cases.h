@@ -278,6 +278,7 @@ test_client_lists_threads(void)
 
 #define LIST(X, N)						\
 	X("pool", test_pool_arguments)			\
+	X("pool", test_pool_equal_fields)		\
 	X("pool", test_pool_slots)			\
 	X("pool", test_pool_values)			\
 	X("pool", test_pool_client_close)		\

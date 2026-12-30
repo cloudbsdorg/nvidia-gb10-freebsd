@@ -103,6 +103,7 @@ struct nvrm_client {
 	nvrm_bclient	*bc;
 	nvrm_va		*va;
 	uint64_t	va_base, va_end;
+	uint32_t	va_class[NVRM_VA_CLASSES];	/* host, compute, copy */
 	nvrm_reserve	*reserves;
 	nvrm_gmap	*gmaps;
 	nvrm_mem	*mems;

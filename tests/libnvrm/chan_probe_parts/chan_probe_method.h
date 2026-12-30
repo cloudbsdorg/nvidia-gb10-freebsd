@@ -144,7 +144,7 @@ static int
 mem_setup_gpu(nvrm_client *cl, probe_mem *m, uint64_t bytes, uint32_t kind,
     uint32_t map_flags)
 {
-	nvrm_va_params vp = { 0, 0, bytes, 0, 0 };
+	nvrm_va_params vp = { .bytes = bytes };
 	nvrm_mem_params mp = { 0, kind, 0, 0, bytes, 0, 0, 0, 0 };
 	nvrm_gpu_map_params gp = { 0 };
 	int rc;

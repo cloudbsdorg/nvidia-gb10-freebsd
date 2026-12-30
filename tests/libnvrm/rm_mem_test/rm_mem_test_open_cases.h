@@ -86,7 +86,7 @@ alloc(nvrm_client *cl, int kind, uint64_t bytes, uint64_t ps, nvrm_mem **m)
 static uint64_t
 reserve(nvrm_client *cl, uint64_t bytes, uint32_t flags)
 {
-	nvrm_va_params p = { 0, flags, bytes, 0, 0 };
+	nvrm_va_params p = { .flags = flags, .bytes = bytes };
 	uint64_t va = 0;
 
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
@@ -304,7 +304,7 @@ close_round(int refuse)
 static void
 test_reserve(void)
 {
-	nvrm_va_params p = { 0, 0, 2 * MiB, 0, 0 };
+	nvrm_va_params p = { .bytes = 2 * MiB };
 	nvrm_client *cl;
 	uint64_t va;
 	int kept;

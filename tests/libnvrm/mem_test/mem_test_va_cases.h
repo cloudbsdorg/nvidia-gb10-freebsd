@@ -375,7 +375,7 @@ alloc_mem(nvrm_client *cl, int kind, uint64_t bytes, uint64_t page_size)
 static uint64_t
 reserve(nvrm_client *cl, uint64_t bytes, uint32_t flags, uint64_t fixed)
 {
-	nvrm_va_params p = { 0, flags, bytes, 0, fixed };
+	nvrm_va_params p = { .flags = flags, .bytes = bytes, .fixed = fixed };
 	uint64_t va = 0;
 
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);

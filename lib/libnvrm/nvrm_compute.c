@@ -130,7 +130,7 @@ release(nvrm_compute *c)
 int
 nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 {
-	nvrm_va_params vp = { 0, 0, AREA_BYTES, 0, 0 };
+	nvrm_va_params vp = { .bytes = AREA_BYTES };
 	nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, AREA_BYTES, 0, 0, 0,
 	    0 };
 	nvrm_gpu_map_params gp = { 0 };

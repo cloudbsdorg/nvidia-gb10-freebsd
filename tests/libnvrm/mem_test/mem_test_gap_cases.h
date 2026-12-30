@@ -108,7 +108,7 @@ gap_places_short(nvrm_bclient *bc, const struct nvrm_va_req *req,
 static void
 test_reserve_below(void)
 {
-	nvrm_va_params p = { 0, 0, GAP_BIG, 0, 0 };
+	nvrm_va_params p = { .bytes = GAP_BIG };
 	nvrm_vaspace_info vi = { sizeof(vi) };
 	nvrm_mem_ops ops;
 	const nvrm_mem_ops *saved;
@@ -162,7 +162,7 @@ test_reserve_below(void)
 static void
 test_fake_high_placement(void)
 {
-	nvrm_va_params p = { 0, 0, GAP_BIG, 0, 0 };
+	nvrm_va_params p = { .bytes = GAP_BIG };
 	uint64_t limit = 1ULL << GAP_LIMIT_SHIFT, first = 0, second = 0, top = 0;
 	uint64_t small = 0;
 	nvrm_client *cl;

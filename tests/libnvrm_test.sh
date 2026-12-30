@@ -462,6 +462,19 @@ expect_rc "sem_pool_limit_test (a pool below 2^40 under high placement)" $rc 0
 }
 part sem_pool_limit_test
 
+va_limit_test() {
+# The address limits of the classes, nvrm_va_params.limit (NVRM_2.5) and, from the low window on, the window of a client.
+cc $CINC -Werror $coverage -o "$W/cov/va_limit_test" "$T/va_limit_test.c" @"$W/covered/objects" >"$W/cc-va_limit_test.log" 2>&1
+rc=$?
+expect_rc "va_limit_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-va_limit_test.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W ./va_limit_test >"$W/va_limit_test.out" 2>&1)
+rc=$?
+expect_rc "va_limit_test (limits by class, the limit of a reservation, the window)" $rc 0
+[ $rc -eq 0 ] || grep -E '^(FAIL|profile)' "$W/va_limit_test.out" | head -20
+}
+part va_limit_test
+
 semaphore_test() {
 cc $CINC -Werror $coverage -o "$W/cov/sem_test" "$T/sem_test.c" @"$W/covered/objects" >"$W/cc8.log" 2>&1
 rc=$?
@@ -1483,7 +1496,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 2.4.0' 'library symbol version NVRM_2.4' 'schema version 2.9'; do
+for v in 'RM API version 580.178.04' 'library version 2.5.0' 'library symbol version NVRM_2.5' 'schema version 2.9'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
@@ -2493,11 +2506,12 @@ nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.1$/
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.2$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported22.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.3$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported23.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.4$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported24.txt"
+nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.5$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported25.txt"
 grep '^nvrm_compute_' "$W/exported21.txt" >"$W/exported21p.txt"
 grep '^nvrm_sem_' "$W/exported23.txt" >"$W/exported23s.txt"
 grep '^nvrm_event_' "$W/exported23.txt" >"$W/exported23e.txt"
-[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ -s "$W/exported24.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" "$W/exported24.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
-expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2, NVRM_2.3 or NVRM_2.4, and all are used" $rc 0
+[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ -s "$W/exported24.txt" ] && [ -s "$W/exported25.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" "$W/exported24.txt" "$W/exported25.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
+expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2, NVRM_2.3, NVRM_2.4 or NVRM_2.5, and all are used" $rc 0
 readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_sem_pool_create@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_event_open@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_managed_open@@NVRM_2\.4'; rc=$?
 expect_rc "readelf: discovery, memory, channel, monitor, semaphore and event symbol versions" $rc 0
 grep -qx nvrm_device_rm_instance "$W/exported24.txt" && grep -qx nvrm_device_memory_info "$W/exported24.txt" && grep -qx nvrm_managed_open "$W/exported24.txt"; rc=$?
@@ -2520,10 +2534,11 @@ NVRM_2.1 NVRM_2.0
 NVRM_2.2 NVRM_2.1
 NVRM_2.3 NVRM_2.2
 NVRM_2.4 NVRM_2.3
+NVRM_2.5 NVRM_2.4
 EOF
 cmp -s "$W/expected-version-parents.txt" "$W/version-parents.txt"; rc=$?
 expect_rc "Version.map: NVRM_1.0 is the root and each successor inherits its immediate predecessor" $rc 0
-for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3 NVRM_2.4; do
+for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3 NVRM_2.4 NVRM_2.5; do
 	objdump -T "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q "$v" || readelf -V "$O/lib/libnvrm.so.1" | grep -q "$v"
 	rc=$?
 	expect_rc "symbols carry the version $v" $rc 0
@@ -2669,7 +2684,7 @@ for pg in nvrm:discovery:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c
 	_page=${pg%%:*}; _rest=${pg#*:}; _v=${_rest%%:*}; _var=${_rest#*:}
 	case $_v in
 	discovery) _lbl="NVRM_1.0, NVRM_1.2, NVRM_2.0 and NVRM_2.4" ;;
-	11_21m) _lbl="NVRM_1.1 and the memory calls of NVRM_2.1" ;;
+	11_21m) _lbl="NVRM_1.1 and the memory calls of NVRM_2.1 and NVRM_2.5" ;;
 	13c) _lbl="NVRM_1.3 nvrm_chan_" ;;
 	21p) _lbl="NVRM_2.1 nvrm_compute_" ;;
 	23s) _lbl="NVRM_2.3 nvrm_sem_" ;;
@@ -2680,7 +2695,7 @@ for pg in nvrm:discovery:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c
 	: >"$W/exported-$_v.txt"
 	case $_v in
 	discovery) cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" >>"$W/exported-$_v.txt"; grep -v '^nvrm_managed_' "$W/exported24.txt" >>"$W/exported-$_v.txt" ;;
-	11_21m) cat "$W/exported11.txt" >>"$W/exported-$_v.txt"; grep -v '^nvrm_compute_' "$W/exported21.txt" >>"$W/exported-$_v.txt" ;;
+	11_21m) cat "$W/exported11.txt" >>"$W/exported-$_v.txt"; grep -v '^nvrm_compute_' "$W/exported21.txt" >>"$W/exported-$_v.txt"; cat "$W/exported25.txt" >>"$W/exported-$_v.txt" ;;
 	13c) cat "$W/exported13c.txt" >>"$W/exported-$_v.txt" ;;
 	21p) cat "$W/exported21p.txt" >>"$W/exported-$_v.txt" ;;
 	23s) cat "$W/exported23s.txt" >>"$W/exported-$_v.txt" ;;

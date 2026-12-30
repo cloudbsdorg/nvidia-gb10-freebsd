@@ -15,7 +15,8 @@
 static int
 check_va_params(nvrm_client *cl, const nvrm_va_params *p, uint64_t *align)
 {
-	if (!size_ok(p->size, sizeof(*p)))
+	if (p->size != 0 && p->size != sizeof(*p) &&
+	    p->size != NVRM_VA_PARAMS_SIZE_2_4)
 		return (nvrm_client_fail(cl, NVRM_E_INVAL,
 		    "nvrm_va_params.size must be 0 or "
 		    "sizeof(nvrm_va_params)"));
@@ -155,7 +156,8 @@ nvrm_va_reserve_below(nvrm_client *cl, const nvrm_va_params *p,
 int
 nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
 {
-	return (nvrm_va_reserve_below(cl, p, 0, va));
+	return (nvrm_va_reserve_below(cl, p, p->size == sizeof(*p) ? p->limit : 0,
+	    va));
 }
 
 int

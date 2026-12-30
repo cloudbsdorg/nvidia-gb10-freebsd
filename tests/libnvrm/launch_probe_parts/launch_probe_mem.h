@@ -85,7 +85,7 @@ static int
 mem_setup(nvrm_client *cl, probe_mem *m, uint32_t kind, uint64_t bytes,
     uint64_t align)
 {
-	nvrm_va_params vp = { 0, 0, bytes, align, 0 };
+	nvrm_va_params vp = { .bytes = bytes, .alignment = align };
 	nvrm_mem_params mp = { 0, kind, 0, 0, bytes, 0, 0, 0, 0 };
 	nvrm_gpu_map_params gp = { 0 };
 	void *cpu;

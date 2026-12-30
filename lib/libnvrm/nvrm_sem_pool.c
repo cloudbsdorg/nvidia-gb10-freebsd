@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "nvrm_sem_priv.h"
+#include "nvrm_va_limit.h"
 
 /* The pools that are alive: see nvrm_live in nvrm_internal.h.  A call that
  * names a pool that was destroyed (or whose client was closed) is refused
@@ -67,6 +68,20 @@ nvrm_sem_pool_release_one(nvrm_sem_pool *pool)
 	free(pool);
 }
 
+/* The end of the addresses a semaphore of this device may have: the host
+ * class releases it and a launch of the compute class reports to it, and the
+ * narrower field decides. */
+static uint64_t
+nvrm_sem_pool_limit(const nvrm_client *cl)
+{
+	uint64_t host = nvrm_va_limit_of_use(cl->va_class,
+	    NVRM_VA_USE_HOST_SEMAPHORE);
+	uint64_t report = nvrm_va_limit_of_use(cl->va_class,
+	    NVRM_VA_USE_REPORT_SEMAPHORE);
+
+	return (report < host ? report : host);
+}
+
 /* The pool's memory: its VA below the narrowest semaphore field, the system
  * memory, the mappings for the GPU and the CPU, zeroed. */
 static int
@@ -77,16 +92,12 @@ nvrm_sem_pool_memory(nvrm_client *cl, nvrm_sem_pool *pool, uint64_t mapbytes)
 	nvrm_gpu_map_params gp;
 	int rc;
 
-	/*
-	 * The address goes into the semaphore address of the host class, which
-	 * holds 40 bits in the classes clc36f to clc56f (SEM_ADDR_HI_OFFSET 7:0
-	 * in clc36f.h, clc46f.h and clc56f.h), and into the report semaphore of a
-	 * compute launch (SET_REPORT_SEMAPHORE_A_OFFSET_UPPER 7:0, cla0c0.h to
-	 * clc7c0.h).  A pool the RM places above 2^40 would release to a cut
-	 * address: a wait that never ends, or a write into foreign memory.
-	 */
+	/* a semaphore is released by the host class and reported by a launch:
+	 * the address goes into the narrower of the two fields, and a pool the
+	 * RM placed above it would release to a cut address (a wait that never
+	 * ends, or a write into foreign memory) */
 	vp = (nvrm_va_params){ .bytes = mapbytes };
-	rc = nvrm_va_reserve_below(cl, &vp, 1ULL << NVRM_SEM_ADDRESS_BITS,
+	rc = nvrm_va_reserve_below(cl, &vp, nvrm_sem_pool_limit(cl),
 	    &pool->va);
 	if (rc != NVRM_OK)
 		return (rc);

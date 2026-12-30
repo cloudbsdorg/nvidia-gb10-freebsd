@@ -252,7 +252,7 @@ static int
 step_isolation(gpu_ctx *g)
 {
 	nvrm_chan_params p = { 0, NVRM_ENG_COMPUTE, 0, 0 };
-	nvrm_va_params vp = { 0, 0, ISOLATION_VA_BYTES, 0, 0 };
+	nvrm_va_params vp = { .bytes = ISOLATION_VA_BYTES };
 	nvrm_gp_entry e;
 	nvrm_submit_opts o;
 	nvrm_submit_result r;

@@ -55,7 +55,7 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_rm_mem_share.c nvrm_rm_mem_surface.c nvrm_rm_mem_va.c \
 		nvrm_rm_monitor.c nvrm_rm_open.c nvrm_rm_osinfo.c \
 		nvrm_rm_prop.c nvrm_sem_pool.c nvrm_sem_slot.c \
-		nvrm_sem_wait.c nvrm_va.c
+		nvrm_sem_wait.c nvrm_va.c nvrm_va_limit.c
 # The chip data is one directory per family, chips/<family>/, named once in
 # chips/nvrm_chips.def; the main source of each is chips/<family>/<family>.c.
 CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR:Q}/chips/nvrm_chips.def
@@ -109,7 +109,7 @@ MAN=		man/nvrm.3 man/nvrm_mem.3 man/nvrm_chan.3 man/nvrm_compute.3 \
 # NVRM_2.4 to nvrm_managed.3; the rest of NVRM_2.4 (the device memory information and the RM
 # instance accessor) links to nvrm.3.
 NVRM_FUNCS!=	awk '/^NVRM_(1\.[02]|2\.[04]) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/ && !/^\t\tnvrm_managed_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
-NVRM_MEM_FUNCS!=	awk '/^NVRM_(1\.1|2\.1) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/ && !/^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
+NVRM_MEM_FUNCS!=	awk '/^NVRM_(1\.1|2\.[15]) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/ && !/^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_CHAN_FUNCS!=	awk '/^NVRM_1\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_COMPUTE_FUNCS!=	awk '/^NVRM_2\.1 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_MON_FUNCS!=	awk '/^NVRM_2\.2 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map

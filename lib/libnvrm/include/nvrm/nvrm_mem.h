@@ -104,7 +104,36 @@ typedef struct nvrm_va_params {
 	uint64_t	alignment;	/* a power of two (0 means 4 KiB); at least
 					   the page size of what is mapped there */
 	uint64_t	fixed;		/* 0 means the library picks; else the address */
+	/* NVRM_2.5: appended, so every earlier member keeps its offset.  The
+	 * reservation ends at or below this address (the address just past
+	 * its last byte is at most limit): for a caller that puts the address
+	 * into a field narrower than the VA space (nvrm_class_va_limit says
+	 * how wide).  0 means anywhere.  Read only when size is
+	 * sizeof(nvrm_va_params): a size of 0, or the size of the structure
+	 * before NVRM_2.5 (NVRM_VA_PARAMS_SIZE_2_4), is the structure without
+	 * it, so a caller built against NVRM_2.4 is served as it was.  A caller that
+	 * sets limit must set size too: with a size of 0 the limit is ignored and no
+	 * error is given. */
+	uint64_t	limit;
 } nvrm_va_params;
+/* sizeof(nvrm_va_params) of NVRM_2.4: what its callers put in size. */
+#define NVRM_VA_PARAMS_SIZE_2_4	offsetof(nvrm_va_params, limit)
+
+/*
+ * What an address may be used for, and how many bits of address the field of
+ * the class that takes it holds (NVRM_2.5).  The classes are the host
+ * (GPFIFO), compute and copy classes of the device (nvrm_device_info
+ * cls_gpfifo, cls_compute, cls_copy).
+ */
+enum nvrm_va_use {
+	NVRM_VA_USE_PUSHBUFFER = 1,	/* a pushbuffer named by a GP entry (host class) */
+	NVRM_VA_USE_HOST_SEMAPHORE,	/* the address of a host semaphore (host class) */
+	NVRM_VA_USE_REPORT_SEMAPHORE,	/* the report semaphore of a compute launch */
+	NVRM_VA_USE_QMD,		/* the QMD of a launch, named in SEND_PCAS_A */
+	NVRM_VA_USE_PROGRAM,		/* the program, the constant buffer and the
+					 * local memory a QMD names */
+	NVRM_VA_USE_COPY		/* a source or destination of the copy engine */
+};
 
 typedef struct nvrm_mem_params {
 	/* sizeof(nvrm_mem_params), or offsetof(nvrm_mem_params, pte_kind) for a
@@ -247,6 +276,16 @@ int		nvrm_vaspace_info_get(nvrm_client *cl,
 int		nvrm_va_reserve(nvrm_client *cl, const nvrm_va_params *p,
 		    uint64_t *va);
 int		nvrm_va_release(nvrm_client *cl, uint64_t va);
+/* NVRM_2.5: the end of the addresses the field of `cls` can hold for `use`
+ * (2^bits, to put in nvrm_va_params.limit); NVRM_E_NOTSUP for a class or a
+ * use the library has no row for (nvrm_va_limit(3)). */
+int		nvrm_class_va_limit(uint32_t cls, enum nvrm_va_use use,
+		    uint64_t *limit);
+/* NVRM_2.5: the same for the device of the client: the class that takes the
+ * address is the device's own (the host, compute or copy class of
+ * nvrm_device_info), the narrowest field known when it names none. */
+int		nvrm_client_va_limit(nvrm_client *cl, enum nvrm_va_use use,
+		    uint64_t *limit);
 int		nvrm_mem_alloc(nvrm_client *cl, const nvrm_mem_params *p,
 		    nvrm_mem **memp);
 int		nvrm_mem_register_user(nvrm_client *cl, void *addr,
