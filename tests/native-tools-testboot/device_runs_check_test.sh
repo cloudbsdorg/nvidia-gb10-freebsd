@@ -158,5 +158,13 @@ else
 	bad "device/trap_reference_test.c: $(grep -m1 'FAIL\|error' "$work/trap-reference.out" "$work/trap-reference.log")"
 fi
 
+# the failure paths of the coherence exercises: one check of this suite; every sanitizer unavailable is a skip, not a pass
+sh "$here/coherence_fault_test.sh" >"$work/coherence-fault.out" 2>&1
+case $? in
+0) ok "the failure paths of the coherence exercises hold nothing and leave no thread (coherence_fault_test.sh)" ;;
+3) printf 'skip %s\n' "coherence_fault_test.sh: no sanitizer is available here, so nothing was run" ;;
+*) bad "coherence_fault_test.sh failed: $(grep -m1 FAIL "$work/coherence-fault.out")" ;;
+esac
+
 echo "device_runs_check_test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

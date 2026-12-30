@@ -24,6 +24,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -76,17 +77,63 @@ static const char ptx_text[] =
 struct shared_run {
 	_Atomic uint32_t *area;		/* the words of the exchange area, host side */
 	_Atomic uint32_t *counter;
+	_Atomic int cancel;		/* the exercise is ending: the worker stops waiting and returns */
 	int cpu_stale;
 	int cpu_late;
 };
 
+/*
+ * A faulty exercise, to test its failure paths: DEVICE_COHERENCE_FAULT names where the fault is made, in this program and not in the
+ * library (a launch with an empty grid, which the driver refuses; a thread that cannot be started).  The failure paths release
+ * everything and never leave the worker running; the test that sets the variable shows they do.
+ */
+#define FAULT_LAUNCH "launch"
+#define FAULT_THREAD "thread"
+
 static int
-wait_for(_Atomic uint32_t *word, uint32_t want)
+fault(const char *where)
+{
+	const char *named = getenv("DEVICE_COHERENCE_FAULT");
+
+	return (named != NULL && strcmp(named, where) == 0);
+}
+
+/* The worker threads that run and have not returned: an exercise that ends with one alive has left its data to a thread. */
+static _Atomic int workers_live;
+
+/* What an exercise holds, so that the one way out can let all of it go in the order it was made. */
+struct session {
+	CUcontext ctx;
+	CUmodule module;
+	CUdeviceptr dev, res;
+	void *host;
+	int have_ctx, have_module, have_host, have_res;
+	struct shared_run run;
+	pthread_t cpu;
+	int started;			/* the worker thread runs and has not been joined */
+};
+
+/* One call of the driver: the line CHECK prints, and nonzero when the call failed. */
+static int
+step(CUresult result, const char *what)
+{
+	const char *name = "unknown";
+
+	cuGetErrorName(result, &name);
+	printf("%s: %s\n", what, name);
+	return (result != CUDA_SUCCESS);
+}
+#define STEP(call) step((call), #call)
+
+static int
+wait_for(struct shared_run *run, _Atomic uint32_t *word, uint32_t want)
 {
 	struct timespec start, now;
 
 	clock_gettime(CLOCK_MONOTONIC, &start);
 	while (atomic_load_explicit(word, memory_order_acquire) != want) {
+		if (atomic_load_explicit(&run->cancel, memory_order_acquire))
+			return (0);
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		if (now.tv_sec - start.tv_sec > CPU_WAIT_SECONDS)
 			return (0);
@@ -99,8 +146,10 @@ cpu_adds(void *arg)
 {
 	struct shared_run *run = arg;
 
+	atomic_fetch_add(&workers_live, 1);
 	for (int i = 0; i < CPU_ADDS; i++)
 		atomic_fetch_add_explicit(run->counter, 1, memory_order_relaxed);
+	atomic_fetch_sub(&workers_live, 1);
 	return (NULL);
 }
 
@@ -109,103 +158,179 @@ cpu_exchange(void *arg)
 {
 	struct shared_run *run = arg;
 
+	atomic_fetch_add(&workers_live, 1);
 	for (uint32_t i = 1; i <= ROUNDS; i++) {
 		atomic_store_explicit(&run->area[DATA_TO_GPU], i, memory_order_relaxed);
 		atomic_store_explicit(&run->area[FLAG_TO_GPU], i, memory_order_release);
-		if (!wait_for(&run->area[FLAG_TO_CPU], i)) {
+		if (!wait_for(run, &run->area[FLAG_TO_CPU], i)) {
 			run->cpu_late++;
-			return (NULL);
+			break;
 		}
 		if (atomic_load_explicit(&run->area[DATA_TO_CPU], memory_order_relaxed) != i)
 			run->cpu_stale++;
 	}
+	atomic_fetch_sub(&workers_live, 1);
 	return (NULL);
 }
 
-/* The module, a pinned block both sides see, and the device address of it. */
+/* The module and a pinned block both sides see, with the device address of it. */
 static int
-setup(CUcontext *ctx, CUmodule *module, void **host, CUdeviceptr *dev)
+setup(struct session *s)
 {
 	CUdevice device;
 
-	CHECK(cuInit(0));
-	CHECK(cuDeviceGet(&device, 0));
-	CHECK(cuCtxCreate(ctx, 0, device));
-	CHECK(cuModuleLoadData(module, ptx_text));
-	CHECK(cuMemHostAlloc(host, AREA_BYTES, CU_MEMHOSTALLOC_DEVICEMAP));
-	memset(*host, 0, AREA_BYTES);
-	CHECK(cuMemHostGetDevicePointer(dev, *host, 0));
+	if (STEP(cuInit(0)) || STEP(cuDeviceGet(&device, 0)) || STEP(cuCtxCreate(&s->ctx, 0, device)))
+		return (1);
+	s->have_ctx = 1;
+	if (STEP(cuModuleLoadData(&s->module, ptx_text)))
+		return (1);
+	s->have_module = 1;
+	if (STEP(cuMemHostAlloc(&s->host, AREA_BYTES, CU_MEMHOSTALLOC_DEVICEMAP)))
+		return (1);
+	s->have_host = 1;
+	memset(s->host, 0, AREA_BYTES);
+	return (STEP(cuMemHostGetDevicePointer(&s->dev, s->host, 0)));
+}
+
+/* Start the worker of the exercise: 0 started, 1 not. */
+static int
+start_worker(struct session *s, void *(*work)(void *))
+{
+	if (fault(FAULT_THREAD) || pthread_create(&s->cpu, NULL, work, &s->run) != 0) {
+		printf("the CPU thread could not be started\n");
+		return (1);
+	}
+	s->started = 1;
+	return (0);
+}
+
+/* The launch of one block of this many threads; the grid is empty when the launch is the fault of the test. */
+static int
+launch(CUfunction fn, unsigned threads, void **params)
+{
+	unsigned grid = fault(FAULT_LAUNCH) ? 0 : 1;
+
+	return (STEP(cuLaunchKernel(fn, grid, 1, 1, threads, 1, 1, 0, NULL, params, NULL)));
+}
+
+/*
+ * The one way out of an exercise: the worker is told to stop and is joined while the frame of its data is still there, then the
+ * allocations, the module and the context go, in the reverse order of their making.  The errors of the releases are shown, and the
+ * first one fails the exercise.
+ */
+static int
+teardown(struct session *s)
+{
+	int bad = 0;
+
+	if (s->started) {
+		atomic_store_explicit(&s->run.cancel, 1, memory_order_release);
+		pthread_join(s->cpu, NULL);
+		s->started = 0;
+	}
+	if (s->have_res)
+		bad |= STEP(cuMemFree(s->res));
+	if (s->have_host)
+		bad |= STEP(cuMemFreeHost(s->host));
+	if (s->have_module)
+		bad |= STEP(cuModuleUnload(s->module));
+	if (s->have_ctx)
+		bad |= STEP(cuCtxDestroy(s->ctx));
+	return (bad);
+}
+
+/* The way out, and the proof that it was the only one: no worker thread is left. */
+static int
+finish(struct session *s)
+{
+	int bad = teardown(s);
+
+	if (atomic_load(&workers_live) != 0) {
+		printf("a worker thread outlives the exercise\n");
+		bad = 1;
+	}
+	return (bad);
+}
+
+/* The counter exercise, up to the check of the count: 0 ran, 1 failed; the caller tears down. */
+static int
+run_atomic(struct session *s, int *got_out)
+{
+	CUfunction fn;
+	uint32_t n = GPU_ADDS;
+	void *params[] = { &s->dev, &n };
+
+	if (setup(s) || STEP(cuModuleGetFunction(&fn, s->module, "count")))
+		return (1);
+	s->run.counter = s->host;
+	if (start_worker(s, cpu_adds))
+		return (1);
+	/* the launch of this library returns when the grid has ended */
+	if (launch(fn, GPU_THREADS, params) || STEP(cuCtxSynchronize()))
+		return (1);
+	pthread_join(s->cpu, NULL);
+	s->started = 0;
+	*got_out = (int)atomic_load(s->run.counter);
 	return (0);
 }
 
 static int
 exercise_atomic(void)
 {
-	CUcontext ctx;
-	CUmodule module;
-	CUfunction fn;
-	CUdeviceptr dev;
-	void *host;
-	pthread_t cpu;
-	struct shared_run run;
-	uint32_t n = GPU_ADDS, want = GPU_THREADS * GPU_ADDS + CPU_ADDS, got;
-	void *params[] = { &dev, &n };
+	struct session s;
+	uint32_t want = GPU_THREADS * GPU_ADDS + CPU_ADDS;
+	int got = 0, bad;
 
-	if (setup(&ctx, &module, &host, &dev) != 0)
+	memset(&s, 0, sizeof(s));
+	bad = run_atomic(&s, &got);
+	if (!bad) {
+		printf("sysatomic expected %u received %u (lost updates %d)\n", want, (uint32_t)got, (int)(want - (uint32_t)got));
+		bad = (uint32_t)got != want;
+	}
+	return (finish(&s) || bad);
+}
+
+/* The flag exercise, up to the check of the counts: 0 ran, 1 failed; the caller tears down. */
+static int
+run_flag(struct session *s, uint32_t out[RESULT_WORDS])
+{
+	CUfunction fn;
+	uint32_t rounds = ROUNDS, limit = GPU_SPIN_LIMIT;
+	void *params[] = { &s->dev, &rounds, &s->res, &limit };
+
+	if (setup(s) || STEP(cuModuleGetFunction(&fn, s->module, "exchange")) || STEP(cuMemAlloc(&s->res, RESULT_WORDS * sizeof(*out))))
 		return (1);
-	CHECK(cuModuleGetFunction(&fn, module, "count"));
-	run.counter = host;
-	if (pthread_create(&cpu, NULL, cpu_adds, &run) != 0)
+	s->have_res = 1;
+	out[0] = out[1] = 0;
+	if (STEP(cuMemcpyHtoD(s->res, out, RESULT_WORDS * sizeof(*out))))
 		return (1);
-	/* the launch of this library returns when the grid has ended */
-	CHECK(cuLaunchKernel(fn, 1, 1, 1, GPU_THREADS, 1, 1, 0, NULL, params, NULL));
-	CHECK(cuCtxSynchronize());
-	pthread_join(cpu, NULL);
-	got = atomic_load(run.counter);
-	printf("sysatomic expected %u received %u (lost updates %d)\n", want, got,
-	    (int)(want - got));
-	CHECK(cuMemFreeHost(host));
-	CHECK(cuModuleUnload(module));
-	CHECK(cuCtxDestroy(ctx));
-	return (got != want);
+	s->run.area = s->host;
+	s->run.cpu_stale = s->run.cpu_late = 0;
+	if (start_worker(s, cpu_exchange))
+		return (1);
+	if (launch(fn, 1, params) || STEP(cuCtxSynchronize()))
+		return (1);
+	pthread_join(s->cpu, NULL);
+	s->started = 0;
+	return (STEP(cuMemcpyDtoH(out, s->res, RESULT_WORDS * sizeof(*out))));
 }
 
 static int
 exercise_flag(void)
 {
-	CUcontext ctx;
-	CUmodule module;
-	CUfunction fn;
-	CUdeviceptr dev, res;
-	void *host;
-	pthread_t cpu;
-	struct shared_run run;
-	uint32_t rounds = ROUNDS, limit = GPU_SPIN_LIMIT, out[RESULT_WORDS] = { 0, 0 };
-	void *params[] = { &dev, &rounds, &res, &limit };
+	struct session s;
+	uint32_t out[RESULT_WORDS] = { 0, 0 };
 	int bad;
 
-	if (setup(&ctx, &module, &host, &dev) != 0)
-		return (1);
-	CHECK(cuModuleGetFunction(&fn, module, "exchange"));
-	CHECK(cuMemAlloc(&res, sizeof(out)));
-	CHECK(cuMemcpyHtoD(res, out, sizeof(out)));
-	run.area = host;
-	run.cpu_stale = run.cpu_late = 0;
-	if (pthread_create(&cpu, NULL, cpu_exchange, &run) != 0)
-		return (1);
-	CHECK(cuLaunchKernel(fn, 1, 1, 1, 1, 1, 1, 0, NULL, params, NULL));
-	CHECK(cuCtxSynchronize());
-	pthread_join(cpu, NULL);
-	CHECK(cuMemcpyDtoH(out, res, sizeof(out)));
-	printf("sysflag rounds %d: the GPU saw %u old values and %u missing flags, "
-	    "the CPU saw %d old values and %d missing flags\n", ROUNDS, out[0], out[1],
-	    run.cpu_stale, run.cpu_late);
-	bad = out[0] != 0 || out[1] != 0 || run.cpu_stale != 0 || run.cpu_late != 0;
-	CHECK(cuMemFree(res));
-	CHECK(cuMemFreeHost(host));
-	CHECK(cuModuleUnload(module));
-	CHECK(cuCtxDestroy(ctx));
-	return (bad);
+	memset(&s, 0, sizeof(s));
+	bad = run_flag(&s, out);
+	if (!bad) {
+		printf("sysflag rounds %d: the GPU saw %u old values and %u missing flags, "
+		    "the CPU saw %d old values and %d missing flags\n", ROUNDS, out[0], out[1],
+		    s.run.cpu_stale, s.run.cpu_late);
+		bad = out[0] != 0 || out[1] != 0 || s.run.cpu_stale != 0 || s.run.cpu_late != 0;
+	}
+	return (finish(&s) || bad);
 }
 
 /* The PTX of the module the two exercises load: 0 printed, -1 unknown. */
