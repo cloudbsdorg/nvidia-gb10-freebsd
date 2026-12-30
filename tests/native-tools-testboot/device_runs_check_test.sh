@@ -127,5 +127,12 @@ EOF
 then ok "the pending text is removed after a sentence and at the start, and a word of host text stays"; else bad "the pending text is not removed as expected"; fi
 cd "$here" || exit 2
 
+# record_run.py promotes a row only on a run whose kit commit contains the last change of the code the row names
+if python3 "$here/device/record_run_test.py" >"$work/record-run.out" 2>&1; then
+	ok "record_run.py promotes only on a run that contains the change of the code of the row (device/record_run_test.py)"
+else
+	bad "device/record_run_test.py failed: $(grep FAIL "$work/record-run.out" | head -1)"
+fi
+
 echo "device_runs_check_test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

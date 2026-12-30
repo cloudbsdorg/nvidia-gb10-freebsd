@@ -234,6 +234,7 @@ per-thread local memory because the launch path has no local memory area.
     python3 tests/libcublas/native_images_test.py "$PAYLOAD"
     sh tests/native-tools-testboot/device/build.sh
     python3 tests/native-tools-testboot/device/coverage_test.py
+    sh tests/native-tools-testboot/device_runs_check_test.sh
     sh tests/native-tools-testboot/device_cuda_rows_test.sh
 
 Include the resulting programs and manifest in the stage checksum list.
