@@ -92,35 +92,41 @@ nvrm_pending_full(nvrm_context *model)
 	bool full;
 
 	pthread_mutex_lock(&model->pending_lock);
-	full = model->pending_count >= NVRM_PENDING_MAX;
+	full = model->pending_count >= NVRM_PENDING_THRESHOLD;
 	pthread_mutex_unlock(&model->pending_lock);
 	return (full);
 }
 
 /* Ask again for every pending object; the ones the client still refuses
- * stay.  Time: O(pending), with the list bounded by NVRM_PENDING_MAX and one
- * call to the client for each; Space: O(1). */
+ * stay.  The count keeps every object that is still waiting, the ones this
+ * call holds as well: it falls only when the client has taken one, so
+ * another thread cannot allocate past the threshold while the retry runs.
+ * Time: O(pending), one call to the client for each (the list is about the
+ * threshold long, and a free asks the others before it adds its own);
+ * Space: O(1). */
 static void
 nvrm_pending_retry(nvrm_context *model)
 {
-	nvrm_object *list, *object, *next, *kept = NULL;
+	nvrm_object *list, *object, *next;
+	bool released;
 
 	pthread_mutex_lock(&model->pending_lock);
 	list = model->pending;
 	model->pending = NULL;
-	model->pending_count = 0;
 	pthread_mutex_unlock(&model->pending_lock);
 	for (object = list; object != NULL; object = next) {
 		next = object->next;
-		if (nvrm_object_release(object) != CUDA_SUCCESS) {
-			object->next = kept;
-			kept = object;
+		/* the client is asked with the lock dropped: its unmap can be
+		 * slow, and may call back into the context */
+		released = nvrm_object_release(object) == CUDA_SUCCESS;
+		pthread_mutex_lock(&model->pending_lock);
+		if (released) {
+			model->pending_count--;
+		} else {
+			object->next = model->pending;
+			model->pending = object;
 		}
-	}
-	while (kept != NULL) {
-		object = kept;
-		kept = object->next;
-		nvrm_defer(model, object);
+		pthread_mutex_unlock(&model->pending_lock);
 	}
 }
 

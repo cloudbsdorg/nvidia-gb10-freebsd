@@ -52,9 +52,13 @@ typedef struct nvrm_context {
 	unsigned pending_count;
 } nvrm_context;
 
-/* The most allocations that wait for the client to unmap them: past it no
- * new allocation is made until the client has taken some. */
-#define NVRM_PENDING_MAX	64
+/* The number of allocations waiting for the client to unmap them at which
+ * new allocations stop until the client has taken some.  It is a threshold
+ * for allocating, not a limit of the list: a free always puts its object on
+ * the list when the client refuses (the memory is gone for the caller), so
+ * the list can pass the threshold by the allocations that were live when the
+ * refusals began. */
+#define NVRM_PENDING_THRESHOLD	64
 
 /* One allocation: the RM's memory object and the address the GPU knows it
  * by. */

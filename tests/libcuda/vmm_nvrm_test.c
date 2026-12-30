@@ -25,8 +25,8 @@
 
 #include "vmm_nvrm_script.h"
 
-_Static_assert(SCRIPT_MEMS > NVRM_PENDING_MAX + 2,
-    "the scripted client holds the bound of the list and a few more");
+_Static_assert(SCRIPT_MEMS > NVRM_PENDING_THRESHOLD + 2,
+    "the scripted client holds the threshold of the list and a few more");
 
 /* The record a test watches: the number of times it is handed back to the
  * allocator.  The library sources are in this program, so this free is the
@@ -355,28 +355,35 @@ check_device_free_refused(void)
  * when the client takes them the allocations work again.  A context that goes
  * with more of them than the text holds says how many it left out. */
 static void
-check_pending_bound(void)
+check_pending_threshold(void)
 {
-	void *other = NULL, *object = NULL;
+	void *other = NULL, *object = NULL, *extra = NULL;
 	uint64_t device_ptr = 0;
 	unsigned live = script.live_objects, i;
 	const char *reason;
 
 	CHECK_EQ(cuda_nvrm_test_context(&other), CUDA_SUCCESS);
 	((nvrm_context *)other)->client = (nvrm_client *)&script;
+	/* one allocation that is live while the refusals begin */
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY, &extra,
+	    &device_ptr), CUDA_SUCCESS);
 	script.fail_unmap = NVRM_E_INVAL;
-	for (i = 0; i < NVRM_PENDING_MAX; i++) {
+	for (i = 0; i < NVRM_PENDING_THRESHOLD; i++) {
 		CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY,
 		    &object, &device_ptr), CUDA_SUCCESS);
 		CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
 	}
-	CHECK_EQ(script.live_objects, live + NVRM_PENDING_MAX);
+	CHECK_EQ(script.live_objects, live + NVRM_PENDING_THRESHOLD + 1);
 	cuda_reason_clear();
 	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY, &object,
 	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
 	reason = cudaNativeFailureReason();
 	CHECK(reason != NULL && strstr(reason, "no new allocation") != NULL);
-	CHECK_EQ(script.live_objects, live + NVRM_PENDING_MAX);
+	CHECK_EQ(script.live_objects, live + NVRM_PENDING_THRESHOLD + 1);
+	/* a free is never refused for the length of the list: one more object
+	 * freed while the client refuses still waits, past the threshold */
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(extra), CUDA_SUCCESS);
+	CHECK_EQ(script.live_objects, live + NVRM_PENDING_THRESHOLD + 1);
 	/* the client takes them: the allocations work again */
 	script.fail_unmap = 0;
 	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY, &object,
@@ -386,7 +393,7 @@ check_pending_bound(void)
 	CHECK_EQ(script.live_objects, live);
 	/* the context goes with more refused objects than the text holds */
 	script.fail_unmap = NVRM_E_INVAL;
-	for (i = 0; i < NVRM_PENDING_MAX / 2; i++) {
+	for (i = 0; i < NVRM_PENDING_THRESHOLD / 2; i++) {
 		CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY,
 		    &object, &device_ptr), CUDA_SUCCESS);
 		CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
@@ -394,7 +401,26 @@ check_pending_bound(void)
 	cuda_reason_clear();
 	CHECK_EQ(cuda_nvrm_test_destroy(other), CUDA_SUCCESS);
 	reason = cudaNativeFailureReason();
-	CHECK(reason != NULL && strstr(reason, " more") != NULL);
+	/* the entries the text names and the number it says it left out add up
+	 * to every object that stayed; the format is part of the check */
+	CHECK(reason != NULL);
+	if (reason != NULL) {
+		const char *at = strstr(reason, ", and ");
+		unsigned named = 0, omitted = 0;
+
+		if (at == NULL)
+			at = strstr(reason, " and ");
+		CHECK(at != NULL);
+		if (at != NULL) {
+			CHECK_EQ(sscanf(at, "%*[ ,]and %u more", &omitted), 1);
+			for (const char *entry = strstr(reason, "0x");
+			    entry != NULL && entry < at;
+			    entry = strstr(entry + 2, "0x"))
+				named++;
+			CHECK_EQ(named + omitted, NVRM_PENDING_THRESHOLD / 2);
+			CHECK(omitted > 0);
+		}
+	}
 	script.fail_unmap = 0;
 }
 
@@ -566,7 +592,7 @@ main(void)
 	check_host_attribute_refused();
 	check_pending_at_free();
 	check_pending_at_teardown();
-	check_pending_bound();
+	check_pending_threshold();
 	CHECK_EQ(cuda_nvrm_test_destroy(context), CUDA_SUCCESS);
 	return (t_done("vmm_nvrm_test"));
 }
