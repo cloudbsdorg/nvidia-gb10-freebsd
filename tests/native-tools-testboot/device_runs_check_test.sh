@@ -33,6 +33,24 @@ fresh() {
 	cp -R "$repo/tests/native-tools-testboot" "$work/t/tests/"
 	runs=$work/t/tests/native-tools-testboot/device/runs
 	run=$(sed -n 1p "$runs/runs.tsv" | cut -f1)
+	# a row that carries the evidence of the run (not excluded), and one of them whose output no other row has
+	# and that the log names: the checks below break these
+	rows=$(python3 - "$runs/$run.tsv" "$runs/$run.excluded" "$runs/$run.log" <<'EOF'
+import os, re, sys
+table, excluded, log = sys.argv[1:4]
+skip = {line.split("\t")[0] for line in open(excluded)} if os.path.exists(excluded) else set()
+rows = [line.rstrip("\n").split("\t") for line in open(table)]
+rows = [r for r in rows if r[0] not in skip and r[1] == "pass"]
+logged = {m.group(2) for m in (re.match(r"^running (\S+) for (\S+)$", l) for l in open(log)) if m}
+count = {}
+for row_id, _result, out in rows:
+    count[out] = count.get(out, 0) + 1
+unique = next(r[0] for r in rows if count[r[2]] == 1 and r[0] in logged)
+print(rows[0][0], unique)
+EOF
+)
+	first_row=${rows% *}
+	unique_row=${rows#* }
 }
 check() { python3 "$work/t/tests/native-tools-testboot/device/coverage_test.py" >"$work/out" 2>&1; }
 
@@ -61,10 +79,9 @@ if check; then bad "a run without its log is accepted"; else ok "a run without i
 
 # a pass for a row the inventory marks missing
 fresh
-python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$runs/$run.tsv" <<'EOF'
+python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$first_row" <<'EOF'
 import json, sys
-path, table = sys.argv[1:3]
-row_id = open(table).readline().split("\t")[0]
+path, row_id = sys.argv[1:3]
 rows = [json.loads(line) for line in open(path)]
 for row in rows:
     if row.get("id") == row_id:
@@ -75,15 +92,14 @@ if check; then bad "a pass for a row the inventory marks missing is accepted"; e
 
 # an output of the table that the log never ran (the only line of its program)
 fresh
-grep -v ' for ptx-0137$' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
+grep -v " for $unique_row\$" "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
 if check; then bad "an output of the table that the log never ran is accepted"; else ok "an output of the table that the log never ran is refused"; fi
 
 # the header lists a row that carries the evidence of a run as unproven
 fresh
-python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$runs/$run.tsv" <<'EOF'
+python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$first_row" <<'EOF'
 import json, sys
-path, table = sys.argv[1:3]
-row_id = open(table).readline().split("\t")[0]
+path, row_id = sys.argv[1:3]
 rows = [json.loads(line) for line in open(path)]
 rows[0]["device_unproven_rows"].append(row_id)
 open(path, "w").write("".join(json.dumps(row) + "\n" for row in rows))

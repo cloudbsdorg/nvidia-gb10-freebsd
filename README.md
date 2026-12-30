@@ -1931,7 +1931,7 @@ exported but refuses its work is `missing`. A `covered-tested` row makes no clai
 evidence of a run on a card only when the table of that run in `tests/native-tools-testboot/device/runs/`
 names its row ID with a pass; the evidence says the date, the card and the kit commit of the run, and no
 row has it because another row ran. The one table in the tree is the GB10 test boot of 2026-12-22 (kit
-commit 7beea01d, 159 rows listed with a pass, 156 with evidence, 3 excluded as above); `device/record_run.py` writes the evidence into the inventory
+commit 7beea01d, 159 rows listed with a pass, 143 with evidence, 16 excluded: 3 as above, and 13 whose row has no line in `device/device-cuda-rows.txt` (the exercise that ran under 5 of them is not in the tree and nothing in the tree says what the others prove; see `runs/20261222-gb10.excluded`)); `device/record_run.py` writes the evidence into the inventory
 and `device/coverage_test.py` checks it against the tables and the log of the run (the output files of the programs were not kept). `covered-tested` for
 PTX means the CPU evaluator of the compiler suites, never a device. A kernel of ours has run on a GPU:
 the saxpy and the shared-memory kernel of the 2026-12-15 test boot on the RTX 5060 Ti (sm_120), and the
