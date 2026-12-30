@@ -73,41 +73,77 @@ def stale_changes(tree, runs):
     return stale
 
 
-def main(path):
-    here = Path(__file__).resolve()
-    tree = Path(device_runs.vcs(here.parent, "rev-parse", "--show-toplevel") or here.parents[3])
-    runs = device_runs.latest_runs(device_runs.read_runs())
+def run_state(tree):
+    """The latest sentence of every row, and for each row the commit that changed its code after its run, or why it cannot be promoted: the
+    rows of a run marked reported (its programs were not committed) prove nothing, so none is promoted."""
+    all_runs = device_runs.read_runs()
+    runs = device_runs.latest_runs(all_runs)
     sentences = {row_id: text for row_id, (text, _kit) in runs.items()}
     stale = stale_changes(tree, runs)
-    lines = path.read_text().split("\n")
-    rows = [json.loads(line) if line else None for line in lines]
-    proven = set()
-    changed = 0
+    for run in (run for run in all_runs if run.get("reported")):
+        for row_id in run["rows"]:
+            if row_id in runs and device_runs.sentence(run, row_id) == sentences.get(row_id):
+                stale[row_id] = device_runs.REPORTED_ONLY
+    return sentences, stale
+
+
+def record_rows(lines, rows, sentences, stale):
+    """Write the evidence into the lines of the rows; the ids of the rows whose status moved, and the number of rows changed."""
+    proven, changed = set(), 0
     for index, row in enumerate(rows):
         if row is None or row.get("record") != "item":
             continue
         before = json.dumps(row, sort_keys=True)
         after = record_item(dict(row), sentences.get(row["id"]), stale.get(row["id"]))
-        if json.dumps(after, sort_keys=True) != before:
-            if after["status"] != row["status"]:
-                proven.add(row["id"])
-            lines[index] = dump_like(lines[index], after)
-            changed += 1
+        if json.dumps(after, sort_keys=True) == before:
+            continue
+        if after["status"] != row["status"]:
+            proven.add(row["id"])
+        lines[index] = dump_like(lines[index], after)
+        changed += 1
+    return proven, changed
+
+
+def leave_unproven_list(lines, rows, proven):
+    """The rows that moved to covered-tested leave the header's list of unproven rows."""
     header = rows[0]
     if proven and header.get("record") == "header":
         header[UNPROVEN_LIST] = [row_id for row_id in header[UNPROVEN_LIST] if row_id not in proven]
         lines[0] = dump_like(lines[0], header)
-    path.write_text("\n".join(lines))
+
+
+def say_why_not_promoted(row_id, why):
+    """The sentence for a row whose run did not promote it (not for the rows of a reported run: they are counted once)."""
+    if why == device_runs.NO_LINE:
+        print(f"{row_id}: it has no line in device-cuda-rows.txt (or there is no manifest), so the code its run exercised cannot be "
+              "told: not promoted, it needs a reviewed promotion")
+    elif why == device_runs.UNKNOWN:
+        print(f"{row_id}: the commit of its run is not in this repository, so the run cannot be compared: not promoted, "
+              "it needs a reviewed promotion")
+    else:
+        print(f"{row_id}: the code changed after its run ({why}): not promoted, it needs a reviewed promotion")
+
+
+def report(changed, proven, stale):
     print(f"{changed} rows changed, {len(proven)} moved to {STATUS_PROVEN}")
-    for row_id, commit in sorted(stale.items()):
-        if commit == device_runs.NO_LINE:
-            print(f"{row_id}: it has no line in device-cuda-rows.txt (or there is no manifest), so the code its run exercised cannot be "
-                  "told: not promoted, it needs a reviewed promotion")
-        elif commit == device_runs.UNKNOWN:
-            print(f"{row_id}: the commit of its run is not in this repository, so the run cannot be compared: not promoted, "
-                  "it needs a reviewed promotion")
-        else:
-            print(f"{row_id}: the code changed after its run ({commit}): not promoted, it needs a reviewed promotion")
+    reported_rows = [row_id for row_id, why in stale.items() if why == device_runs.REPORTED_ONLY]
+    if reported_rows:
+        print(f"{len(reported_rows)} rows are reported passes of a run whose programs were not committed: none is promoted")
+    for row_id, why in sorted(stale.items()):
+        if why != device_runs.REPORTED_ONLY:
+            say_why_not_promoted(row_id, why)
+
+
+def main(path):
+    here = Path(__file__).resolve()
+    tree = Path(device_runs.vcs(here.parent, "rev-parse", "--show-toplevel") or here.parents[3])
+    sentences, stale = run_state(tree)
+    lines = path.read_text().split("\n")
+    rows = [json.loads(line) if line else None for line in lines]
+    proven, changed = record_rows(lines, rows, sentences, stale)
+    leave_unproven_list(lines, rows, proven)
+    path.write_text("\n".join(lines))
+    report(changed, proven, stale)
 
 
 if __name__ == "__main__":

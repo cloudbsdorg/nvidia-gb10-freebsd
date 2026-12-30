@@ -33,24 +33,6 @@ fresh() {
 	cp -R "$repo/tests/native-tools-testboot" "$work/t/tests/"
 	runs=$work/t/tests/native-tools-testboot/device/runs
 	run=$(sed -n 1p "$runs/runs.tsv" | cut -f1)
-	# a row that carries the evidence of the run (not excluded), and one of them whose output no other row has
-	# and that the log names: the checks below break these
-	rows=$(python3 - "$runs/$run.tsv" "$runs/$run.excluded" "$runs/$run.log" <<'EOF'
-import os, re, sys
-table, excluded, log = sys.argv[1:4]
-skip = {line.split("\t")[0] for line in open(excluded)} if os.path.exists(excluded) else set()
-rows = [line.rstrip("\n").split("\t") for line in open(table)]
-rows = [r for r in rows if r[0] not in skip and r[1] == "pass"]
-logged = {m.group(2) for m in (re.match(r"^running (\S+) for (\S+)$", l) for l in open(log)) if m}
-count = {}
-for row_id, _result, out in rows:
-    count[out] = count.get(out, 0) + 1
-unique = next(r[0] for r in rows if count[r[2]] == 1 and r[0] in logged)
-print(rows[0][0], unique)
-EOF
-)
-	first_row=${rows% *}
-	unique_row=${rows#* }
 }
 check() { python3 "$work/t/tests/native-tools-testboot/device/coverage_test.py" >"$work/out" 2>&1; }
 
@@ -77,11 +59,25 @@ fresh
 rm "$runs/$run.log"
 if check; then bad "a run without its log is accepted"; else ok "a run without its log is refused"; fi
 
+# the two numbers: passes reported by an old run, and passes proven by a run of committed code, printed apart
+fresh
+check
+if grep -q 'reported by an old run: [0-9]* rows; proven by a run of committed code: [0-9]* rows' "$work/out"; then
+	ok "the checker prints the passes reported by an old run and those proven by a run of committed code, apart"
+else
+	bad "the checker does not print the two numbers apart: $(head -1 "$work/out")"
+fi
+# a run marked reported has a sentence that says so: unmarking the run makes the evidence of its rows wrong
+fresh
+sed 's/\treported$//' "$runs/runs.tsv" >"$work/runs.tsv" && cp "$work/runs.tsv" "$runs/runs.tsv"
+if check; then bad "a run that is not marked reported is accepted with evidence that says it was reported"; else ok "evidence that says a run was reported is refused when the run is not marked reported"; fi
+
 # a pass for a row the inventory marks missing
 fresh
-python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$first_row" <<'EOF'
+python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$runs/$run.tsv" <<'EOF'
 import json, sys
-path, row_id = sys.argv[1:3]
+path, table = sys.argv[1:3]
+row_id = "ptx-0032"  # a row of the table that carries the evidence of the run (the first row of the table is not one of them any more)
 rows = [json.loads(line) for line in open(path)]
 for row in rows:
     if row.get("id") == row_id:
@@ -90,16 +86,17 @@ open(path, "w").write("".join(json.dumps(row) + "\n" for row in rows))
 EOF
 if check; then bad "a pass for a row the inventory marks missing is accepted"; else ok "a pass for a row the inventory marks missing is refused"; fi
 
-# an output of the table that the log never ran (the only line of its program)
+# an output of the table that the log never ran (device_math sign, the only line of its output)
 fresh
-grep -v " for $unique_row\$" "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
+grep -v ' for ptx-0032$' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
 if check; then bad "an output of the table that the log never ran is accepted"; else ok "an output of the table that the log never ran is refused"; fi
 
 # the header lists a row that carries the evidence of a run as unproven
 fresh
-python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$first_row" <<'EOF'
+python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$runs/$run.tsv" <<'EOF'
 import json, sys
-path, row_id = sys.argv[1:3]
+path, table = sys.argv[1:3]
+row_id = open(table).readline().split("\t")[0]
 rows = [json.loads(line) for line in open(path)]
 rows[0]["device_unproven_rows"].append(row_id)
 open(path, "w").write("".join(json.dumps(row) + "\n" for row in rows))
@@ -108,8 +105,8 @@ if check; then bad "a header that lists a proven row as unproven is accepted"; e
 
 # an exclusion cannot hide a result that is not a pass
 fresh
-sed 's/^ptx-0137\tpass\t/ptx-0137\tfail\t/' "$runs/$run.tsv" >"$work/tsv" && cp "$work/tsv" "$runs/$run.tsv"
-printf 'ptx-0137\tno reason\n' >>"$runs/$run.excluded"
+sed 's/^ptx-0032\tpass\t/ptx-0032\tfail\t/' "$runs/$run.tsv" >"$work/tsv" && cp "$work/tsv" "$runs/$run.tsv"
+printf 'ptx-0032\tno reason\n' >>"$runs/$run.excluded"
 if check; then bad "an exclusion over a failed result is accepted"; else ok "an exclusion over a failed result is refused"; fi
 
 # the header leaves out a covered-untested row that no run proves

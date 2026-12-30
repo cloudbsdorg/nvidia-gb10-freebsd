@@ -22,6 +22,7 @@ import subprocess
 KIT_ROW = "device-cuda-rows"
 RESULT_PASS = "pass"
 RESULT_EXCLUDED = "excluded"
+REPORTED = "reported"
 COMMIT_SHORT = 8
 RUNS = Path(__file__).with_name("runs")
 # One sentence of a run at the start of an evidence text.
@@ -33,7 +34,10 @@ LATE_SENTENCE = "The code of this row changed after that run (%s): the run does 
 UNCOMPARED_SENTENCE = "The commit of that run is not in this repository, so the run cannot be compared with the code of this row."
 NO_LINE_SENTENCE = ("This row has no line in device-cuda-rows.txt, so the code the run exercised for it cannot be told: "
                     "the run does not cover it.")
-STALE = re.compile(r"(?:The code of this row changed after that run \([^()]*\): the run does not cover it\.|"
+REPORTED_SENTENCE = ("Reported by an old run: its test programs were not committed, so the exact code that ran is not recorded; "
+                     "a new run is needed.")
+STALE = re.compile(r"(?:Reported by an old run: its test programs were not committed, so the exact code that ran is not recorded; "
+                   r"a new run is needed\.|The code of this row changed after that run \([^()]*\): the run does not cover it\.|"
                    r"The commit of that run is not in this repository, so the run cannot be compared with the code of this row\.|"
                    r"This row has no line in device-cuda-rows\.txt, so the code the run exercised for it cannot be told: "
                    r"the run does not cover it\.)\s*")
@@ -43,11 +47,15 @@ HOST_SIDE = "Host side: "
 
 
 def read_runs():
-    """The runs in the order of runs.tsv: id, date, card, boot environment, kit commit, rows."""
+    """The runs in the order of runs.tsv: id, date, card, boot environment, kit commit, and an optional sixth field, "reported": the run
+    reported passes and its test programs were not committed, so the exact code that ran is not recorded (the rows it names are
+    reported by an old run and never proven by it).  Then the rows."""
     runs = []
     last_date = ""
     for line in (RUNS / "runs.tsv").read_text().splitlines():
-        run_id, date, card, boot_env, kit = line.split("\t")
+        fields = line.split("\t")
+        run_id, date, card, boot_env, kit = fields[:5]
+        reported = len(fields) > 5 and fields[5] == REPORTED
         if date < last_date:
             raise SystemExit(f"{run_id}: runs.tsv is in the order of the runs, and {date} comes after {last_date}")
         last_date = date
@@ -68,7 +76,16 @@ def read_runs():
         log = RUNS / f"{run_id}.log"
         if not log.exists():
             raise SystemExit(f"{run_id}: a run without its log {log.name}")
-        runs.append({"id": run_id, "date": date, "card": card, "boot": boot_env, "kit": kit, "rows": rows,
+        # the record of the build the run wrote (device-build.tsv of the kit, kept as runs/ID.build): its first line names the full commit
+        # of the tree the programs were built from, with nothing uncommitted (device/build-guard.sh); a run without one proves nothing
+        build = RUNS / f"{run_id}.build"
+        build_commit = None
+        if build.exists():
+            first = build.read_text().splitlines()[:1]
+            found = re.fullmatch(r"commit\t([0-9a-f]{40})", first[0]) if first else None
+            build_commit = found.group(1) if found else None
+        runs.append({"id": run_id, "date": date, "card": card, "boot": boot_env, "kit": kit, "reported": reported,
+                     "build_commit": build_commit, "rows": rows,
                      "log": log.read_text().splitlines()})
     return runs
 
@@ -83,8 +100,9 @@ def sentence(run, row_id):
     result, output = run["rows"][row_id]
     if result != RESULT_PASS:
         return None
-    return (f"{run['card']} test boot ({run['date']}, BE {run['boot']}, kit commit "
+    text = (f"{run['card']} test boot ({run['date']}, BE {run['boot']}, kit commit "
             f"{run['kit'][:COMMIT_SHORT]}), kit row {KIT_ROW}: {invocation(output)} passed ({output}).")
+    return text + (" " + REPORTED_SENTENCE if run.get("reported") else "")
 
 
 def latest_sentences(runs):
@@ -116,7 +134,9 @@ def evidence_for(row_evidence, text, stale=None):
     """The evidence text: the run sentence, then (when the code of the row changed after the run) the sentence that says so, then the
     host part."""
     host = host_part(row_evidence)
-    if stale == NO_LINE:
+    if stale == REPORTED_ONLY:
+        pass  # the run sentence already says so (REPORTED_SENTENCE)
+    elif stale == NO_LINE:
         text += " " + NO_LINE_SENTENCE
     elif stale == UNKNOWN:
         text += " " + UNCOMPARED_SENTENCE
@@ -131,6 +151,7 @@ def evidence_for(row_evidence, text, stale=None):
 NOT_CODE = ("runs/", "record_run.py", "device_runs.py", "device-cuda-rows.txt")
 UNKNOWN = "unknown commit"
 NO_LINE = "no manifest line"
+REPORTED_ONLY = "reported only"
 
 
 def vcs(tree, *args):
@@ -186,6 +207,42 @@ def row_changes(tree, device_dir, row_id, manifest):
     found = {vcs(tree, "log", "-1", "--format=%H", "--", *paths),
              vcs(tree, "log", "-1", "--format=%H", f"-S{line}", "--", manifest_path)}
     return {commit for commit in found if commit}
+
+
+def proving_rows(runs):
+    """The rows whose latest passing run is not marked reported: the only rows a table can leave out of device_unproven_rows."""
+    latest = {}
+    for run in runs:
+        for row_id, (result, _output) in run["rows"].items():
+            if result == RESULT_PASS:
+                latest[row_id] = run
+    return {row_id for row_id, run in latest.items() if not run.get("reported")}
+
+
+def code_committed_at(tree, device_dir, kit, row_line):
+    """Whether the kit commit of a run holds what the row ran: its line of device-cuda-rows.txt and the build script of the programs.
+    False when the repository cannot be asked (no repository, or it does not know the commit): nothing is claimed then."""
+    rel = str(Path(device_dir).relative_to(tree))
+    manifest = vcs(tree, "show", f"{kit}:{rel}/device-cuda-rows.txt")
+    build = vcs(tree, "cat-file", "-t", f"{kit}:{rel}/build.sh")
+    return bool(manifest) and build == "blob" and row_line in manifest.splitlines()
+
+
+def proof_counts(tree, device_dir, runs):
+    """(reported, proven): the rows that carry the evidence of a run, and those of them that a run of committed code proves.  A row is
+    proven only when the latest run that names it with a pass is not marked reported, kept the record of its build (runs/ID.build, from
+    device-build.tsv: the full commit of a tree with nothing uncommitted), and that commit holds the line of the row in
+    device-cuda-rows.txt and the build script; the rest are reported passes of a run whose code the repository cannot show."""
+    manifest = manifest_lines(device_dir)
+    latest = {}
+    for run in runs:
+        for row_id, (result, _output) in run["rows"].items():
+            if result == RESULT_PASS:
+                latest[row_id] = run
+    proven = sum(1 for row_id, run in latest.items()
+                 if not run.get("reported") and run.get("build_commit") and row_id in manifest
+                 and code_committed_at(tree, device_dir, run["build_commit"], manifest[row_id]))
+    return len(latest), proven
 
 
 def change_after_run(tree, changes, run_kit):

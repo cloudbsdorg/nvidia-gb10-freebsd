@@ -66,14 +66,17 @@ with inventory.open() as source:
         if row.get("record") == "item":
             rows[row["id"]] = row
 
-# the header lists the covered-untested rows no run proves: none of them carries the evidence of a run
+# a pass reported by an old run, whose programs were not committed, proves nothing: the row stays on the list of unproven rows with its
+# reported sentence
+proving = device_runs.proving_rows(runs)
+# the header lists the covered-untested rows no run proves: none of them carries the evidence of a run that proves it
 header = json.loads(inventory.read_text().splitlines()[0])
 for row_id in header.get("device_unproven_rows", []):
     row = rows.get(row_id)
-    if row is None or row["status"] != "covered-untested" or row_id in sentences:
-        sys.exit(f"{row_id}: listed in device_unproven_rows, and it is not a covered-untested row without the evidence of a run")
+    if row is None or row["status"] != "covered-untested" or row_id in proving:
+        sys.exit(f"{row_id}: listed in device_unproven_rows, and it is not a covered-untested row without the evidence of a run that proves it")
 # and the list is complete: every covered-untested row without the evidence of a run is on it
-unproven_now = {row_id for row_id, row in rows.items() if row["status"] == "covered-untested" and row_id not in sentences}
+unproven_now = {row_id for row_id, row in rows.items() if row["status"] == "covered-untested" and row_id not in proving}
 if unproven_now != set(header.get("device_unproven_rows", [])):
     sys.exit(f"device_unproven_rows lacks {sorted(unproven_now - set(header.get('device_unproven_rows', [])))}"),
 claimed = {row_id for row_id, row in rows.items() if device_runs.SENTENCE.match(row.get("evidence") or "")}
@@ -119,6 +122,10 @@ for script in ("make-be.sh", "check-be.sh"):
     if unknown:
         sys.exit(f"{script} does not stage or verify {sorted(unknown)}")
 outside = sorted(sentences.keys() - {row_id for row_id, _ in run_entries})
+# two numbers, never one: the passes a run reported, and the passes a run of committed code proves
+tree = Path(device_runs.vcs(Path(__file__).resolve().parent, "rev-parse", "--show-toplevel") or root)
+reported, proven = device_runs.proof_counts(tree, Path(__file__).resolve().parent, runs)
+print(f"reported by an old run: {reported - proven} rows; proven by a run of committed code: {proven} rows")
 print(f"{len(run_entries)} manifest rows run, {len(pending_entries)} pending, {len(programs)} device programs; "
       f"{len(sentences)} rows carry the evidence of a run ({len(outside)} of them have their program outside this "
       f"manifest); latest run {runs[-1]['date']} on {runs[-1]['card']}, kit commit {runs[-1]['kit'][:device_runs.COMMIT_SHORT]}")

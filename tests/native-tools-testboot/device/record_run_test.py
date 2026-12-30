@@ -62,9 +62,26 @@ def make_tree(root, kit_at):
     return tree, save(tree, "C1")
 
 
-def write_run(tree, kit):
+def counts(tree):
+    """(reported plus proven, proven) as device_runs.proof_counts says for the scratch repository."""
+    code = ("import sys; sys.path.insert(0, %r); import device_runs; from pathlib import Path; "
+            "print(*device_runs.proof_counts(Path(%r), Path(%r), device_runs.read_runs()))" % (
+                str(tree / DEVICE), str(tree), str(tree / DEVICE)))
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=HERMETIC)
+    if done.returncode:
+        raise SystemExit("FAIL proof_counts: %s" % done.stderr.strip().splitlines()[-1:])
+    listed, proven = done.stdout.split()
+    return int(listed), int(proven)
+
+
+def write_run(tree, kit, reported=False, build=None):
     runs = tree / DEVICE / "runs"
-    (runs / "runs.tsv").write_text("t1\t2026-12-22\tGB10\tbe-1\t%s\n" % kit)
+    record = runs / "t1.build"
+    if build:
+        record.write_text("commit\t%s\n%s\tdevice_math\n" % (build, "0" * 64))
+    elif record.exists():
+        record.unlink()
+    (runs / "runs.tsv").write_text("t1\t2026-12-22\tGB10\tbe-1\t%s%s\n" % (kit, "\treported" if reported else ""))
     (runs / "t1.tsv").write_text("%s\tpass\tdevice_ptx.out\n%s\tpass\tdevice_math-add.out\n%s\tpass\tdevice_ptx.out\n"
                                  % (ROW_ONE, ROW_TWO, ROW_NOLINE))
     (runs / "t1.log").write_text("running device_ptx for %s\nrunning device_math for %s\nrunning device_ptx for %s\n0 of 3 failed\n"
@@ -148,6 +165,28 @@ def main():
         expect(failures, "changed after that run" not in items[ROW_ONE]["evidence"],
                "unknown: and does not say the code changed (that is not known)")
         expect(failures, "cannot be compared" in out and "needs a reviewed promotion" in out, "unknown: the output says so too")
+
+        # a run of committed code proves the rows that have a line there; a run marked reported proves none, and promotes none
+        write_run(tree, c2)
+        expect(failures, counts(tree) == (3, 0), "counts: a run that kept no record of its build proves none: %s" % (counts(tree),))
+        write_run(tree, c2, build=c2)
+        listed, proven = counts(tree)
+        expect(failures, (listed, proven) == (3, 2), "counts: a run of committed code proves the 2 rows that have a line (3 reported in all): %s" % ((listed, proven),))
+        write_run(tree, c2, build="abc123")
+        expect(failures, counts(tree) == (3, 0), "counts: a record that does not name a full commit proves none")
+        write_run(tree, c2, reported=True, build=c2)
+        listed, proven = counts(tree)
+        expect(failures, (listed, proven) == (3, 0), "counts: the same run marked reported proves none: %s" % ((listed, proven),))
+        items, out = record(tree)
+        expect(failures, all(i["status"] == "covered-untested" for i in items.values()),
+               "reported: a run marked reported promotes none of its rows")
+        expect(failures, all("Reported by an old run" in i["evidence"] and "a new run is needed" in i["evidence"] for i in items.values()),
+               "reported: every row says it is reported by an old run and needs a new run")
+        expect(failures, all("kit commit %s" % c2[:8] in i["evidence"] for i in items.values()), "reported: the evidence still names the kit commit")
+        expect(failures, "reported passes of a run whose programs were not committed" in out, "reported: the output says so once")
+        write_run(tree, UNKNOWN_KIT)
+        expect(failures, counts(tree) == (3, 0), "counts: a run at a commit the repository does not know proves none")
+        write_run(tree, c2)
 
         (tree / DEVICE / "device-cuda-rows.txt").write_text("%s device_ptx extra\n%s device_math add\n" % (ROW_ONE, ROW_TWO))
         c3 = save(tree, "C3")
