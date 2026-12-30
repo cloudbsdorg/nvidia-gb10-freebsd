@@ -48,6 +48,19 @@ for f in "$D"/*.c "$D"/*.cc; do
 	case $f in *_stand_in.c | *_test.c) continue ;; esac
 	scan "$f" && ok "$(basename "$f"): its module is built for the target of the card, or it says why not" || no "$(basename "$f") loads a module with a target of its own and does not say why (device_ptx_text, or a line 'device_target: fixed because ...')"
 done
+# a program that has a main and retargets a text states the lowest target it runs on (device_requires): without one the text's own target
+# is its minimum and the exercise is skipped on every lower card
+stated() { # stated FILE: 0 when the program with a main that retargets a text states its minimum
+	grep -q 'device_ptx_text(' "$1" || return 0
+	grep -q '^main(' "$1" || return 0
+	grep -q 'device_requires(' "$1"
+}
+for f in "$D"/*.c "$D"/*.cc; do
+	case $f in *_stand_in.c | *_test.c) continue ;; esac
+	stated "$f" && ok "$(basename "$f"): it states the lowest target of its exercise, or has no main of its own" || no "$(basename "$f") retargets a text and states no minimum (device_requires)"
+done
+printf 'int\nmain(void)\n{\n\tconst char *t = device_ptx_text(x, y, 8);\n}\n' > "$W/nomin.c"
+stated "$W/nomin.c" && no "the check of the stated minimum accepts a program with none (it cannot fail)" || ok "the check of the stated minimum refuses a program with none"
 printf 'int main(void) { cuModuleLoadData(&m, ".target sm_120"); }\n' > "$W/bypass.c"
 scan "$W/bypass.c" && no "the scan accepts a program that loads a module with its own target (it cannot fail)" ||
     ok "the scan refuses a program that loads a module with its own target"
@@ -60,36 +73,55 @@ else
 	no "a row of the generations of device_math.c has no reason"
 fi
 
-# 3. the compiler's judgement for each capability of the tables
+# 3. the compiler's judgement for each capability of the tables, against the table of refusals (device/device_target_refusals.tsv): the
+# number of refusals is an expectation, not an observation.  A refusal the table does not name fails, a row of the table that compiles fails,
+# and a refusal whose message lacks the fragment of its row fails.
 caps=$(awk '/^[ \t]*COMPUTE(_ALL)?\(/ { line = $0; sub(/\).*/, "", line); n = split(line, f, ","); if (n >= 3) { maj = f[n - 1]; min = f[n]; gsub(/[^0-9]/, "", maj); gsub(/[^0-9]/, "", min); if (maj != "" && min != "") print maj * 10 + min } }' "$REPO"/lib/libnvrm/chips/*/*.c | sort -un | tr '\n' ' ')
-if [ -n "${NVPTX_COMPILE:-}" ] && [ -n "${DEVICE_TARGET_PROGS:-}" ] && [ -n "$caps" ]; then
+table=$D/device_target_refusals.tsv
+expected() { # expected CAP PROG ARG: prints the fragment of the row of the table that expects a refusal here, nothing when none does
+	awk -F'\t' -v cap="$1" -v prog="$2" -v arg="$3" '$0 !~ /^#/ && $1 == prog && $2 == arg { n = split($3, c, ","); for (i = 1; i <= n; i++) if ($3 == "all" || c[i] == cap) { print $5; exit } }' "$table"
+}
+judge() { # judge SM PROG ARG: one exercise at one capability: accepted, skipped, refused: MESSAGE, or fault: WHY
+	rm -f "$W/x.ptx"
+	env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_PTX_COMPILER="$NVPTX_COMPILE" DEVICE_PTX_SM="$1" DEVICE_PTX_DUMP="$W/x.ptx" \
+	    "$DEVICE_TARGET_PROGS/$2" $3 > "$W/prog.out" 2>&1
+	status=$?
+	[ "$status" = 77 ] && { grep -q "no lower target is stated" "$W/prog.out" && echo "fault: skipped because the program states no minimum: $(grep SKIPPED "$W/prog.out")" || echo skipped; return; }
+	[ "$status" = 0 ] && [ -s "$W/x.ptx" ] || { echo "fault: status $status, no module text: $(head -1 "$W/prog.out")"; return; }
+	target=$(sed -n 's/^\.target sm_\([0-9a]*\).*/\1/p' "$W/x.ptx" | head -1)
+	if "$NVPTX_COMPILE" --sm "${target%a}" < "$W/x.ptx" > /dev/null 2> "$W/c.err"; then echo accepted
+	elif [ -s "$W/c.err" ]; then echo "refused: $(head -1 "$W/c.err")"
+	else echo "fault: refused with no message"; fi
+}
+if [ -n "${NVPTX_COMPILE:-}" ] && [ -n "${DEVICE_TARGET_PROGS:-}" ] && [ -n "$caps" ] && [ -f "$table" ]; then
 	names=$(env CUDA_NATIVE_BACKEND=fake "$DEVICE_TARGET_PROGS/device_math" nothing 2>&1 >/dev/null | sed -n '/^[a-z]/p' | sed 's/ .*//' | grep -v '^device_math:' | grep -v '^scalar_selftest$' | sort -u)
 	for sm in $caps; do
 		accepted=0; refused=0; skipped_here=0; bad_here=0
 		for exercise in $(echo "$names" | sed 's/^/device_math:/') device_ptx: device_directives: occupancy_blocks:; do
 			prog=${exercise%%:*}; arg=${exercise#*:}
-			[ "$prog" = device_math ] || prog=$prog
-			rm -f "$W/x.ptx"
-			env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_PTX_COMPILER="$NVPTX_COMPILE" DEVICE_PTX_SM="$sm" DEVICE_PTX_DUMP="$W/x.ptx" \
-			    "$DEVICE_TARGET_PROGS/$prog" $arg > "$W/prog.out" 2>&1
-			status=$?
-			if [ "$status" = 77 ]; then
-				skipped_here=$((skipped_here + 1)); continue
-			fi
-			[ "$status" = 0 ] && [ -s "$W/x.ptx" ] || { echo "  sm_$sm $prog $arg: status $status, no module text: $(head -1 "$W/prog.out")"; bad_here=$((bad_here + 1)); continue; }
-			target=$(sed -n 's/^\.target sm_\([0-9]*\).*/\1/p' "$W/x.ptx" | head -1)
-			if "$NVPTX_COMPILE" --sm "$target" < "$W/x.ptx" > /dev/null 2> "$W/c.err"; then
+			verdict=$(judge "$sm" "$prog" "$arg")
+			want=$(expected "$sm" "$prog" "$arg")
+			case "$verdict" in
+			skipped)
+				skipped_here=$((skipped_here + 1))
+				[ -z "$want" ] || { echo "  sm_$sm $prog $arg: skipped by name, and the table expects a refusal ('$want')"; bad_here=$((bad_here + 1)); } ;;
+			accepted)
 				accepted=$((accepted + 1))
-			elif [ -s "$W/c.err" ]; then
+				[ -z "$want" ] || { echo "  sm_$sm $prog $arg: compiles, and the table expects a refusal ('$want')"; bad_here=$((bad_here + 1)); } ;;
+			refused*)
 				refused=$((refused + 1))
-			else
-				echo "  sm_$sm $prog $arg: refused with no message"; bad_here=$((bad_here + 1))
-			fi
+				if [ -z "$want" ]; then
+					echo "  sm_$sm $prog $arg: $verdict, and the table does not expect a refusal"; bad_here=$((bad_here + 1))
+				else
+					case "$verdict" in *"$want"*) ;; *) echo "  sm_$sm $prog $arg: refused for another reason than '$want': $verdict"; bad_here=$((bad_here + 1)) ;; esac
+				fi ;;
+			*) echo "  sm_$sm $prog $arg: $verdict"; bad_here=$((bad_here + 1)) ;;
+			esac
 		done
 		if [ "$bad_here" = 0 ] && [ $((accepted + refused)) -gt 0 ]; then
-			ok "capability $sm: $accepted accepted, $refused refused by the compiler with a message, $skipped_here skipped by name as of another generation"
+			ok "capability $sm: $accepted accepted, $refused refused as the table of refusals says, $skipped_here skipped by name as of another generation"
 		else
-			no "capability $sm: $bad_here exercises with no verdict ($accepted accepted, $refused refused, $skipped_here skipped)"
+			no "capability $sm: $bad_here exercises against the table of refusals ($accepted accepted, $refused refused, $skipped_here skipped)"
 		fi
 	done
 else

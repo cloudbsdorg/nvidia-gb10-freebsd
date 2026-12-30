@@ -46,6 +46,7 @@ kernel_stub()
 int
 main()
 {
+	device_requires("device_occupancy", DEVICE_BASE_SM, "the text is written for the targets of the chip tables from sm_75 up");
 	static char container[FatbinBufferBytes];
 	static const char header[] =
 	    "CUDA-NATIVE-STUB-FATBIN 1\n"

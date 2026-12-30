@@ -62,20 +62,31 @@ struct scene {
 	const char *want_in_output;	/* a text the output must hold */
 	const char *want_absent;	/* a text it must not hold */
 	int want_status;
+	int text_min;			/* the minimum the program states for the retargeted text (device_requires); 0: none */
+	const char *compiler_path;	/* where the scripted compiler is, when not ./fake-nvptx-compile; NULL: the default */
+	const char *want_file_absent;	/* a file the case must not have made (a command that a shell would have run) */
 };
 
 static void
-write_compiler(const char *list)
+write_compiler(const char *path, const char *list)
 {
-	char script[SCRIPT_BYTES];
-	FILE *f = fopen("fake-nvptx-compile", "w");
+	char script[SCRIPT_BYTES], dir[SCRIPT_BYTES], *slash;
+	FILE *f;
+
+	snprintf(dir, sizeof(dir), "%s", path);
+	slash = strrchr(dir, '/');
+	if (slash != NULL) {
+		*slash = '\0';
+		mkdir(dir, 0755);
+	}
+	f = fopen(path, "w");
 
 	snprintf(script, sizeof(script), "#!/bin/sh\necho \"nvptx-compile: the SM 0 is not known to the compiler; the SMs it knows are: %s\" >&2\nexit 1\n",
 	    list);
 	if (f != NULL) {
 		fputs(script, f);
 		fclose(f);
-		chmod("fake-nvptx-compile", 0755);
+		chmod(path, 0755);
 	}
 }
 
@@ -90,8 +101,8 @@ play(const struct scene *s)
 	card_minor = s->minor;
 	init_fails = s->driver_fails;
 	if (s->compiler_list != NULL) {
-		write_compiler(s->compiler_list);
-		setenv(DEVICE_COMPILER_VARIABLE, "./fake-nvptx-compile", 1);
+		write_compiler(s->compiler_path != NULL ? s->compiler_path : "./fake-nvptx-compile", s->compiler_list);
+		setenv(DEVICE_COMPILER_VARIABLE, s->compiler_path != NULL ? s->compiler_path : "./fake-nvptx-compile", 1);
 	} else {
 		setenv(DEVICE_COMPILER_VARIABLE, "./no-such-compiler", 1);
 	}
@@ -101,6 +112,8 @@ play(const struct scene *s)
 		fflush(stdout);
 		_exit(0);
 	}
+	if (s->text_min != 0)
+		device_requires("text", s->text_min, "the test says so");
 	text = device_ptx_text(s->ptx, out, sizeof(out));
 	printf("TEXT[%s]\n", text != NULL ? text : "(null)");
 	fflush(stdout);
@@ -132,6 +145,12 @@ judge(const struct scene *s)
 		status = -1;
 	else
 		status = WEXITSTATUS(status);
+	if (s->want_file_absent != NULL && access(s->want_file_absent, F_OK) == 0) {
+		printf("FAIL %s: a command in the path of the compiler ran (%s exists)\n", s->name, s->want_file_absent);
+		failures++;
+		unlink(s->want_file_absent);
+		return;
+	}
 	if (status != s->want_status || (s->want_in_output != NULL && strstr(output, s->want_in_output) == NULL) ||
 	    (s->want_absent != NULL && strstr(output, s->want_absent) != NULL)) {
 		printf("FAIL %s: status %d (wanted %d), output:\n%s", s->name, status, s->want_status, output);
@@ -145,28 +164,40 @@ judge(const struct scene *s)
 #define T121A ".version 8.8\n.target sm_121a\n.address_size 64\n"
 
 static const struct scene scenes[] = {
-	{ "a card of 8.6 gets sm_86", 8, 6, COMPILER_LIST, T120, NULL, 0, 0, "TEXT[.version 8.8\n.target sm_86\n.address_size 64\n]", "REFUSED", 0 },
+	{ "a card of 8.6 gets sm_86", 8, 6, COMPILER_LIST, T120, NULL, 0, 0, "TEXT[.version 8.8\n.target sm_86\n.address_size 64\n]", "REFUSED", 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "a card of 12.1 gets its own sm_121, and keeps the suffix a that the text has", 12, 1, COMPILER_LIST, T121A, NULL, 0, 0,
-	    ".target sm_121a\n", NULL, 0 },
-	{ "a card of 12.1 gets sm_121 for a text written for sm_120", 12, 1, COMPILER_LIST, T120, NULL, 0, 0, ".target sm_121\n", ".target sm_120", 0 },
-	{ "a card of 12.0 gets sm_120a for a text written for sm_121a (the same generation)", 12, 0, COMPILER_LIST, T121A, NULL, 0, 0,
-	    ".target sm_120a\n", NULL, 0 },
-	{ "a card of 8.6 loses the suffix a of a text of generation 12", 8, 6, COMPILER_LIST, T121A, NULL, 0, 0, ".target sm_86\n", "86a", 0 },
+	    ".target sm_121a\n", NULL, 0, DEVICE_BASE_SM, NULL, NULL },
+	{ "a card of 12.1 gets sm_121 for a text written for sm_120", 12, 1, COMPILER_LIST, T120, NULL, 0, 0, ".target sm_121\n", ".target sm_120", 0, DEVICE_BASE_SM, NULL, NULL },
+	{ "a card of 12.0 gets sm_120 WITHOUT the suffix for a text of sm_121a whose stated minimum is lower", 12, 0, COMPILER_LIST, T121A, NULL, 0, 0,
+	    ".target sm_120\n", "120a", 0, DEVICE_BASE_SM, NULL, NULL },
+	{ "a card of 8.6 loses the suffix a of a text of generation 12", 8, 6, COMPILER_LIST, T121A, NULL, 0, 0, ".target sm_86\n", "86a", 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "a card of 8.7 gets sm_86 and the output says there is no target for 8.7", 8, 7, COMPILER_LIST, T120, NULL, 0, 0,
-	    "the compiler has no target for: the target is sm_86", "newer than any", 0 },
+	    "the compiler has no target for: the target is sm_86", "newer than any", 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "a card of 13.0 gets the highest target the compiler knows and the output says the card is newer", 13, 0, COMPILER_LIST, T120, NULL, 0, 0,
-	    "the target is sm_121, the highest it knows that the card can run (the card is newer than any it knows)", NULL, 0 },
+	    "the target is sm_121, the highest it knows that the card can run (the card is newer than any it knows)", NULL, 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "a card older than every target is refused by name, with the lowest target", 4, 0, COMPILER_LIST, T120, NULL, 0, 0,
-	    "REFUSED: the card (compute capability 4.0) is older than every target of the compiler, the lowest is sm_50", "TEXT[", 1 },
+	    "REFUSED: the card (compute capability 4.0) is older than every target of the compiler, the lowest is sm_50", "TEXT[", 1, DEVICE_BASE_SM, NULL, NULL },
 	{ "a compiler that cannot be asked: the capability is used as it is, and the output says so", 8, 6, NULL, T120, NULL, 0, 0,
-	    "could not be asked for its targets: the target is the capability of the card, sm_86", NULL, 0 },
+	    "could not be asked for its targets: the target is the capability of the card, sm_86", NULL, 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "a driver that does not start keeps the text as the program wrote it, and says so", 8, 6, COMPILER_LIST, T120, NULL, 0, 1,
-	    "the capability of the card is not known", "sm_86", 0 },
-	{ "a text without a target line is kept", 8, 6, COMPILER_LIST, ".version 8.0\n", NULL, 0, 0, "TEXT[.version 8.0\n]", NULL, 0 },
+	    "the capability of the card is not known", "sm_86", 0, DEVICE_BASE_SM, NULL, NULL },
+	{ "a text without a target line is kept", 8, 6, COMPILER_LIST, ".version 8.0\n", NULL, 0, 0, "TEXT[.version 8.0\n]", NULL, 0, DEVICE_BASE_SM, NULL, NULL },
 	{ "an exercise of generation 90 is skipped by name on a card of 8.6", 8, 6, COMPILER_LIST, NULL, "hints", 90, 0,
-	    "SKIPPED hints: it needs sm_90 (the test says so); the target of this card is sm_86", "RAN", DEVICE_SKIPPED },
-	{ "the same exercise runs on a card of 12.1", 12, 1, COMPILER_LIST, NULL, "hints", 90, 0, "RAN hints", "SKIPPED", 0 },
-	{ "an exercise runs on the card that is exactly its generation", 9, 0, COMPILER_LIST, NULL, "hints", 90, 0, "RAN hints", "SKIPPED", 0 },
+	    "SKIPPED hints: it needs sm_90 (the test says so); the target of this card is sm_86", "RAN", DEVICE_SKIPPED, 0, NULL, NULL },
+	{ "the same exercise runs on a card of 12.1", 12, 1, COMPILER_LIST, NULL, "hints", 90, 0, "RAN hints", "SKIPPED", 0, 0, NULL, NULL },
+	{ "an exercise runs on the card that is exactly its generation", 9, 0, COMPILER_LIST, NULL, "hints", 90, 0, "RAN hints", "SKIPPED", 0, 0, NULL, NULL },
+	{ "a text for sm_121a on a card of 12.0 with no stated minimum is skipped by name, never relabelled", 12, 0, COMPILER_LIST, T121A, NULL, 0, 0,
+	    "SKIPPED: the text is for sm_121a and no lower target is stated for it; the target of this card is sm_120", "TEXT[", DEVICE_SKIPPED, 0, NULL, NULL },
+	{ "a text for sm_89 on a card of 8.6 with no stated minimum is skipped by name", 8, 6, COMPILER_LIST, ".version 8.0\n.target sm_89\n", NULL, 0, 0,
+	    "SKIPPED: the text is for sm_89 and no lower target is stated for it; the target of this card is sm_86", "TEXT[", DEVICE_SKIPPED, 0, NULL, NULL },
+	{ "a text whose stated minimum (sm_89) is above a card of 8.6 is skipped by name", 8, 6, COMPILER_LIST, ".version 8.0\n.target sm_80\n", NULL, 0, 0,
+	    "SKIPPED text: it needs sm_89 (the test says so)", "TEXT[", DEVICE_SKIPPED, 89, NULL, NULL },
+	{ "a text for sm_120a on a card of 12.1 keeps the suffix (the card is not below the text)", 12, 1, COMPILER_LIST, ".version 8.0\n.target sm_120a\n", NULL, 0, 0,
+	    ".target sm_121a\n", NULL, 0, 0, NULL, NULL },
+	{ "a text with no target change needs no stated minimum", 12, 0, COMPILER_LIST, T120, NULL, 0, 0, ".target sm_120\n", "SKIPPED", 0, 0, NULL, NULL },
+	{ "a compiler whose path has a space is run (its list is read: 8.7 has no target)", 8, 7, COMPILER_LIST, T120, NULL, 0, 0, "the compiler has no target for: the target is sm_86", "could not be asked", 0, DEVICE_BASE_SM, "./a dir with space/fake-nvptx-compile", NULL },
+	{ "a compiler whose path has a semicolon is run as one file and no command of the path runs", 8, 7, COMPILER_LIST, T120, NULL, 0, 0, "the compiler has no target for: the target is sm_86",
+	    "could not be asked", 0, DEVICE_BASE_SM, "./x;touch injected-by-the-path;/fake-nvptx-compile", "injected-by-the-path" },
 };
 
 /* The text that does not fit, the override and the dump are cases of their own: they set the environment of the process. */
@@ -182,7 +213,8 @@ overrides(void)
 	card_minor = 6;
 	setenv("DEVICE_PTX_SM", "75", 1);
 	setenv(DEVICE_COMPILER_VARIABLE, "./fake-nvptx-compile", 1);
-	write_compiler(COMPILER_LIST);
+	write_compiler("./fake-nvptx-compile", COMPILER_LIST);
+	device_requires("overrides", DEVICE_BASE_SM, "the test says so");
 	bad += strstr(device_ptx_text(T120, out, sizeof(out)), ".target sm_75\n") == NULL;
 	printf("%s DEVICE_PTX_SM wins over the card\n", bad ? "FAIL" : "ok  ");
 	if (device_ptx_text(T120, small, sizeof(small)) != NULL) {

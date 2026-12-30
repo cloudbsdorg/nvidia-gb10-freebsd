@@ -34,6 +34,8 @@ int
 main(void)
 {
 	enum { WARP_THREADS = 32 };
+
+	device_requires("device_ptx", DEVICE_BASE_SM, "the text is written for the targets of the chip tables from sm_75 up");
 	CUdevice device;
 	CUcontext context;
 	CUmodule module;

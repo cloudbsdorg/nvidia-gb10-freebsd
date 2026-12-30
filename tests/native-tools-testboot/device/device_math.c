@@ -93,7 +93,7 @@ static const struct exercise cases[] = {
  * and not failed.  Matched by the start of the name; the first row that fits is the one.  Everything else runs on every target the compiler
  * knows, and the compiler refuses an instruction form the target lacks with a message that names it.
  */
-enum { SM_AMPERE = 80, SM_ADA = 89, SM_HOPPER = 90, SM_VOLTA = 70, SM_BLACKWELL_12 = 120 };
+enum { SM_AMPERE = 80, SM_ADA = 89, SM_HOPPER = 90, SM_VOLTA = 70, SM_BLACKWELL_10 = 100, SM_BLACKWELL_12 = 120 };
 
 static const struct {
 	const char *prefix;
@@ -101,6 +101,9 @@ static const struct {
 	const char *why;
 } generations[] = {
 	{ "hints", SM_HOPPER, "griddepcontrol is a Hopper instruction" },
+	{ "pack", SM_AMPERE, "cvt to f16x2 and bf16x2 from f32 is an Ampere form" },
+	{ "fp8", SM_ADA, "cvt to e4m3x2 and e5m2x2 is an Ada form" },
+	{ "fp4", SM_BLACKWELL_10, "cvt to e2m1x2 is a form of compute capability 10 and 12" },
 	{ "scalar_redux", SM_AMPERE, "redux.sync is an Ampere instruction" },
 	{ "mma_bf16", SM_AMPERE, "mma with BF16 operands is an Ampere form" },
 	{ "mma_tf32", SM_AMPERE, "mma with TF32 operands is an Ampere form" },
@@ -113,6 +116,7 @@ static const struct {
 static void
 require_generation(const char *name)
 {
+	device_requires(name, DEVICE_BASE_SM, "the text is written for the targets of the chip tables from sm_75 up");
 	for (size_t i = 0; i < sizeof(generations) / sizeof(*generations); i++)
 		if (strncmp(name, generations[i].prefix, strlen(generations[i].prefix)) == 0) {
 			device_requires(name, generations[i].min_sm, generations[i].why);
@@ -164,7 +168,7 @@ main(int argc, char **argv)
 	data[0] = test->a;
 	data[1] = test->b;
 	int length = snprintf(text, sizeof(text), "%s%s%s",
-	    ".version 8.8\n.target sm_120\n.address_size 64\n"
+	    ".version 8.8\n.target sm_120a\n.address_size 64\n"
 	    ".visible .entry probe(.param .u64 ptr) {\n"
 	    ".reg .b64 %rd; .reg .b64 %addr; .reg .b32 %a; .reg .b32 %b; .reg .b32 %d; .reg .b32 %s; .reg .b16 %h; .reg .b8 %q;\n"
 	    ".reg .pred %skip; .shared .align 16 .b8 tiles[128];\n"

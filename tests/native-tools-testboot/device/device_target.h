@@ -11,7 +11,9 @@
  *   - a card older than every target the compiler knows is refused by name, with the lowest target the compiler knows.
  *
  * A program's text names a target (.target sm_120, or sm_121a): it is the generation the text was written for, and it is rewritten to
- * the target of the card.  The suffix a (arch specific) stays when the program has it and the card is of the same major generation.  An
+ * the target of the card only when the program states a minimum with device_requires (without one, the text's own target is its minimum:
+ * a card below it skips the exercise by name).  The suffix a (arch specific) stays when the card is of the same major generation and
+ * not below the target the text names.  An
  * exercise that exists for one generation only says so with device_requires(min_sm, why): on a card whose target is lower it is
  * SKIPPED by name (exit status DEVICE_SKIPPED, which the kit records as skipped, not as a failure), and the reason is printed.
  *
@@ -23,18 +25,25 @@
 #ifndef DEVICE_TARGET_H
 #define DEVICE_TARGET_H
 
+#include <sys/types.h>
+#include <sys/wait.h>
+
 #include <cuda.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 enum {
 	DEVICE_TARGET_TEXT = 8192,
 	DEVICE_CC_MAJOR_UNIT = 10,
 	DEVICE_KNOWN_SMS = 64,
+	DEVICE_BASE_SM = 75,	/* the lowest target of the chip tables: what an exercise of no particular generation states as its minimum */
 	DEVICE_SKIPPED = 77,	/* the exit status of a program that does not run on this card: the kit records it as skipped */
 	DEVICE_REFUSED = 1,
-	DEVICE_LIST_BYTES = 4096
+	DEVICE_LIST_BYTES = 4096,
+	DEVICE_EXEC_FAILED = 127
 };
 
 /* The compiler's own words before its list of targets (nvptx-compile --sm 0 says "...the SMs it knows are: 50 52 ..."). */
@@ -46,16 +55,22 @@ enum {
 struct device_target {
 	int decided;		/* the choice has been made */
 	int capability;		/* major * 10 + minor of the card; 0 when it is not known */
+	int required;		/* the lowest target the program says its exercise runs on (device_requires); 0: none was said */
 	int sm;			/* the target chosen, 0 when none is: the card is refused or its capability is not known */
 	int known[DEVICE_KNOWN_SMS], nknown;
 };
 
+/*
+ * One state for the whole program: a program is several files (device_math.c and its coherence, scalar and warp files), and a static
+ * local of an inline function would give each file a state of its own, so that the minimum the main file states would not be seen by the
+ * file that loads the text.  The weak definition is merged by the linker into one object.
+ */
+__attribute__((weak)) struct device_target device_target_shared;
+
 static inline struct device_target *
 device_target_state(void)
 {
-	static struct device_target state;
-
-	return (&state);
+	return (&device_target_shared);
 }
 
 /* The compute capability as major * 10 + minor: DEVICE_PTX_SM, or the first device's; 0 when neither is known. */
@@ -76,25 +91,53 @@ device_capability(void)
 	return (major * DEVICE_CC_MAJOR_UNIT + minor);
 }
 
+/*
+ * Run the compiler without a shell and collect what it prints (stdout and stderr): the path of the compiler comes from the environment
+ * and the kit runs as root, so it is an argument of exec, never text of a command line.  Returns the bytes read.
+ */
+static inline size_t
+device_compiler_answer(const char *compiler, char *answer, size_t size)
+{
+	int fd[2], null, status;
+	size_t got = 0;
+	ssize_t n;
+	pid_t pid;
+
+	if (pipe(fd) != 0)
+		return (0);
+	pid = fork();
+	if (pid < 0) {
+		close(fd[0]);
+		close(fd[1]);
+		return (0);
+	}
+	if (pid == 0) {
+		null = open("/dev/null", O_RDONLY);
+		if (null < 0 || dup2(null, STDIN_FILENO) < 0 || dup2(fd[1], STDOUT_FILENO) < 0 || dup2(fd[1], STDERR_FILENO) < 0)
+			_exit(DEVICE_EXEC_FAILED);
+		close(fd[0]);
+		execlp(compiler, compiler, "--sm", DEVICE_UNKNOWN_SM, (char *)NULL);
+		_exit(DEVICE_EXEC_FAILED);
+	}
+	close(fd[1]);
+	while (got < size - 1 && (n = read(fd[0], answer + got, size - 1 - got)) > 0)
+		got += (size_t)n;
+	close(fd[0]);
+	(void)waitpid(pid, &status, 0);
+	answer[got] = '\0';
+	return (got);
+}
+
 /* The targets the compiler knows, in the order it names them: how many (0 when the compiler cannot be asked). */
 static inline int
 device_compiler_targets(int *known, int max)
 {
 	const char *compiler = getenv(DEVICE_COMPILER_VARIABLE);
-	char command[DEVICE_LIST_BYTES], answer[DEVICE_LIST_BYTES];
-	size_t got;
+	char answer[DEVICE_LIST_BYTES];
 	const char *p;
-	FILE *pipe;
 	int n = 0;
 
-	snprintf(command, sizeof(command), "%s --sm " DEVICE_UNKNOWN_SM " < /dev/null 2>&1",
-	    compiler != NULL && compiler[0] != '\0' ? compiler : DEVICE_COMPILER_DEFAULT);
-	pipe = popen(command, "r");
-	if (pipe == NULL)
-		return (0);
-	got = fread(answer, 1, sizeof(answer) - 1, pipe);
-	(void)pclose(pipe);
-	answer[got] = '\0';
+	(void)device_compiler_answer(compiler != NULL && compiler[0] != '\0' ? compiler : DEVICE_COMPILER_DEFAULT, answer, sizeof(answer));
 	p = strstr(answer, DEVICE_LIST_MARK);
 	if (p == NULL)
 		return (0);
@@ -160,7 +203,10 @@ static inline void
 device_requires(const char *what, int min_sm, const char *why)
 {
 	int sm = device_target_sm();
+	struct device_target *t = device_target_state();
 
+	if (min_sm > t->required)
+		t->required = min_sm;
 	if (sm != 0 && sm < min_sm) {
 		printf("SKIPPED %s: it needs sm_%d (%s); the target of this card is sm_%d\n", what, min_sm, why, sm);
 		fflush(stdout);
@@ -171,38 +217,85 @@ device_requires(const char *what, int min_sm, const char *why)
 /*
  * The text of ptx with its .target line set to the target of the card.  Writes into out (size bytes); returns out, or NULL when the
  * text does not fit.  With DEVICE_PTX_DUMP=FILE it writes the text to FILE and exits 0.
+ *
+ * The target of a text goes down only when the program says it needs less: the lowest target the exercise runs on is what device_requires
+ * stated, and without one it is the target the text names.  A card below that minimum skips the exercise by name (DEVICE_SKIPPED), it
+ * never relabels the text.  The suffix a (and f) is kept only when the card is of the text's generation and not below the target the
+ * text names: the arch-specific forms of sm_121a are not those of sm_120a.
  */
+static inline int
+device_text_target(const char *digits, const char **after)
+{
+	int value = atoi(digits);
+
+	while (*digits >= '0' && *digits <= '9')
+		digits++;
+	*after = digits;
+	return (value);
+}
+
+/* A card below the minimum of the text does not run it: skipped by name, never relabelled. */
+static inline void
+device_skip_below_minimum(const char *digits, const char *end, int text_sm, int sm)
+{
+	int required = device_target_state()->required;
+
+	if (sm >= (required != 0 ? required : text_sm))
+		return;
+	printf("SKIPPED: the text is for sm_%.*s and no lower target is stated for it; the target of this card is sm_%d\n",
+	    (int)(end - digits) + (*end == 'a' || *end == 'f'), digits, sm);
+	fflush(stdout);
+	exit(DEVICE_SKIPPED);
+}
+
+/* The suffix of the text that the card keeps: the card is of the generation of the text and not below the target it names. */
+static inline const char *
+device_kept_suffix(const char *end, int text_sm, int sm)
+{
+	static const char *const suffixes[] = { "", "a", "f" };
+
+	if (*end != 'a' && *end != 'f')
+		return (suffixes[0]);
+	if (sm / DEVICE_CC_MAJOR_UNIT != text_sm / DEVICE_CC_MAJOR_UNIT || sm < text_sm)
+		return (suffixes[0]);
+	return (suffixes[*end == 'a' ? 1 : 2]);
+}
+
+/* With DEVICE_PTX_DUMP=FILE the text is written to FILE and the program ends (status 1 when the file cannot be written). */
+static inline void
+device_dump_if_asked(const char *text)
+{
+	const char *name = getenv("DEVICE_PTX_DUMP");
+	FILE *file;
+
+	if (name == NULL || name[0] == '\0')
+		return;
+	file = fopen(name, "w");
+	if (file == NULL || fputs(text, file) == EOF || fclose(file) != 0)
+		exit(1);
+	exit(0);
+}
+
 static inline const char *
 device_ptx_text(const char *ptx, char *out, size_t size)
 {
 	static const char mark[] = ".target sm_";
 	const char *line = strstr(ptx, mark);
-	const char *end;
-	int sm = device_target_sm(), wanted_major, n;
-	char suffix[2] = "";
+	const char *digits, *end;
+	int sm = device_target_sm(), text_sm, n;
 
 	if (line == NULL || sm == 0) {
 		n = snprintf(out, size, "%s", ptx);
 	} else {
-		end = line + sizeof(mark) - 1;
-		wanted_major = atoi(end) / DEVICE_CC_MAJOR_UNIT;
-		while (*end >= '0' && *end <= '9')
-			end++;
-		if ((*end == 'a' || *end == 'f') && wanted_major == sm / DEVICE_CC_MAJOR_UNIT)
-			suffix[0] = *end;
-		if (*end == 'a' || *end == 'f')
-			end++;
-		n = snprintf(out, size, "%.*s.target sm_%d%s%s", (int)(line - ptx), ptx, sm, suffix, end);
+		digits = line + sizeof(mark) - 1;
+		text_sm = device_text_target(digits, &end);
+		device_skip_below_minimum(digits, end, text_sm, sm);
+		n = snprintf(out, size, "%.*s.target sm_%d%s%s", (int)(line - ptx), ptx, sm, device_kept_suffix(end, text_sm, sm),
+		    *end == 'a' || *end == 'f' ? end + 1 : end);
 	}
 	if (n < 0 || (size_t)n >= size)
 		return (NULL);
-	if (getenv("DEVICE_PTX_DUMP") != NULL && getenv("DEVICE_PTX_DUMP")[0] != '\0') {
-		FILE *file = fopen(getenv("DEVICE_PTX_DUMP"), "w");
-
-		if (file == NULL || fputs(out, file) == EOF || fclose(file) != 0)
-			exit(1);
-		exit(0);
-	}
+	device_dump_if_asked(out);
 	return (out);
 }
 

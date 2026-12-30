@@ -20,6 +20,7 @@
 int
 main(void)
 {
+	device_requires("device_directives", DEVICE_BASE_SM, "the text is written for the targets of the chip tables from sm_75 up");
 	static const char *versions[] = { "7.0", "8.0", "9.0" };
 	enum { MODULE_BYTES = 512, INITIAL_VALUE = 5 };
 	CUdevice dev;
