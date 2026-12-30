@@ -600,7 +600,7 @@ part semaphore_coverage
 managed_coverage() {
 # each transport is gated by its own test alone: managed_test must not hide a
 # gap of the native transport, nor managed_rm_test one of the core
-(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_chan.c nvrm_mem_managed_handover.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
+(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_gpu.c nvrm_mem_managed_chan.c nvrm_mem_managed_handover.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
 rc=$?
 expect_rc "managed session core and fake UVM device: 100% line and branch coverage" $rc 0
 (cd "$W/cov" && llvm-profdata merge -o managedrm.profdata managedrm.*.profraw && llvm-cov export -object ./managed_rm_test -instr-profile=managedrm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_uvm.c)

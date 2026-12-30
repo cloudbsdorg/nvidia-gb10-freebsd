@@ -50,6 +50,8 @@
 
 #include "managed_test/managed_test_followup_cases.h"
 
+#include "managed_test/managed_test_gate_cases.h"
+
 #define MANAGED_TESTS(X, N)						\
 	X("open", test_no_transport)					\
 	X("open", test_open_order)					\
