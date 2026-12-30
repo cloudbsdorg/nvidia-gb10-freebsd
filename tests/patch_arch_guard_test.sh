@@ -39,32 +39,37 @@ ok() { echo "ok   $1"; passed=$((passed + 1)); }
 bad() { echo "FAIL $1"; failed=$((failed + 1)); }
 
 INCLUDE='<vm/vm_phys.h>'
-# arch_guard_check FILE: prints the problems of FILE, one per line, and nothing when the file is sound.  A "guard" is an
-# #if, #ifdef, #elif or #else block whose condition names an architecture macro (__aarch64__, __amd64__, __i386__, __arm__,
-# __x86_64__); the else of such a block counts as inside it.  A problem is a use of a vm_phys_ function that has no include of
-# <vm/vm_phys.h> at all, or whose include sits inside a guard that the use is outside of.
-# Time: O(lines).  Space: O(nesting).
+# arch_guard_check FILE: prints the problems of FILE, one per line, and nothing when the file is sound.  Every use of a
+# vm_phys_ function must have an include of <vm/vm_phys.h> before it, in the same conditional branch or in one that encloses
+# it (an include in the aarch64 branch of an #if does not reach a use in its #elif amd64 branch, and one after the use
+# reaches nothing).  A conditional block is an #if, #ifdef or #ifndef up to its #endif; #elif and #else start its next branch.
+# Time: O(lines * includes).  Space: O(nesting + includes).
 arch_guard_check() {
 	awk -v inc="$INCLUDE" '
-	function archmacro(s) { return (s ~ /__aarch64__|__amd64__|__i386__|__arm__|__x86_64__|__powerpc__|__riscv/) }
-	/^[ \t]*#[ \t]*(if|ifdef|ifndef)([ \t(]|$)/ { depth++; arch[depth] = archmacro($0); if (arch[depth]) g++; next }
-	/^[ \t]*#[ \t]*(elif|else)([ \t(]|$)/ { if (depth > 0 && !arch[depth] && archmacro($0)) { arch[depth] = 1; g++ } next }
-	/^[ \t]*#[ \t]*endif/ { if (depth > 0) { if (arch[depth]) g--; depth--; arch[depth + 1] = 0 } next }
+	function covers(inc_sig, use_sig) {
+		return (substr(use_sig, 1, length(inc_sig)) == inc_sig &&
+		    (length(use_sig) == length(inc_sig) || substr(use_sig, length(inc_sig) + 1, 1) == "/"))
+	}
+	function comment_line(s) { return (s ~ /^[ \t]*(\/?\*|\/\/)/) }
+	/^[ \t]*#[ \t]*(if|ifdef|ifndef)([ \t(]|$)/ { depth++; blk[depth] = NR; br[depth] = 0; cur[depth] = cur[depth - 1] "/" blk[depth] "." br[depth]; next }
+	/^[ \t]*#[ \t]*(elif|else)([ \t(]|$)/ { if (depth > 0) { br[depth]++; cur[depth] = cur[depth - 1] "/" blk[depth] "." br[depth] } next }
+	/^[ \t]*#[ \t]*endif/ { if (depth > 0) depth--; next }
 	/^[ \t]*#[ \t]*include[ \t]+/ {
-		if (index($0, inc) > 0) { have = 1; if (g > 0) inc_guarded = 1; else inc_unguarded = 1 }
+		if (index($0, inc) > 0) { n++; where[n] = cur[depth]; line[n] = NR }
 		next
 	}
 	/vm_phys_[a-z0-9_]+[ \t]*\(/ {
 		if (comment_line($0)) next
 		uses++
-		if (g == 0) { unguarded_use++; if (!first_unguarded) first_unguarded = NR }
-		else guarded_use++
+		seen = 0
+		for (i = 1; i <= n; i++)
+			if (line[i] < NR && covers(where[i], cur[depth])) seen = 1
+		if (!seen && !bad) bad = NR
 	}
-	function comment_line(s) { return (s ~ /^[ \t]*(\/?\*|\/\/)/) }
 	END {
 		if (uses == 0) exit 0
-		if (!have) print FILENAME ": calls vm_phys_ functions (first outside a guard at line " first_unguarded ") and includes no " inc
-		else if (inc_guarded && !inc_unguarded && unguarded_use > 0) print FILENAME ": includes " inc " only inside an architecture guard, but calls vm_phys_ functions outside it (line " first_unguarded ")"
+		if (n == 0) print FILENAME ": calls vm_phys_ functions (first at line " bad ") and includes no " inc
+		else if (bad) print FILENAME ": calls a vm_phys_ function at line " bad " that no include of " inc " before it reaches (another branch of a conditional, or after the use)"
 	}' "$1"
 }
 
@@ -101,7 +106,16 @@ void g(void) { }
 #include <vm/vm_phys.h>
 #endif
 void f(vm_paddr_t p) { (void)vm_phys_paddr_to_vm_page(p); }'
-for c in bad_guarded bad_noinclude bad_else; do
+mk bad_different_guard '#include <sys/param.h>
+#if defined(__aarch64__)
+#include <vm/vm_phys.h>
+#elif defined(__amd64__)
+void f(vm_paddr_t p) { (void)vm_phys_paddr_to_vm_page(p); }
+#endif'
+mk bad_late_include '#include <sys/param.h>
+void f(vm_paddr_t p) { (void)vm_phys_paddr_to_vm_page(p); }
+#include <vm/vm_phys.h>'
+for c in bad_guarded bad_noinclude bad_else bad_different_guard bad_late_include; do
 	[ -n "$(arch_guard_check "$T/$c")" ] && ok "the checker refuses $c" || bad "the checker accepts $c"
 done
 for c in good_every_arch good_same_guard good_no_use; do
