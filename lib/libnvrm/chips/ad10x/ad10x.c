@@ -10,6 +10,8 @@
 #include "../nvrm_chip_ids.h"
 
 #include <class/cl902d.h>
+#include <class/cla140.h>
+#include <class/clc561.h>
 #include <class/clc56f.h>
 #include <class/clc7b5.h>
 #include <class/clc997.h>
@@ -46,5 +48,8 @@ static const nvrm_chipset_chip ad10x_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(ad10x, AD100,
+	CHAN_CLASSES(ADA_A, ADA_COMPUTE_A, KEPLER_INLINE_TO_MEMORY_B, FERMI_TWOD_A,
+	    AMPERE_DMA_COPY_B, AMPERE_CHANNEL_GPFIFO_A),
+	.usermode_class = AMPERE_USERMODE_A,
 	.cs = &nvrm_cs_ad10x,
 );

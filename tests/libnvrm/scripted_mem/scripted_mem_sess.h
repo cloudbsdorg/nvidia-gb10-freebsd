@@ -188,6 +188,7 @@ device_class_list(void)
 	M.classes[70] = CLS_COPY;
 	M.classes[71] = CLS_I2M;
 	M.classes[72] = CLS_2D;
+	M.classes[73] = CLS_USERMODE;	/* the library asks for the usermode class of the device's own list */
 	M.nclasses = 126;
 }
 

@@ -175,7 +175,7 @@ uint32_t nvrm_rm_chan_class(const nvrm_bclient *c, unsigned slot);
 uint32_t nvrm_rm_chan_group_class(void);
 
 /* The class of the usermode object: the doorbell page of the client. */
-uint32_t nvrm_rm_usermode_class(void);
+uint32_t nvrm_rm_usermode_class(const nvrm_bclient *c);
 
 /* The client's own objects for the channel backend: a subdevice and the
  * usermode object under it. */

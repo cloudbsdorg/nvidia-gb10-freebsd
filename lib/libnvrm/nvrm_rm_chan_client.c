@@ -75,7 +75,7 @@ map_usermode(nvrm_bclient *c, char *err, size_t errlen)
 	int rc;
 
 	snprintf(what, sizeof(what), "map USERMODE 0x%04x",
-	    nvrm_rm_usermode_class());
+	    nvrm_rm_usermode_class(c));
 	c->usermode_fd = -1;
 	rc = nvrm_rm_mem_ops.desc_open(c, NVRM_DESC_MAP, &c->usermode_fd,
 	    detail, sizeof(detail));

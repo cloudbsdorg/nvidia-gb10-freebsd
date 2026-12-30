@@ -16,6 +16,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <class/clc561.h>
+#include <class/clc761.h>
+
 #include "nvrm_internal.h"
 #include "t.h"
 #include "chip_fixture.h"
@@ -23,6 +26,15 @@
 
 /* The most pairs the tests read (two numbers each). */
 #define MAX_PAIRS	512
+
+/* a device list holding only the usermode class of a made-up chip */
+static const uint32_t fx_modes[] = { FX_CLS_USERMODE };
+static const uint32_t fx2_modes[] = { FX2_CLS_USERMODE };
+
+/* The usermode classes the GA106M card listed on the boot of 2026-12-29 (with
+ * its GPFIFO class), without the Hopper and Blackwell ones. */
+static const uint32_t ga106_classes[] = { 0x80, 0x2080, 0xc56f, 0xc361, 0xc461,
+    0xc561 };
 
 static unsigned built_in_chips;
 static unsigned built_in_rows;
@@ -71,7 +83,7 @@ test_before(void)
 	    &minor), 0);
 	CHECK(nvrm_chipset_name_for(FX_ARCH, FX_IMPL_PLAIN) == NULL);
 	CHECK_EQ(nvrm_chip_chan_class(NVRM_RM_CLS_COMPUTE, list, 1), 0);
-	CHECK(nvrm_chip_usermode_class() != FX_CLS_USERMODE);
+	CHECK_EQ(nvrm_chip_usermode_class(fx_modes, 1), 0);
 	CHECK(nvrm_cs_class_find(FX_CLS_COMPUTE) == NULL);
 	CHECK(nvrm_cs_class_highest() < FX_CLS_COMPUTE);
 }
@@ -125,7 +137,7 @@ test_registered(void)
 	    FX_CLS_COMPUTE);
 	CHECK_EQ(nvrm_chip_chan_class(NVRM_RM_CLS_COMPUTE, other, 1), 0);
 	CHECK_EQ(nvrm_chip_chan_class(NVRM_RM_CLS_3D, compute_only, 1), 0);
-	CHECK_EQ(nvrm_chip_usermode_class(), FX_CLS_USERMODE);
+	CHECK_EQ(nvrm_chip_usermode_class(fx_modes, 1), FX_CLS_USERMODE);
 	/* the launch row */
 	CHECK(nvrm_cs_class_find(FX_CLS_COMPUTE) != NULL);
 	CHECK_EQ(nvrm_cs_class_highest(), FX_CLS_COMPUTE);
@@ -189,11 +201,11 @@ test_order_and_shadow(void)
 	nvrm_chip_unregister_all();
 	CHECK_EQ(nvrm_chip_register(&fixture_chip), 0);
 	CHECK_EQ(nvrm_chip_chan_class(NVRM_RM_CLS_COMPUTE, both, 2), FX_CLS_COMPUTE);
-	CHECK_EQ(nvrm_chip_usermode_class(), FX_CLS_USERMODE);
+	CHECK_EQ(nvrm_chip_usermode_class(fx_modes, 1), FX_CLS_USERMODE);
 	CHECK_EQ(nvrm_chip_register(&fixture_chip_second), 0);
 	CHECK_EQ(nvrm_chip_chan_class(NVRM_RM_CLS_COMPUTE, both, 2), FX2_CLS_COMPUTE);
 	CHECK_EQ(nvrm_chip_chan_class(NVRM_RM_CLS_COMPUTE, first_only, 1), FX_CLS_COMPUTE);
-	CHECK_EQ(nvrm_chip_usermode_class(), FX2_CLS_USERMODE);
+	CHECK_EQ(nvrm_chip_usermode_class(fx2_modes, 1), FX2_CLS_USERMODE);
 	/* an empty chipset group of the same architecture, registered last */
 	CHECK_EQ(nvrm_chip_register(&fixture_chip_empty_group), 0);
 	CHECK_STR(nvrm_chipset_name_for(FX_ARCH, FX_IMPL_PLAIN), "FX100");
@@ -230,10 +242,38 @@ test_unregister(void)
 	nvrm_chip_unregister_all();
 }
 
+/* Every built-in family names a usermode class, and the one asked for on a card is in the list the card gave: on the
+ * GA106M the class is AMPERE_USERMODE_A (0xc561), never one of a newer family that the card does not list (the first
+ * boot of this card asked for the class of the first chip of the library, which this card does not list: RM status 0x56,
+ * not supported).  The classes from HOPPER_USERMODE_A on take parameters; the older ones take none (RM usermode_api.c). */
+static void
+test_usermode_per_family(void)
+{
+	const nvrm_chip *const *list;
+	unsigned c, n;
+	const uint32_t blackwell_only[] = { 0x80, 0xc761 };
+	const uint32_t none[] = { 0x80, 0x2080 };
+
+	nvrm_chip_unregister_all();
+	list = nvrm_chip_list(&n);
+	CHECK(n > 0);
+	for (c = 0; c < n; c++) {
+		CHECK(list[c]->usermode_class != 0);
+		if (list[c]->usermode_class == 0)
+			printf("chip %s has no usermode class\n", list[c]->dir);
+	}
+	CHECK_EQ(nvrm_chip_usermode_class(ga106_classes, sizeof(ga106_classes) / sizeof(ga106_classes[0])),
+	    AMPERE_USERMODE_A);
+	CHECK_EQ(nvrm_chip_usermode_class(blackwell_only, 2), BLACKWELL_USERMODE_A);
+	CHECK_EQ(nvrm_chip_usermode_class(none, 2), 0);
+	CHECK_EQ(nvrm_chip_usermode_class(NULL, 0), 0);
+}
+
 int
 main(void)
 {
 	test_before();
+	test_usermode_per_family();
 	test_registered();
 	test_refused();
 	test_order_and_shadow();

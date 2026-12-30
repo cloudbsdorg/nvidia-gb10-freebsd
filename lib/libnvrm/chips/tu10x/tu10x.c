@@ -10,6 +10,8 @@
 #include "../nvrm_chip_ids.h"
 
 #include <class/cl902d.h>
+#include <class/cla140.h>
+#include <class/clc461.h>
 #include <class/clc46f.h>
 #include <class/clc597.h>
 #include <class/clc5b5.h>
@@ -42,5 +44,8 @@ static const nvrm_chipset_chip tu10x_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(tu10x, TU100,
+	CHAN_CLASSES(TURING_A, TURING_COMPUTE_A, KEPLER_INLINE_TO_MEMORY_B,
+	    FERMI_TWOD_A, TURING_DMA_COPY_A, TURING_CHANNEL_GPFIFO_A),
+	.usermode_class = TURING_USERMODE_A,
 	.cs = &nvrm_cs_tu10x,
 );

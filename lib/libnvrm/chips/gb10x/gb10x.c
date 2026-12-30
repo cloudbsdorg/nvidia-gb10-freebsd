@@ -10,6 +10,7 @@
 #include "../nvrm_chip_ids.h"
 
 #include <class/cl902d.h>
+#include <class/clc661.h>
 #include <class/clc96f.h>
 #include <class/clc761.h>
 #include <class/clc9b5.h>
@@ -50,6 +51,6 @@ NVRM_CHIP_DEFINE(gb10x, GB100,
 		[NVRM_RM_CLS_COMPUTE] = BLACKWELL_COMPUTE_A,
 		[NVRM_RM_CLS_GPFIFO] = BLACKWELL_CHANNEL_GPFIFO_A,
 	},
-	.usermode_class = BLACKWELL_USERMODE_A,
+	.usermode_class = HOPPER_USERMODE_A,
 	.cs = &nvrm_cs_qmd5,
 );

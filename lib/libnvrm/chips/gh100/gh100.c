@@ -10,6 +10,8 @@
 #include "../nvrm_chip_ids.h"
 
 #include <class/cl902d.h>
+#include <class/cla140.h>
+#include <class/clc661.h>
 #include <class/clc86f.h>
 #include <class/clc8b5.h>
 #include <class/clcb97.h>
@@ -39,5 +41,8 @@ static const nvrm_chipset_chip gh100_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(gh100, GH100,
+	CHAN_CLASSES(HOPPER_A, HOPPER_COMPUTE_A, KEPLER_INLINE_TO_MEMORY_B,
+	    FERMI_TWOD_A, HOPPER_DMA_COPY_A, HOPPER_CHANNEL_GPFIFO_A),
+	.usermode_class = HOPPER_USERMODE_A,
 	.cs = &nvrm_cs_gh100,
 );

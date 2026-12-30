@@ -253,15 +253,21 @@ nvrm_chip_chan_class(unsigned slot, const uint32_t *classes, unsigned nclasses)
 }
 
 uint32_t
-nvrm_chip_usermode_class(void)
+nvrm_chip_usermode_class(const uint32_t *classes, unsigned nclasses)
 {
 	const nvrm_chip *const *list;
-	unsigned c, n;
+	unsigned c, j, n;
 
 	list = nvrm_chip_list(&n);
-	for (c = 0; c < n; c++)
-		if (list[c]->usermode_class != 0)
-			return (list[c]->usermode_class);
+	for (c = 0; c < n; c++) {
+		uint32_t cls = list[c]->usermode_class;
+
+		if (cls == 0)
+			continue;
+		for (j = 0; j < nclasses; j++)
+			if (classes[j] == cls)
+				return (cls);
+	}
 	return (0);
 }
 

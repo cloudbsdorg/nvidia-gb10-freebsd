@@ -107,8 +107,10 @@ unsigned nvrm_compute_pairs(uint64_t *pairs, unsigned max);
  * the device lists, or 0 when it lists none. */
 uint32_t nvrm_chip_chan_class(unsigned slot, const uint32_t *classes,
 	    unsigned nclasses);
-/* The class of the usermode object (0: no chip names one). */
-uint32_t nvrm_chip_usermode_class(void);
+/* The class of the usermode object: the first chip's class for it that the
+ * device lists (the one NVIDIA's own code allocates for the family), or 0
+ * when it lists none.  Never a class of a chip the device is not. */
+uint32_t nvrm_chip_usermode_class(const uint32_t *classes, unsigned nclasses);
 /* The chips, newest first. */
 const nvrm_chip *const *nvrm_chip_list(unsigned *count);
 /* Add a made-up chip as the newest; refused (-1) when the registry is full. */

@@ -7,6 +7,7 @@
 
 #include <class/cl2080.h>
 #include <class/cla06c.h>
+#include <class/clc661.h>
 
 #include <nvstatus.h>
 #include <nvtypes.h>
@@ -40,9 +41,9 @@ nvrm_rm_chan_group_class(void)
 /* The class of the usermode object: the one the library allocates, and the
  * one the channel backend names when a step of it fails (a chip's data). */
 uint32_t
-nvrm_rm_usermode_class(void)
+nvrm_rm_usermode_class(const nvrm_bclient *c)
 {
-	return (nvrm_chip_usermode_class());
+	return (nvrm_chip_usermode_class(c->classes, c->nclasses));
 }
 
 /* The client's own objects for the channel backend: a subdevice of the
@@ -55,6 +56,7 @@ nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
 	NV2080_ALLOC_PARAMETERS sp;
 	NV_HOPPER_USERMODE_A_PARAMS up;
 	NvU32 st;
+	uint32_t cls;
 
 	if (c->subdevice == 0) {
 		memset(&sp, 0, sizeof(sp));
@@ -68,12 +70,22 @@ nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
 			    "the subdevice allocation", st));
 		}
 	}
+	cls = nvrm_rm_usermode_class(c);
+	if (cls == 0) {
+		snprintf(err, errlen, "the usermode object: the device lists "
+		    "no usermode class that a chip of this library names "
+		    "(it lists %u classes)", c->nclasses);
+		return (NVRM_E_NOTSUP);
+	}
 	memset(&up, 0, sizeof(up));
 	up.bBar1Mapping = NV_FALSE;
 	up.bPriv = NV_FALSE;
 	c->usermode = nvrm_rm_new_handle(c->s);
-	st = nvrm_rm_alloc(c->s, c->subdevice, &c->usermode,
-	    nvrm_rm_usermode_class(), &up, sizeof(up));
+	/* The RM reads the parameters from HOPPER_USERMODE_A on only
+	 * (usermode_api.c); the older classes take none. */
+	st = nvrm_rm_alloc(c->s, c->subdevice, &c->usermode, cls,
+	    cls >= HOPPER_USERMODE_A ? (void *)&up : NULL,
+	    cls >= HOPPER_USERMODE_A ? sizeof(up) : 0);
 	if (st != NV_OK) {
 		c->usermode = 0;
 		return (nvrm_rmm_status_fail(err, errlen,

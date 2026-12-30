@@ -10,6 +10,8 @@
 #include "../nvrm_chip_ids.h"
 
 #include <class/cl902d.h>
+#include <class/cla140.h>
+#include <class/clc561.h>
 #include <class/clc56f.h>
 #include <class/clc697.h>
 #include <class/clc6b0.h>
@@ -66,5 +68,8 @@ static const nvrm_chipset_chip ga10x_chipset[] = {
 };
 
 NVRM_CHIP_DEFINE(ga10x, GA100,
+	CHAN_CLASSES(AMPERE_B, AMPERE_COMPUTE_B, KEPLER_INLINE_TO_MEMORY_B,
+	    FERMI_TWOD_A, AMPERE_DMA_COPY_B, AMPERE_CHANNEL_GPFIFO_A),
+	.usermode_class = AMPERE_USERMODE_A,
 	.cs = &nvrm_cs_ga10x,
 );
