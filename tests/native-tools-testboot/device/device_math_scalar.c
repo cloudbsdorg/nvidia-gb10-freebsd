@@ -42,6 +42,7 @@ struct scalar_case {
 	const char *code;	/* statements; see the registers in kernel_text */
 	reference ref;
 	int must_fail;		/* the launch must not complete (trap, brkpt) */
+	CUresult must_end_with;	/* the error the synchronization must give when must_fail: see trap_verdict */
 };
 
 /* ---- the inputs -------------------------------------------------------- */
@@ -401,7 +402,7 @@ scratch_init(uint32_t *in)
 #define SCRATCH_OFFSET (ARRAYS * THREADS * WORD_BYTES)
 
 static const struct scalar_case cases[] = {
-	{ "scalar_mad", "mad.lo.s32 %d,%a,%b,%c;", ref_mad, 0 },
+	{ "scalar_mad", "mad.lo.s32 %d,%a,%b,%c;", ref_mad, 0, CUDA_SUCCESS },
 	{ "scalar_div", "mov.b32 %n,%b; setp.eq.u32 %p,%n,0; @%p mov.b32 %n,3;"
 	    "setp.eq.u32 %p,%n,0xffffffff; @%p mov.b32 %n,3;"
 	    "div.s32 %d,%a,%n; div.u32 %e,%a,%n;"
@@ -409,17 +410,17 @@ static const struct scalar_case cases[] = {
 	    "and.b32 %m,%t,7; shl.b32 %m,%m,23; or.b32 %n,%n,%m;"
 	    "and.b32 %x,%b,0x007fffff; or.b32 %x,%x,0x3f800000;"
 	    "add.u32 %m,%t,3; and.b32 %m,%m,7; shl.b32 %m,%m,23; or.b32 %x,%x,%m;"
-	    "div.rn.f32 %f,%n,%x;", ref_div, 0 },
+	    "div.rn.f32 %f,%n,%x;", ref_div, 0, CUDA_SUCCESS },
 	{ "scalar_bfe", "bfe.u32 %d,%a,4,8; bfe.s32 %e,%a,4,8; bfe.s32 %f,%a,16,16;",
-	    ref_bfe, 0 },
+	    ref_bfe, 0, CUDA_SUCCESS },
 	{ "scalar_dp4a", "dp4a.u32.u32 %d,%a,%b,%c; dp4a.s32.s32 %e,%a,%b,%c;",
-	    ref_dp4a, 0 },
+	    ref_dp4a, 0, CUDA_SUCCESS },
 	{ "scalar_selp", "and.b32 %n,%c,1; setp.ne.u32 %p,%n,0;"
-	    "selp.b32 %d,%a,%b,%p;", ref_selp, 0 },
+	    "selp.b32 %d,%a,%b,%p;", ref_selp, 0, CUDA_SUCCESS },
 	{ "scalar_barrier", "add.u64 %sw,%sa,%rt; st.shared.b32 [%sw],%a; bar.sync 0;"
 	    "add.u32 %n,%t,32; and.b32 %n,%n,63; shl.b32 %n,%n,2;"
 	    "cvt.u64.u32 %sx,%n; add.u64 %sx,%sa,%sx; ld.shared.b32 %d,[%sx];",
-	    ref_barrier, 0 },
+	    ref_barrier, 0, CUDA_SUCCESS },
 	{ "scalar_membar", "mov.b32 %d,%a; setp.eq.u32 %p,%t,0; @%p bra produce;"
 	    "setp.eq.u32 %p,%t,32; @!%p bra finish; mov.u32 %n,0;"
 	    "wait: ld.volatile.global.b32 %m,[%scr+4]; setp.ne.u32 %p,%m,0;"
@@ -429,17 +430,17 @@ static const struct scalar_case cases[] = {
 	    "produce: xor.b32 %n,%a,0x5a5a5a5a; st.global.b32 [%scr],%n;"
 	    "membar.cta; membar.gl; membar.sys; fence.sc.gpu; fence.acq_rel.sys;"
 	    "mov.u32 %m,1; st.volatile.global.b32 [%scr+4],%m; finish:",
-	    ref_membar, 0 },
+	    ref_membar, 0, CUDA_SUCCESS },
 	{ "scalar_red", "red.global.add.u32 [%scr],%a; red.global.max.u32 [%scr+4],%a;"
 	    "red.global.or.b32 [%scr+8],%a; red.global.min.u32 [%scr+12],%a;"
-	    "red.global.and.b32 [%scr+16],%a;", ref_red, 0 },
+	    "red.global.and.b32 [%scr+16],%a;", ref_red, 0, CUDA_SUCCESS },
 	{ "scalar_vote", "and.b32 %n,%a,3; setp.ne.u32 %q,%n,0; shr.u32 %m,%t,5; setp.eq.u32 %p,%m,1;"
 	    "or.pred %q,%q,%p;"
 	    "vote.sync.ballot.b32 %d,%q,0xffffffff;"
 	    "vote.sync.all.pred %p,%q,0xffffffff; selp.b32 %e,1,0,%p;"
 	    "vote.sync.any.pred %p,%q,0xffffffff; selp.b32 %n,2,0,%p; or.b32 %e,%e,%n;"
 	    "vote.sync.uni.pred %p,%q,0xffffffff; selp.b32 %n,4,0,%p; or.b32 %e,%e,%n;",
-	    ref_vote, 0 },
+	    ref_vote, 0, CUDA_SUCCESS },
 	{ "scalar_redux", "redux.sync.add.u32 %d,%a,0xffffffff;"
 	    "redux.sync.min.u32 %e,%a,0xffffffff; redux.sync.max.s32 %f,%a,0xffffffff;"
 	    "redux.sync.and.b32 %x,%a,0xffffffff; redux.sync.or.b32 %y,%a,0xffffffff;"
@@ -447,15 +448,19 @@ static const struct scalar_case cases[] = {
 	    "setp.eq.u32 %p,%n,0; shr.u32 %n,%t,5; mul.wide.u32 %rt,%n,12;"
 	    "add.u64 %rt,%scr,%rt; @%p st.global.b32 [%rt],%x;"
 	    "@%p st.global.b32 [%rt+4],%y; @%p st.global.b32 [%rt+8],%z;",
-	    ref_redux, 0 },
+	    ref_redux, 0, CUDA_SUCCESS },
 	{ "scalar_vsub4", "vsub4.u32.u32.u32 %d,%a,%b,%c;"
 	    "vsub4.s32.s32.s32 %e,%a,%b,%c;"
-	    "vsub4.s32.u32.u32 %f,%a,%b,%c;", ref_vsub4, 0 },
+	    "vsub4.s32.u32.u32 %f,%a,%b,%c;", ref_vsub4, 0, CUDA_SUCCESS },
 	{ "scalar_vset4", "vset4.u32.u32.eq %d,%a,%b,%c;"
 	    "vset4.s32.s32.ne %e,%a,%b,%c; vset4.u32.u32.ne %f,%a,%b,%c;",
-	    ref_vset4, 0 },
-	{ "scalar_trap", "setp.eq.u32 %p,%t,0; @%p trap;", ref_none, 1 },
-	{ "scalar_brkpt", "brkpt;", ref_none, 1 },
+	    ref_vset4, 0, CUDA_SUCCESS },
+	{ "scalar_trap", "setp.eq.u32 %p,%t,0; @%p trap;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
+	{ "scalar_brkpt", "brkpt;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
+	/* The controls of the two above: the same kernel without the instruction must complete, so a failure of the other two is the
+	 * instruction and not the launch. */
+	{ "scalar_trap_control", "mov.b32 %d,0;", ref_none, 0, CUDA_SUCCESS },
+	{ "scalar_brkpt_control", "mov.b32 %d,0;", ref_none, 0, CUDA_SUCCESS },
 };
 
 static const struct scalar_case *
@@ -525,6 +530,72 @@ selftest_check(const char *what, uint32_t got, uint32_t want)
 	return (1);
 }
 
+/*
+ * The verdict on a launch that must trap (trap, brkpt).  The launch itself must succeed: a refused launch (a configuration error,
+ * an invalid handle) says nothing about the instruction.  The synchronization must then end with the error the case expects; success
+ * means no trap fired, and any other error is not the one expected.  0 when the expected error was given.
+ *
+ * WHERE THE EXPECTED ERROR COMES FROM.  NVIDIA's runtime reference describes cudaErrorLaunchFailure (719) as "An exception occurred
+ * on the device while executing a kernel", and says the process must be relaunched to go on using CUDA; the PTX manual describes trap
+ * as aborting the execution and raising an interrupt in the host.  Neither text says in so many words that trap ends the launch with
+ * CUDA_ERROR_LAUNCH_FAILED, and for brkpt (a breakpoint, which a debugger takes and which without one is not described as an error at
+ * all) no document I could read names an error.  CUDA_ERROR_LAUNCH_FAILED is therefore the expectation of OUR library for both
+ * instructions: cuda_nvrm_launch.c reports EVERY device exception as that error.  A run of this exercise on a card of ours thus cannot
+ * settle which error the instruction gives; it can only show that the trap raised an exception and the control kernel did not.
+ * OPEN QUESTION: the error code is settled by the same two kernels run under NVIDIA's own CUDA, which is what trap_reference.cu in this
+ * directory is for (nvcc trap_reference.cu -o trap_reference; run it as "trap_reference control|trap|brkpt", one process for each,
+ * because the context does not survive an exception).  trap and brkpt are separate cases on purpose: they need not end the same way,
+ * and when that run is made the expectation of each is set from its output.  The printed line names the error each one gave here;
+ * a different error fails the case.
+ */
+static int
+trap_verdict(CUresult launched, CUresult synced, CUresult expected, const char **why)
+{
+	if (launched != CUDA_SUCCESS) {
+		*why = "the launch itself was refused, so no trap ran";
+		return (1);
+	}
+	if (synced == CUDA_SUCCESS) {
+		*why = "the kernel completed: no trap fired";
+		return (1);
+	}
+	if (synced != expected) {
+		*why = "the synchronization failed with an error other than the expected one (an open question: see trap_verdict)";
+		return (1);
+	}
+	*why = "the expected error: the trap fired";
+	return (0);
+}
+
+/* The controls of the trap verdict: it must be able to fail.  Only a successful launch that ends in a launch failure passes. */
+static int
+selftest_trap_verdicts(void)
+{
+	static const struct {
+		const char *what;
+		CUresult launched, synced, expected;
+		int verdict;
+	} rows[] = {
+		{ "a trap", CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_LAUNCH_FAILED, 0 },
+		{ "an unrelated launch error", CUDA_ERROR_INVALID_VALUE, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 1 },
+		{ "a launch error that looks like the trap's", CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_LAUNCH_FAILED,
+		    CUDA_ERROR_LAUNCH_FAILED, 1 },
+		{ "a kernel that completes", CUDA_SUCCESS, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 1 },
+		{ "an error of another kind at synchronization", CUDA_SUCCESS, CUDA_ERROR_INVALID_VALUE, CUDA_ERROR_LAUNCH_FAILED, 1 },
+		{ "an out-of-memory at synchronization", CUDA_SUCCESS, CUDA_ERROR_OUT_OF_MEMORY, CUDA_ERROR_LAUNCH_FAILED, 1 },
+		/* The expectation is a field of the case: an instruction that ends another way is judged by its own error. */
+		{ "an error the case does not expect", CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_OUT_OF_MEMORY, 1 },
+		{ "the error another case expects", CUDA_SUCCESS, CUDA_ERROR_OUT_OF_MEMORY, CUDA_ERROR_OUT_OF_MEMORY, 0 },
+	};
+	const char *why;
+	int bad = 0;
+
+	for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); i++)
+		bad += selftest_check(rows[i].what,
+		    (uint32_t)trap_verdict(rows[i].launched, rows[i].synced, rows[i].expected, &why), (uint32_t)rows[i].verdict);
+	return (bad);
+}
+
 static int
 selftest(void)
 {
@@ -560,7 +631,28 @@ selftest(void)
 	in[IN_B] = 0x00000000u;
 	ref_vset4(in, x);
 	bad += selftest_check("vset4.s32.ne", x[OUT_E], 0x00010001u);
+	bad += selftest_trap_verdicts();
 	return (bad != 0);
+}
+
+/* A kernel that must trap: launch it, judge the two results, and let everything go on the one way out. */
+static int
+run_must_fail(const struct scalar_case *c, CUfunction fn, CUdeviceptr ptr, CUmodule module, CUcontext ctx, void **params)
+{
+	CUresult launched = cuLaunchKernel(fn, 1, 1, 1, THREADS, 1, 1, 0, NULL, params, NULL);
+	CUresult synced = launched == CUDA_SUCCESS ? cuCtxSynchronize() : CUDA_SUCCESS;
+	const char *how = "unknown", *why = "";
+	const char *which = "unknown";
+	int failed = trap_verdict(launched, synced, c->must_end_with, &why);
+
+	cuGetErrorName(launched, &how);
+	cuGetErrorName(synced, &which);
+	printf("%s: the launch ended with %s, the synchronization with %s: %s\n", c->name, how, which, why);
+	/* The context may be unusable after a trap: the releases are tried and their errors are not the verdict. */
+	(void)cuMemFree(ptr);
+	(void)cuModuleUnload(module);
+	(void)cuCtxDestroy(ctx);
+	return (failed);
 }
 
 int
@@ -592,16 +684,8 @@ scalar_exercise(const char *name)
 		return (1);
 	CHECK(cuMemAlloc(&ptr, sizeof(in)));
 	CHECK(cuMemcpyHtoD(ptr, in, sizeof(in)));
-	if (c->must_fail) {
-		CUresult launched = cuLaunchKernel(fn, 1, 1, 1, THREADS, 1, 1, 0,
-		    NULL, params, NULL);
-		CUresult synced = launched == CUDA_SUCCESS ? cuCtxSynchronize() : launched;
-		const char *error = "unknown";
-
-		cuGetErrorName(synced, &error);
-		printf("%s: the launch ended with %s, an error is expected\n", name, error);
-		return (synced == CUDA_SUCCESS);
-	}
+	if (c->must_fail)
+		return (run_must_fail(c, fn, ptr, module, ctx, params));
 	if (device_launch(fn, THREADS, params) != 0)
 		return (1);
 	CHECK(cuMemcpyDtoH(got, ptr, sizeof(got)));
