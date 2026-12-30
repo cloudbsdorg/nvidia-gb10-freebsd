@@ -6,6 +6,13 @@
 # backend of libcuda.  Build and test a FRESH COPY OF THE INDEX, never the
 # working tree.  Stage every new file and every edit before running.
 # TMPDIR must name an existing scratch directory; never use the system /tmp.
+#
+# Speed.  The objects of the library are made once for each set of flags and
+# shared by every test program and every mutant (cc_cache.sh), and units that do
+# not depend on each other run beside each other as jobs (par_frame.sh); their
+# output is printed in the order of a run one after the other.  LIBCUDART_TEST_JOBS is how many
+# run at the same time (default 8; never more than the CPUs, and fewer when the
+# load of the machine is near 32).
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
@@ -19,7 +26,9 @@ case $TMPDIR in
 *) echo "libcudart_test: TMPDIR must be absolute" >&2; exit 99 ;;
 esac
 W=$(mktemp -d "$TMPDIR/libcudart-test.XXXXXXXX") || exit 99
-trap 'rm -rf "$W"' EXIT INT TERM
+JOB_ORDER=
+JOBTAG=
+trap 'jobs_kill; rm -rf "$W"' EXIT INT TERM
 unset CUDA_NATIVE_BACKEND CUDA_NATIVE_FAKE_PROFILE CUDA_VISIBLE_DEVICES
 unset CUDA_NATIVE_FAKE_ENUM_DELAY_MS CUDA_NATIVE_FAKE_UUID_ERROR
 unset CUDA_NATIVE_FAKE_UNSUPPORTED_COOPERATIVE
@@ -27,18 +36,21 @@ unset CUDA_NATIVE_FAKE_UNSUPPORTED_COOPERATIVE
 PASS=0
 FAIL=0
 SKIP=0
-ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
-bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
-skip() { SKIP=$((SKIP + 1)); printf 'skip %s\n' "$1"; }
+jobs_flush_main() { :; }	# until the jobs are set up (par_frame.sh)
+# What the jobs of the lines before printed comes first: a line of the main
+# program prints what is ready (see job_drain).
+ok() { jobs_flush_main; PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+bad() { jobs_flush_main; FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+skip() { jobs_flush_main; SKIP=$((SKIP + 1)); printf 'skip %s\n' "$1"; }
 expect_rc() {
 	if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi
 }
 run_case() {	# run_case NAME COMMAND [ARG ...]; retain output in the transcript
 	_name=$1
 	shift
-	"$@" >"$W/case.out" 2>&1
+	"$@" >"$W/case.out.$JOBTAG" 2>&1
 	_rc=$?
-	cat "$W/case.out"
+	cat "$W/case.out.$JOBTAG"
 	expect_rc "$_name" "$_rc" 0
 }
 map_exports() {	# map_exports VERSION_MAP; one exported symbol per line
@@ -111,6 +123,13 @@ runtime_sources_in() {	# runtime_sources_in TREE
 	done
 }
 
+# The objects of the libraries made once for each set of flags, and jobs that run
+# beside each other (par_frame.sh).
+PAR_LIB_SRCS="$LIBCUDA_SRCS $RUNTIME_SRCS $CONTAINER_SRCS"
+PAR_SKIP_DIR=$T
+PAR_JOBS_REQUEST=${LIBCUDART_TEST_JOBS:-}
+. "$HERE/par_frame.sh"
+
 ld --version 2>&1 | grep -q LLD
 rc=$?
 expect_rc "base linker is LLD" "$rc" 0
@@ -118,12 +137,12 @@ expect_rc "base linker is LLD" "$rc" 0
 # ---- the libraries build --------------------------------------------------
 O=$W/obj
 mkdir -p "$O/libcuda" "$O/libcudart" "$W/bin"
-(cd "$SRC/lib/libcuda" && MAKEOBJDIR="$O/libcuda" make CUDA_NATIVE_TESTING=yes) \
+(cd "$SRC/lib/libcuda" && MAKEOBJDIR="$O/libcuda" make -j "$JOBS" CUDA_NATIVE_TESTING=yes) \
     >"$W/build-libcuda.log" 2>&1
 rc=$?
 expect_rc "libcuda builds with BSD make and -Werror" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,60p' "$W/build-libcuda.log"
-(cd "$L" && MAKEOBJDIR="$O/libcudart" LIBCUDA_OBJ="$O/libcuda" make) \
+(cd "$L" && MAKEOBJDIR="$O/libcudart" LIBCUDA_OBJ="$O/libcuda" make -j "$JOBS") \
     >"$W/build-libcudart.log" 2>&1
 rc=$?
 expect_rc "libcudart builds with BSD make and -Werror" "$rc" 0
@@ -972,6 +991,7 @@ expect_rc "the section of the README carries no Track number" "$rc" 0
 # ---- the checks can fail --------------------------------------------------
 # A runtime that reports a success it did not achieve is caught by the API
 # test: the mutant answers cudaMalloc with a success the driver never gave.
+mut_fake_success() {
 MM=$W/m-fake-success
 rm -rf "$MM"
 mkdir -p "$MM"
@@ -1007,8 +1027,11 @@ if [ "$rc" -eq 0 ]; then
 	fi
 fi
 
+}
+job "mut_fake_success" mut_fake_success
 # A runtime whose error state is shared by every thread is caught: the
 # error of one thread is the error of the other.
+mut_shared_error() {
 MT=$W/m-shared-error
 rm -rf "$MT"
 mkdir -p "$MT"
@@ -1044,8 +1067,11 @@ if [ "$rc" -eq 0 ]; then
 	fi
 fi
 
+}
+job "mut_shared_error" mut_shared_error
 # A runtime that looks a launch up by nothing is caught: the launch of a
 # registered kernel must find its kernel.
+mut_no_lookup() {
 ML=$W/m-no-lookup
 rm -rf "$ML"
 mkdir -p "$ML"
@@ -1089,9 +1115,12 @@ if [ "$rc" -eq 0 ]; then
 	fi
 fi
 
+}
+job "mut_no_lookup" mut_no_lookup
 # More runtimes that must be caught.  Each mutant is one edit of the source;
 # the sources are compiled into the launch test, which must fail on it.
-mutant_launch() {	# mutant_launch NAME FILE OLD NEW MODE DESCRIPTION
+mutant_launch() { job "mutant $1" mutant_launch_run "$@"; }
+mutant_launch_run() {	# mutant_launch NAME FILE OLD NEW MODE DESCRIPTION
 	_dir=$W/m-$1
 	rm -rf "$_dir"
 	mkdir -p "$_dir"
@@ -1137,6 +1166,7 @@ mutant_launch wrong-block cudart_launch.c \
     "    blockDim.x, blockDim.y, blockDim.z, (unsigned int)sharedMem, stream," \
     "    1, blockDim.y, blockDim.z, (unsigned int)sharedMem, stream," vecadd "a launch that drops the block shape"
 # A runtime that does not check a copy kind is caught by the API test.
+mut_no_kind() {
 MK=$W/m-no-kind-check
 rm -rf "$MK"
 mkdir -p "$MK"
@@ -1169,6 +1199,9 @@ if [ "$rc" -eq 0 ]; then
 	fi
 fi
 
+}
+job "mut_no_kind" mut_no_kind
+jobs_flush
 printf 'passed: %d failed: %d skipped: %d\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

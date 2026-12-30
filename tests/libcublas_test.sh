@@ -19,11 +19,15 @@ case $TMPDIR in
 *) echo "libcublas_test: TMPDIR must be absolute" >&2; exit 99 ;;
 esac
 W=$(mktemp -d "$TMPDIR/libcublas-test.XXXXXXXX") || exit 99
-trap 'rm -rf "$W"' EXIT INT TERM
+JOB_ORDER=
+JOBTAG=
+trap 'jobs_kill; rm -rf "$W"' EXIT INT TERM
 unset CUDA_NATIVE_BACKEND CUBLAS_NATIVE_BACKEND FAKE_MUTANT
 
 PASS=0
 FAIL=0
+SKIP=0
+jobs_kill() { :; }	# until the jobs are set up (par_frame.sh)
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 expect_rc() {
@@ -44,6 +48,27 @@ rc=$?
 expect_rc "the staged copy holds the checker, the fake library and the schema" "$rc" 0
 [ "$rc" -eq 0 ] || exit 98
 mkdir -p "$W/bin" "$W/fake" "$W/gen"
+
+# Where the time goes: the build of libcublas with the device backend, the SDK, and
+# the two libraries before them, each a Makefile that ran its compiles one after the
+# between programs here, so the compiler cache of par_frame.sh has nothing to
+# keep (PAR_LIB_SRCS is empty).  LIBCUBLAS_TEST_JOBS is how many compiles run at
+# the same time (default: see par_frame.sh).
+PAR_LIB_SRCS=
+PAR_SKIP_DIR=$SRC/tests
+PAR_JOBS_REQUEST=${LIBCUBLAS_TEST_JOBS:-}
+. "$HERE/par_frame.sh"
+LLVM=${LLVM:-/usr/local/llvm23}
+build_sdk() {	# the libraries the SDK carries and the SDK; the rc of each in a file
+	sh "$SRC/lib/cuda-native/mklibs.sh" "$W/cnlibs" >"$W/mklibs.log" 2>&1
+	echo $? >"$W/mklibs.rc"
+	CUDA_NATIVE_LIBDIR=$W/cnlibs sh "$SRC/lib/cuda-native/mksdk.sh" "$W/sdk" >"$W/mksdk.log" 2>&1
+	echo $? >"$W/mksdk.rc"
+}
+if [ -x "$LLVM/bin/clang" ]; then job sdk build_sdk; fi
+sdk_rc() {	# sdk_rc FILE: the rc a job wrote (99: the job never got so far)
+	cat "$W/$1" 2>/dev/null || echo 99
+}
 
 # ---- the generated files ----------------------------------------------------
 # The wrappers of the entry points with many parameters, their argument
@@ -66,7 +91,7 @@ expect_rc "an unknown genapi.awk mode writes nothing but the banner" "$?" 0
 CFLAGS="-std=gnu11 -Wall -Wextra -Werror -I$SDKINC"
 O=$W/obj
 mkdir -p "$O/conf"
-(cd "$L/conf" && MAKEOBJDIR="$O/conf" SDKINC="$SDKINC" make) >"$W/build-conf.log" 2>&1
+(cd "$L/conf" && MAKEOBJDIR="$O/conf" SDKINC="$SDKINC" make -j "$JOBS") >"$W/build-conf.log" 2>&1
 rc=$?
 expect_rc "cublas-conf builds through its Makefile with -Werror" "$rc" 0
 [ "$rc" -eq 0 ] || { sed -n '1,40p' "$W/build-conf.log"; exit 98; }
@@ -264,11 +289,11 @@ expect_rc "--entry reports only that entry point" "$?" 0
 
 # ---- the libraries build ----------------------------------------------------
 mkdir -p "$O/lt" "$O/blas"
-(cd "$L/lt" && MAKEOBJDIR="$O/lt" SDKINC="$SDKINC" make) >"$W/build-lt.log" 2>&1
+(cd "$L/lt" && MAKEOBJDIR="$O/lt" SDKINC="$SDKINC" make -j "$JOBS") >"$W/build-lt.log" 2>&1
 rc=$?
 expect_rc "libcublasLt builds with BSD make and -Werror" "$rc" 0
 [ "$rc" -eq 0 ] || { sed -n '1,40p' "$W/build-lt.log"; exit 98; }
-(cd "$L" && MAKEOBJDIR="$O/blas" LT_OBJ="$O/lt" SDKINC="$SDKINC" make) \
+(cd "$L" && MAKEOBJDIR="$O/blas" LT_OBJ="$O/lt" SDKINC="$SDKINC" make -j "$JOBS") \
     >"$W/build-blas.log" 2>&1
 rc=$?
 expect_rc "libcublas builds with BSD make and -Werror" "$rc" 0
@@ -398,12 +423,10 @@ grep -A1 '^.Dv CUBLAS_STATUS_INVALID_VALUE$' "$L/man/libcublas.3" |
 expect_rc "Lt manual matches algorithm and split-K checks" "$?" 0
 python3 -I -B "$T/scalar_ptx_test.py"
 expect_rc "scalar PTX lowering preserves operand offsets and types" "$?" 0
-LLVM=${LLVM:-/usr/local/llvm23}
 if [ -x "$LLVM/bin/clang" ]; then
-	sh "$SRC/lib/cuda-native/mklibs.sh" "$W/cnlibs" >"$W/mklibs.log" 2>&1
-	expect_rc "mklibs.sh builds the libraries the SDK carries" "$?" 0
-	CUDA_NATIVE_LIBDIR=$W/cnlibs sh "$SRC/lib/cuda-native/mksdk.sh" "$W/sdk" >"$W/mksdk.log" 2>&1
-	expect_rc "mksdk.sh builds the SDK" "$?" 0
+	job_wait_last
+	expect_rc "mklibs.sh builds the libraries the SDK carries" "$(sdk_rc mklibs.rc)" 0
+	expect_rc "mksdk.sh builds the SDK" "$(sdk_rc mksdk.rc)" 0
 	cc $CFLAGS "$T/matrix_transfer_test.c" "$W/sdk/lib64/libcuda.so.1" \
 	    "$W/sdk/lib64/libcudart.so.13" -o "$W/bin/matrix_transfer_test" &&
 	    LD_LIBRARY_PATH=$O/lt:$W/sdk/lib64 CUDA_NATIVE_BACKEND=fake \
@@ -441,7 +464,7 @@ FXEOF
 	CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
 	export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 	mkdir -p "$O/dev"
-	(cd "$L" && MAKEOBJDIR="$O/dev" LT_OBJ="$O/lt" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" make) \
+	(cd "$L" && MAKEOBJDIR="$O/dev" LT_OBJ="$O/lt" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" make -j "$JOBS") \
 	    >"$W/build-dev.log" 2>&1
 	rc=$?
 	expect_rc "libcublas builds with the device backend" "$rc" 0
@@ -496,5 +519,6 @@ for _man in "$L/conf/cublas-conf.1" "$L/man/libcublas.3"; do
 	expect_rc "$(basename "$_man") passes mandoc -T lint" "$?" 0
 done
 
+jobs_flush
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

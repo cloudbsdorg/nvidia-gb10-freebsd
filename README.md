@@ -1903,6 +1903,14 @@ once (ASan and TSan) and the N versus 10N allocation check.
 Tests run against the git index, not the working tree: run `git add` first.
 Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory must already exist.
 
+`tests/libcuda_test.sh`, `tests/libcudart_test.sh` and `tests/libcublas_test.sh` run compiles and
+units beside each other (`tests/par_frame.sh`): `LIBCUDA_TEST_JOBS`, `LIBCUDART_TEST_JOBS` and
+`LIBCUBLAS_TEST_JOBS` name how many (default 8, never more than the CPUs, fewer when the load is high),
+and the output is printed in the order of a run one after the other. The objects of the library are
+made once for each compiler and set of flags (`tests/cc_cache.sh`), in the scratch directory of the run;
+`CC_CACHE_SHARED_DIR` names a directory that later and simultaneous runs share, kept near
+`CC_CACHE_MAX_MB` megabytes (default 2048; an object younger than five minutes is never removed, so it can stand above that while runs are active). `sh tests/cc_cache_test.sh` tests the cache.
+
 ## Native CUDA coverage
 
 `docs/coverage/native-cuda.jsonl` is the inventory of what native CUDA has to cover: every PTX

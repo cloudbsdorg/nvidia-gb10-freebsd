@@ -5,6 +5,13 @@
 # Native CUDA C1.4a.  Build and test a FRESH COPY OF THE INDEX,
 # never the working tree.  Stage every new file and every edit before running.
 # TMPDIR must name an existing scratch directory; never use the system /tmp.
+#
+# Speed.  The objects of the library are made once for each set of flags and
+# shared by every test program and every mutant (cc_cache.sh), and units that do
+# not depend on each other run beside each other as jobs (par_frame.sh); their
+# output is printed in the order of a run one after the other.  LIBCUDA_TEST_JOBS is how many
+# run at the same time (default 8; never more than the CPUs, and fewer when the
+# load of the machine is near 32).
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
@@ -18,7 +25,9 @@ case $TMPDIR in
 *) echo "libcuda_test: TMPDIR must be absolute" >&2; exit 99 ;;
 esac
 W=$(mktemp -d "$TMPDIR/libcuda-test.XXXXXXXX") || exit 99
-trap 'rm -rf "$W"' EXIT INT TERM
+JOB_ORDER=
+JOBTAG=
+trap 'jobs_kill; rm -rf "$W"' EXIT INT TERM
 unset CUDA_NATIVE_BACKEND CUDA_NATIVE_FAKE_PROFILE CUDA_VISIBLE_DEVICES
 unset CUDA_NATIVE_FAKE_ENUM_DELAY_MS CUDA_NATIVE_FAKE_UUID_ERROR
 unset CUDA_NATIVE_FAKE_UNSUPPORTED_COOPERATIVE
@@ -26,18 +35,21 @@ unset CUDA_NATIVE_FAKE_UNSUPPORTED_COOPERATIVE
 PASS=0
 FAIL=0
 SKIP=0
-ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
-bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
-skip() { SKIP=$((SKIP + 1)); printf 'skip %s\n' "$1"; }
+jobs_flush_main() { :; }	# until the jobs are set up (below)
+# What the jobs of the lines before printed comes first: a line of the main
+# program waits for the jobs it started before (see jobs_flush).
+ok() { jobs_flush_main; PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+bad() { jobs_flush_main; FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+skip() { jobs_flush_main; SKIP=$((SKIP + 1)); printf 'skip %s\n' "$1"; }
 expect_rc() {
 	if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi
 }
 run_case() {	# run_case NAME COMMAND [ARG ...]; retain output in the transcript
 	_name=$1
 	shift
-	"$@" >"$W/case.out" 2>&1
+	"$@" >"$W/case.out.$JOBTAG" 2>&1
 	_rc=$?
-	cat "$W/case.out"
+	cat "$W/case.out.$JOBTAG"
 	expect_rc "$_name" "$_rc" 0
 }
 map_exports() {	# map_exports VERSION_MAP; one exported symbol per line
@@ -111,6 +123,13 @@ INFO_SRCS="$L/cuda-native-info/cuda-native-info.c \
 # it needs no NVIDIA header of its own.
 NVRM_INC=$SRC/lib/libnvrm/include
 
+# The objects of the library made once for each set of flags, and jobs that run
+# beside each other (par_frame.sh).
+PAR_LIB_SRCS=$LIBCUDA_SRCS
+PAR_SKIP_DIR=$T
+PAR_JOBS_REQUEST=${LIBCUDA_TEST_JOBS:-}
+. "$HERE/par_frame.sh"
+
 ld --version 2>&1 | grep -q LLD
 rc=$?
 expect_rc "base linker is LLD" "$rc" 0
@@ -120,7 +139,7 @@ c++ --version | head -1
 # ---- BSD make builds ------------------------------------------------------
 O=$W/obj
 mkdir -p "$O/lib" "$O/info" "$W/bin"
-(cd "$L" && MAKEOBJDIR="$O/lib" make CUDA_NATIVE_TESTING=yes) >"$W/build-lib.log" 2>&1
+(cd "$L" && MAKEOBJDIR="$O/lib" make -j "$JOBS" CUDA_NATIVE_TESTING=yes) >"$W/build-lib.log" 2>&1
 rc=$?
 expect_rc "libcuda builds with BSD make and -Werror" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,100p' "$W/build-lib.log"
@@ -1065,64 +1084,68 @@ sys.exit(0 if ok else 1)' "$W/svp-fake.out"
 	fi
 fi
 # build-cuda-stage.sh: the five native CUDA files of a test-boot stage and their hashes
-BCS="$T/build-cuda-stage.sh"
-mkdir -p "$W/bcs/stage"
-printf 'SHA256 (nvrm-info) = 0000000000000000000000000000000000000000000000000000000000000000\n' >"$W/bcs/stage/SHA256.txt"
-cp /bin/sh "$W/bcs/compiler"
-$BCS >"$W/bcs/usage.out" 2>&1
-expect_rc "build-cuda-stage.sh with no argument is a usage error" "$?" 2
-$BCS "$W/bcs/no-such-dir" "$W/bcs/compiler" >"$W/bcs/nodir.out" 2>&1
-expect_rc "build-cuda-stage.sh with a stage that is not a directory is a usage error" "$?" 2
-mkdir -p "$W/bcs/empty"
-$BCS "$W/bcs/empty" "$W/bcs/compiler" >"$W/bcs/nolist.out" 2>&1
-expect_rc "build-cuda-stage.sh refuses a stage without a hash list" "$?" 1
-grep -q 'has no SHA256.txt' "$W/bcs/nolist.out" && ok "build-cuda-stage.sh: the refusal of a stage without a list says so" || bad "build-cuda-stage.sh: $(cat "$W/bcs/nolist.out")"
-$BCS "$W/bcs/stage" "$W/bcs/no-such-compiler" >"$W/bcs/nocomp.out" 2>&1
-expect_rc "build-cuda-stage.sh refuses a compiler that is not there" "$?" 1
-grep -q 'no-such-compiler is not an executable file' "$W/bcs/nocomp.out" && ok "build-cuda-stage.sh: the refusal names the compiler" || bad "build-cuda-stage.sh: $(cat "$W/bcs/nocomp.out")"
-printf '#!/bin/sh\nexit 0\n' >"$W/bcs/script-compiler"; chmod 755 "$W/bcs/script-compiler"
-$BCS "$W/bcs/stage" "$W/bcs/script-compiler" >"$W/bcs/script.out" 2>&1
-expect_rc "build-cuda-stage.sh refuses a compiler that is a script" "$?" 1
-grep -q 'is not an ELF program' "$W/bcs/script.out" && ok "build-cuda-stage.sh: the refusal of a script says it is not an ELF program" || bad "build-cuda-stage.sh: $(cat "$W/bcs/script.out")"
-# a file that has the ELF magic and nothing else passes the first check and fails the strip: the stage is not touched
-printf '\177ELFnotreallyanelf' >"$W/bcs/bad-elf"; chmod 755 "$W/bcs/bad-elf"
-cp "$W/bcs/stage/SHA256.txt" "$W/bcs/list.before"
-$BCS "$W/bcs/stage" "$W/bcs/bad-elf" "$W/bcs/obj-bad" >"$W/bcs/badelf.out" 2>&1
-expect_rc "build-cuda-stage.sh refuses a compiler that strip cannot read" "$?" 1
-if cmp -s "$W/bcs/list.before" "$W/bcs/stage/SHA256.txt" && [ ! -e "$W/bcs/stage/libcuda.so.1" ] && [ ! -e "$W/bcs/stage/nvptx-compile" ]; then
-	ok "build-cuda-stage.sh: a failure leaves the stage and its list as they were"
-else
-	bad "build-cuda-stage.sh: a failed run changed the stage"
-fi
-$BCS "$W/bcs/stage" "$W/bcs/compiler" "$W/bcs/obj" >"$W/bcs/ok.out" 2>&1
-expect_rc "build-cuda-stage.sh builds libcuda and the probes and stages the five files" "$?" 0
-for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile; do
-	if [ -f "$W/bcs/stage/$_f" ] && grep -q "^SHA256 ($_f) = $(sha256 -q "$W/bcs/stage/$_f")\$" "$W/bcs/stage/SHA256.txt"; then
-		ok "build-cuda-stage.sh: $_f is staged and its hash is in the list"
+# (a job: it builds the library twice and nothing else of the suite waits for it)
+bcs_unit() {
+	BCS="$T/build-cuda-stage.sh"
+	mkdir -p "$W/bcs/stage"
+	printf 'SHA256 (nvrm-info) = 0000000000000000000000000000000000000000000000000000000000000000\n' >"$W/bcs/stage/SHA256.txt"
+	cp /bin/sh "$W/bcs/compiler"
+	$BCS >"$W/bcs/usage.out" 2>&1
+	expect_rc "build-cuda-stage.sh with no argument is a usage error" "$?" 2
+	$BCS "$W/bcs/no-such-dir" "$W/bcs/compiler" >"$W/bcs/nodir.out" 2>&1
+	expect_rc "build-cuda-stage.sh with a stage that is not a directory is a usage error" "$?" 2
+	mkdir -p "$W/bcs/empty"
+	$BCS "$W/bcs/empty" "$W/bcs/compiler" >"$W/bcs/nolist.out" 2>&1
+	expect_rc "build-cuda-stage.sh refuses a stage without a hash list" "$?" 1
+	grep -q 'has no SHA256.txt' "$W/bcs/nolist.out" && ok "build-cuda-stage.sh: the refusal of a stage without a list says so" || bad "build-cuda-stage.sh: $(cat "$W/bcs/nolist.out")"
+	$BCS "$W/bcs/stage" "$W/bcs/no-such-compiler" >"$W/bcs/nocomp.out" 2>&1
+	expect_rc "build-cuda-stage.sh refuses a compiler that is not there" "$?" 1
+	grep -q 'no-such-compiler is not an executable file' "$W/bcs/nocomp.out" && ok "build-cuda-stage.sh: the refusal names the compiler" || bad "build-cuda-stage.sh: $(cat "$W/bcs/nocomp.out")"
+	printf '#!/bin/sh\nexit 0\n' >"$W/bcs/script-compiler"; chmod 755 "$W/bcs/script-compiler"
+	$BCS "$W/bcs/stage" "$W/bcs/script-compiler" >"$W/bcs/script.out" 2>&1
+	expect_rc "build-cuda-stage.sh refuses a compiler that is a script" "$?" 1
+	grep -q 'is not an ELF program' "$W/bcs/script.out" && ok "build-cuda-stage.sh: the refusal of a script says it is not an ELF program" || bad "build-cuda-stage.sh: $(cat "$W/bcs/script.out")"
+	# a file that has the ELF magic and nothing else passes the first check and fails the strip: the stage is not touched
+	printf '\177ELFnotreallyanelf' >"$W/bcs/bad-elf"; chmod 755 "$W/bcs/bad-elf"
+	cp "$W/bcs/stage/SHA256.txt" "$W/bcs/list.before"
+	$BCS "$W/bcs/stage" "$W/bcs/bad-elf" "$W/bcs/obj-bad" >"$W/bcs/badelf.out" 2>&1
+	expect_rc "build-cuda-stage.sh refuses a compiler that strip cannot read" "$?" 1
+	if cmp -s "$W/bcs/list.before" "$W/bcs/stage/SHA256.txt" && [ ! -e "$W/bcs/stage/libcuda.so.1" ] && [ ! -e "$W/bcs/stage/nvptx-compile" ]; then
+		ok "build-cuda-stage.sh: a failure leaves the stage and its list as they were"
 	else
-		bad "build-cuda-stage.sh: $_f is not staged with its hash"; cat "$W/bcs/ok.out"
+		bad "build-cuda-stage.sh: a failed run changed the stage"
 	fi
-done
-[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 6 ] && ok "build-cuda-stage.sh: the list holds the line it had and one line per CUDA file" || bad "build-cuda-stage.sh: the list holds $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines, not 6"
-[ "$(stat -f %Lp "$W/bcs/stage/nvptx-compile")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/cuda_launch_probe")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/cuda_stream_vmm_probe")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/libcuda.so.1")" = 444 ] && ok "build-cuda-stage.sh: the modes are 0555, 0555, 0555 and 0444" || bad "build-cuda-stage.sh: the modes of the staged files are wrong"
-$BCS "$W/bcs/stage" "$W/bcs/compiler" "$W/bcs/obj" >"$W/bcs/again.out" 2>&1
-expect_rc "build-cuda-stage.sh run again succeeds" "$?" 0
-[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 6 ] && ok "build-cuda-stage.sh: a second run leaves one line per file, not two" || bad "build-cuda-stage.sh: the second run left $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines"
-# the staged probe is the probe of the suite: it runs from the stage on the fake devices, with the staged library
-(cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_launch_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run.out" 2>&1
-grep -q '^FAIL saxpy compile: ' "$W/bcs/run.out" && ok "build-cuda-stage.sh: the staged probe runs from the stage and reports a compiler that is not there" || bad "build-cuda-stage.sh: the staged probe run: $(head -3 "$W/bcs/run.out")"
-(cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_stream_vmm_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run-svp.out" 2>&1
-grep -q '"summary":true.*"failed":0' "$W/bcs/run-svp.out" && ok "build-cuda-stage.sh: the staged stream and vmm probe runs from the stage with the staged library and fails no step" || bad "build-cuda-stage.sh: the staged stream and vmm probe run: $(head -3 "$W/bcs/run-svp.out")"
-for man in "$T/cuda_launch_probe.1" "$T/cuda_stream_vmm_probe.1"; do
-	mandoc -T lint -W warning "$man" >"$W/mandoc.log" 2>&1
-	rc=$?
-	if [ "$rc" -eq 0 ] && [ ! -s "$W/mandoc.log" ]; then
-		ok "mandoc -T lint -W warning is silent: $(basename "$man")"
-	else
-		bad "mandoc is not silent: $(basename "$man")"
-		cat "$W/mandoc.log"
-	fi
-done
+	$BCS "$W/bcs/stage" "$W/bcs/compiler" "$W/bcs/obj" >"$W/bcs/ok.out" 2>&1
+	expect_rc "build-cuda-stage.sh builds libcuda and the probes and stages the five files" "$?" 0
+	for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile; do
+		if [ -f "$W/bcs/stage/$_f" ] && grep -q "^SHA256 ($_f) = $(sha256 -q "$W/bcs/stage/$_f")\$" "$W/bcs/stage/SHA256.txt"; then
+			ok "build-cuda-stage.sh: $_f is staged and its hash is in the list"
+		else
+			bad "build-cuda-stage.sh: $_f is not staged with its hash"; cat "$W/bcs/ok.out"
+		fi
+	done
+	[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 6 ] && ok "build-cuda-stage.sh: the list holds the line it had and one line per CUDA file" || bad "build-cuda-stage.sh: the list holds $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines, not 6"
+	[ "$(stat -f %Lp "$W/bcs/stage/nvptx-compile")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/cuda_launch_probe")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/cuda_stream_vmm_probe")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/libcuda.so.1")" = 444 ] && ok "build-cuda-stage.sh: the modes are 0555, 0555, 0555 and 0444" || bad "build-cuda-stage.sh: the modes of the staged files are wrong"
+	$BCS "$W/bcs/stage" "$W/bcs/compiler" "$W/bcs/obj" >"$W/bcs/again.out" 2>&1
+	expect_rc "build-cuda-stage.sh run again succeeds" "$?" 0
+	[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 6 ] && ok "build-cuda-stage.sh: a second run leaves one line per file, not two" || bad "build-cuda-stage.sh: the second run left $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines"
+	# the staged probe is the probe of the suite: it runs from the stage on the fake devices, with the staged library
+	(cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_launch_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run.out" 2>&1
+	grep -q '^FAIL saxpy compile: ' "$W/bcs/run.out" && ok "build-cuda-stage.sh: the staged probe runs from the stage and reports a compiler that is not there" || bad "build-cuda-stage.sh: the staged probe run: $(head -3 "$W/bcs/run.out")"
+	(cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_stream_vmm_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run-svp.out" 2>&1
+	grep -q '"summary":true.*"failed":0' "$W/bcs/run-svp.out" && ok "build-cuda-stage.sh: the staged stream and vmm probe runs from the stage with the staged library and fails no step" || bad "build-cuda-stage.sh: the staged stream and vmm probe run: $(head -3 "$W/bcs/run-svp.out")"
+	for man in "$T/cuda_launch_probe.1" "$T/cuda_stream_vmm_probe.1"; do
+		mandoc -T lint -W warning "$man" >"$W/mandoc.log" 2>&1
+		rc=$?
+		if [ "$rc" -eq 0 ] && [ ! -s "$W/mandoc.log" ]; then
+			ok "mandoc -T lint -W warning is silent: $(basename "$man")"
+		else
+			bad "mandoc is not silent: $(basename "$man")"
+			cat "$W/mandoc.log"
+		fi
+	done
+}
+job "build-cuda-stage" bcs_unit
 run_case "API core, errors and every proc export" env CUDA_NATIVE_BACKEND=fake "$API" core
 run_case "the native queries do not initialize the provider" env \
     CUDA_NATIVE_BACKEND=fake "$API" native-queries
@@ -1640,10 +1663,14 @@ if [ "$rc" -eq 0 ]; then
 		rc=$?
 		if [ "$rc" -ne 0 ]; then
 			ok "the case of the refusal catches a registry that accepts the count"
-			sed -n '1,20p' "$RL/refusal.out"
+			# the line of the failed check of the mutant starts with FAIL: it is
+			# not a FAIL line of this suite
+			sed -n '1,20p' "$RL/refusal.out" | sed 's/^FAIL /the failed check of the mutant: /'
 		else
 			bad "the case of the refusal catches a registry that accepts the count"
-			sed -n '1,20p' "$RL/refusal.out"
+			# the line of the failed check of the mutant starts with FAIL: it is
+			# not a FAIL line of this suite
+			sed -n '1,20p' "$RL/refusal.out" | sed 's/^FAIL /the failed check of the mutant: /'
 		fi
 	fi
 fi
@@ -1678,7 +1705,8 @@ rc=$?
 expect_rc "the filtered report shows the one selected device" "$rc" 0
 
 # ---- assertion-level source mutants --------------------------------------
-mutant() {	# mutant NAME FILE SED-EXPR VISIBILITY(- for unset) MODE [ARGS ...]
+mutant() { job "mutant $1" mutant_run "$@"; }
+mutant_run() {	# mutant NAME FILE SED-EXPR VISIBILITY(- for unset) MODE [ARGS ...]
 	_name=$1
 	_file=$2
 	_expr=$3
@@ -1719,7 +1747,9 @@ mutant() {	# mutant NAME FILE SED-EXPR VISIBILITY(- for unset) MODE [ARGS ...]
 	_rc=$?
 	if [ "$_rc" -ne 0 ] && grep -q '^FAIL ' "$_md/run.log"; then
 		ok "mutant killed by assertions: $_name"
-		tail -n 1 "$_md/run.log"
+		# the line the mutant's failed check wrote starts with FAIL: it is not a
+		# FAIL line of this suite, so it gets a beginning of its own
+		printf '     the failed check of the mutant: %s\n' "$(tail -n 1 "$_md/run.log")"
 	else
 		bad "mutant SURVIVED or did not fail by assertion: $_name (rc=$_rc)"
 	fi
@@ -3597,7 +3627,8 @@ if [ -x "$W/bin/vmm_nvrm_test" ]; then
 fi
 # The tests can fail: a library that gives a mapping access nobody set, and
 # one that ignores the offset of a mapping, are both caught.
-vmm_mutant() {	# vmm_mutant NAME FILE SED-EXPR
+vmm_mutant() { job "vmm mutant $1" vmm_mutant_run "$@"; }
+vmm_mutant_run() {	# vmm_mutant NAME FILE SED-EXPR
 	_md=$W/vmm-mutant.$1
 	mkdir -p "$_md"
 	libcuda_copy "$_md"/ && cp "$L"/*.h "$_md"/ || return
@@ -3674,8 +3705,9 @@ fi
 # out of the file that reports the run would hide every failure of them.
 # The case runs the program without the planted check first: a program that
 # fails for another reason must not pass the case.
-split_check_fails() {	# split_check_fails PROGRAM FRAGMENT SED-EXPR [ENV]
-	_sc=$W/split-check.$1
+split_check_fails() { job "split check $2" split_check_fails_run "$@"; }
+split_check_fails_run() {	# split_check_fails PROGRAM FRAGMENT SED-EXPR [ENV]
+	_sc=$W/split-check.$1.$2
 	mkdir -p "$_sc"
 	rm -f "$_sc"/*.c "$_sc"/*.h
 	cp "$T"/*.c "$T"/*.h "$_sc"/
@@ -3737,7 +3769,8 @@ if [ "$rc" -eq 0 ]; then
 	    env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$W/bin/moddata_test"
 fi
 # A fault in the library, and the test that owns the behaviour: it must fail.
-source_mutant() {	# source_mutant NAME FILE SED-EXPR TEST
+source_mutant() { job "source mutant $1" source_mutant_run "$@"; }
+source_mutant_run() {	# source_mutant NAME FILE SED-EXPR TEST
 	_md=$W/source-mutant.$1
 	mkdir -p "$_md"
 	libcuda_copy "$_md"/ && cp "$L"/*.h "$_md"/ || return
@@ -4010,6 +4043,7 @@ EOF2
 	fi
 fi
 
+jobs_flush
 printf 'SUMMARY: %d checks passed, %d failed' "$PASS" "$FAIL"
 if [ "$SKIP" -gt 0 ]; then
 	printf ', %d skipped' "$SKIP"
