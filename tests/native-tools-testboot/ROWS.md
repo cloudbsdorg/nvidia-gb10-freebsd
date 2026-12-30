@@ -237,6 +237,8 @@ per-thread local memory because the launch path has no local memory area.
     sh tests/native-tools-testboot/device_runs_check_test.sh
     sh tests/native-tools-testboot/coherence_fault_test.sh
     sh tests/native-tools-testboot/build_guard_test.sh
+    python3 tests/native-tools-testboot/device/add_run_test.py
+    python3 tests/native-tools-testboot/device/record_run_failures_test.py
     sh tests/native-tools-testboot/device_cuda_rows_test.sh
 
 `device/build.sh` refuses a tree that has a change that is not committed, or a file that is not tracked, under
@@ -248,6 +250,35 @@ program, of the manifest and of the libraries. The stage and the clone check tha
 `coverage_test.py` counts a row as proven by a run of committed code only for a run that has it.
 
 Include the resulting programs, manifest and `device-build.tsv` in the stage checksum list.
+
+A run goes into `device/runs/` with `python3 tests/native-tools-testboot/device/add_run.py RESULTS_DIR ID DATE CARD BOOT_ENV KIT_REVISION`
+(RESULTS_DIR is the directory the kit wrote its results to).  It records the run WHOLE, whatever its rows say, because a run that
+fails is the run that is wanted in the tree: `runs/ID.tsv` has one line for every row of the manifest (pass, fail, missing when its output
+is not there, interrupted when the run ended while it ran, skipped, notreached), `runs/ID.log`, `runs/ID.build`, `runs/ID.compiler`, the
+directory `runs/ID/` with every `.out` file (the outputs of the failed rows too), and a line of `runs/runs.tsv`.  A run whose kit row
+never ended (panic, reboot by the dead-man) is recorded too, with `incomplete=ROW` in the sixth field of its line (ROW the last row it
+reached); it needs the manifest the kit copied into its results.  Refused, because nothing can be trusted then: no build record (or one
+without the full revision), a compiler that is not the pin (compiler-pin.tsv), a name in use, a date before the last run, a run in which
+no row was reached.  `coverage_test.py` reads a run back and refuses (other than for a run marked reported) a pass or a failure whose output
+is not in `runs/ID/`, a pass whose output does not end with the kit's `exit 0`, and a log that does not fit its table.  Then run
+`record_run.py` and `coverage_test.py`.  `record_run.py` promotes a row only on a passed row with its output and a matching record of the
+build; a failure takes back the promotion that an older run gave to the same row on the same card (the card field of runs.tsv is the card
+generation: a failure on one card takes back nothing of another), says so in the evidence of the row with both runs, puts the row back on
+the header's list of unproven rows, and prints both runs.  A run for which no record of each row and no output is kept is a pass that names no evidence.
+
+What a run proves of a row is ONE decision, `device_runs.proof_states`, and the state of a row is one of: `proven` (the run is not marked
+reported, it kept the record of its build, the row has a line in the manifest, the repository knows the kit commit and that commit holds
+the last change of the code the row names, and the programs were built from a commit that holds the row's line and the build script),
+`reported` (the run is marked reported), `no-build`, `no-line`, `unknown-kit`, `changed` (the code changed after the run),
+`not-at-build`, and `failed`.  Only `proven` promotes.  `record_run.py` promotes by it, `coverage_test.py` checks the header's list of
+unproven rows by it (the covered-untested rows that are not `proven`), the counts of the README are one line made from it
+(`device_runs.counts_line`, which the checker prints and the README must hold), and the sentence an evidence text carries for a state is
+made from the state.  A row that is not `proven` cannot have `min_sm_verified`.  `proof_agreement_test.py` puts one row in each state and
+shows that the four agree.
+
+A program that ends with status 77 (`device_target.h`: an exercise of another generation than the card's) is recorded by the kit row as
+`skipped` in `device-cuda-rows.tsv`, by name, and it is not a failure.
+
 
 The compiler is part of the build.  A stage that carries `nvptx-compile` carries `compiler-build.tsv` beside it, written by the step
 that builds the compiler with `device/compiler-record.sh BINARY COMMIT` (the line `openmesa<TAB>` and the full openmesa commit, then

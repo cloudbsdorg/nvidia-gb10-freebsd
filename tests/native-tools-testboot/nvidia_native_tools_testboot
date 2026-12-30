@@ -589,19 +589,23 @@ device_build_ok()
 		got=$(awk -F'\t' 'NR == 2 && NF == 2 && $1 ~ /^[0-9a-f]{64}$/ && $2 == "nvptx-compile" { print $1 }' "$build")
 		[ -n "$got" ] && [ "$(sha256 -q "$MODS/nvptx-compile" 2> /dev/null)" = "$got" ] || return 1
 	fi
+	# a record cut off in its last line (no newline) is refused: the line may be the one that holds the hash of a program
+	[ -z "$(tail -c 1 "$record")" ] || return 1
 	awk -F'\t' '
 	    NR == 1 { if ($1 != "commit" || NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
 	    NR == 2 && $1 == "openmesa" { if (NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
 	    NF != 2 || $1 !~ /^[0-9a-f]{64}$/ || $2 !~ /^[A-Za-z0-9_.-]+$/ || seen[$2]++ { exit 1 }
 	    $2 ~ /^device_/ { programs++ }
 	    END { if (NR < 2 || !programs) exit 1 }' "$record" || return 1
-	while IFS='	' read -r want name; do
+	while IFS='	' read -r want name || [ -n "$want" ]; do
 		[ "$want" = commit ] && continue
 		[ "$want" = openmesa ] && continue
 		[ -f "$MODS/$name" ] || continue
 		got=$(sha256 -q "$MODS/$name" 2> /dev/null) || return 1
 		[ "$got" = "$want" ] || return 1
 	done < "$record"
+	# the record names the files that are staged and no others (guard.sh)
+	guard_device_same_set "$MODS" > /dev/null || return 1
 	return 0
 }
 
@@ -634,6 +638,8 @@ device_cuda_rows()
 		return 1
 	fi
 	cp "$MODS/device-build.tsv" "$OUT/device-build.tsv" || return 1
+	# the manifest the run is about, so that a run that ends early can be recorded with the rows it did not reach
+	cp "$manifest" "$OUT/device-cuda-rows.txt" || return 1
 	[ ! -f "$MODS/compiler-build.tsv" ] || cp "$MODS/compiler-build.tsv" "$OUT/compiler-build.tsv" || return 1
 	: > "$table" || return 1
 	failed=0
@@ -653,7 +659,8 @@ device_cuda_rows()
 				    CUDA_NATIVE_PTX_COMPILER="$MODS/nvptx-compile" CUBLAS_NATIVE_BACKEND=device \
 				    "$MODS/$program" ${extra:+"$extra"} </dev/null ) > "$OUT/$evidence" 2>&1 || result=$?
 				echo "exit $result" >> "$OUT/$evidence"
-				if [ "$result" = 0 ]; then status=pass; fi
+				# 77: the exercise says it is of another generation than this card (device_target.h): skipped, by name, not failed
+				case $result in 0) status=pass ;; 77) status=skipped ;; esac
 			fi
 		fi
 		printf '%s\t%s\t%s\n' "$id" "$status" "$evidence" >> "$table" || return 1

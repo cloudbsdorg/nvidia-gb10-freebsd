@@ -22,12 +22,28 @@ import subprocess
 KIT_ROW = "device-cuda-rows"
 RESULT_PASS = "pass"
 RESULT_EXCLUDED = "excluded"
+# What a table of a run can say of a row: it passed, or failed, or its program left no output, or the run ended while it ran (interrupted),
+# or it was not run (skipped, or not reached because the run ended earlier).  A run is recorded whole, whatever its rows say.
+RESULT_FAIL = "fail"
+RESULT_MISSING = "missing"
+RESULT_TIMEOUT = "timeout"
+RESULT_INTERRUPTED = "interrupted"
+RESULT_SKIPPED = "skipped"
+RESULT_NOT_REACHED = "notreached"
+FAILED_RESULTS = (RESULT_FAIL, RESULT_TIMEOUT, RESULT_MISSING, RESULT_INTERRUPTED)
+KNOWN_RESULTS = (RESULT_PASS, RESULT_SKIPPED, RESULT_NOT_REACHED) + FAILED_RESULTS
+NO_OUTPUT = "-"
 REPORTED = "reported"
+INCOMPLETE = "incomplete"
 COMMIT_SHORT = 8
 RUNS = Path(__file__).with_name("runs")
 # One sentence of a run at the start of an evidence text.
-SENTENCE = re.compile(
-    r"^[A-Za-z0-9 ]+ test boot[0-9 ]*\([^()]*\), kit row " + KIT_ROW + r": [^()]* passed \([^()]*\)\.\s*")
+VERBS = {RESULT_PASS: "passed", RESULT_FAIL: "FAILED", RESULT_TIMEOUT: "timed out", RESULT_MISSING: "left no output", RESULT_INTERRUPTED: "was running when the run ended"}
+SENTENCE_BODY = (r"[A-Za-z0-9 ]+ test boot[0-9 ]*\([^()]*\), kit row " + KIT_ROW + r": [^()]* (?:passed|FAILED|timed out|left no output|"
+                 r"was running when the run ended) \([^()]*\)\.")
+SENTENCE = re.compile(r"^" + SENTENCE_BODY + r"\s*")
+# After a failure on the card that a pass promoted the row on: the pass is named, and that it was taken back.
+TAKEN_BACK = "The pass before it was taken back: a later run failed this row on the same card."
 # The sentence that says the code of a row changed after the run that is named in front of it.
 # (or that the run cannot be compared, because this repository does not hold the commit of the run).
 LATE_SENTENCE = "The code of this row changed after that run (%s): the run does not cover it."
@@ -36,57 +52,105 @@ NO_LINE_SENTENCE = ("This row has no line in device-cuda-rows.txt, so the code t
                     "the run does not cover it.")
 REPORTED_SENTENCE = ("Reported by an old run: its test programs were not committed, so the exact code that ran is not recorded; "
                      "a new run is needed.")
-STALE = re.compile(r"(?:Reported by an old run: its test programs were not committed, so the exact code that ran is not recorded; "
-                   r"a new run is needed\.|The code of this row changed after that run \([^()]*\): the run does not cover it\.|"
-                   r"The commit of that run is not in this repository, so the run cannot be compared with the code of this row\.|"
-                   r"This row has no line in device-cuda-rows\.txt, so the code the run exercised for it cannot be told: "
-                   r"the run does not cover it\.)\s*")
+NO_BUILD_SENTENCE = "That run kept no record of its build, so the code that ran is not known: the run does not cover this row."
+STALE_INNER = (r"(?:Reported by an old run: its test programs were not committed, so the exact code that ran is not recorded; "
+               r"a new run is needed\.|The code of this row changed after that run \([^()]*\): the run does not cover it\.|"
+               r"The commit of that run is not in this repository, so the run cannot be compared with the code of this row\.|"
+               r"This row has no line in device-cuda-rows\.txt, so the code the run exercised for it cannot be told: "
+               r"the run does not cover it\.|That run kept no record of its build, so the code that ran is not known: "
+               r"the run does not cover this row\.)")
+STALE = re.compile(STALE_INNER + r"\s*")
+# What stands in front of the host part of an evidence text: run sentences, the sentence of a pass taken back, the sentences of staleness.
+LEADING = re.compile(r"^(?:" + SENTENCE_BODY + "|" + re.escape(TAKEN_BACK) + "|" + STALE_INNER + r")\s*")
 PENDING = re.compile(r"(?:^|\s)Pending ")
 HOST_ONLY = "Host only: "
 HOST_SIDE = "Host side: "
 
 
+EXIT_LINE = re.compile(r"^exit (\d+)$")
+
+
+def kept_outputs(run_id, rows):
+    """The output of every program a run names, as the kit wrote it, kept in runs/ID/NAME.  A row that passed has its output, and its last
+    line is "exit 0"; a row that failed has its output too (what it printed is what is wanted), and says nothing more about the end;
+    a row with no output (left none, was running when the run ended, skipped, not reached) has no file to keep.  A run whose outputs are
+    not kept names evidence nobody can read (the run of 2026-12-22 is marked reported for that reason, among others); the tool that adds a
+    run (add_run.py) records a missing output as missing."""
+    kept = {}
+    for row_id, (result, output) in rows.items():
+        if output in kept or output == NO_OUTPUT or result not in (RESULT_PASS, RESULT_EXCLUDED, RESULT_FAIL, RESULT_TIMEOUT):
+            continue
+        path = RUNS / run_id / output
+        if not path.is_file() or path.is_symlink():
+            raise SystemExit(f"{run_id}: the output {output} of {row_id} is not kept in runs/{run_id}/")
+        lines = path.read_text(errors="replace").splitlines()
+        found = EXIT_LINE.match(lines[-1]) if lines else None
+        if result in (RESULT_PASS, RESULT_EXCLUDED) and found is None:
+            raise SystemExit(f"{run_id}: the output {output} does not end with the line 'exit N' of the kit")
+        if result in (RESULT_PASS, RESULT_EXCLUDED) and found.group(1) != "0":
+            raise SystemExit(f"{run_id}: {row_id} is a pass and its output {output} ends with '{lines[-1]}'")
+        kept[output] = lines
+    return kept
+
+
+def read_table(run_id):
+    """The table of a run, row id -> (result, output), with the rows its .excluded file takes out of the evidence."""
+    rows = {}
+    for entry in (RUNS / f"{run_id}.tsv").read_text().splitlines():
+        row_id, result, output = entry.split("\t")
+        if row_id in rows:
+            raise SystemExit(f"{run_id}: {row_id} twice")
+        if result not in KNOWN_RESULTS:
+            raise SystemExit(f"{run_id}: {row_id} has the result {result!r}, which is none of {', '.join(KNOWN_RESULTS)}")
+        rows[row_id] = (result, output)
+    excluded = RUNS / f"{run_id}.excluded"
+    for entry in (excluded.read_text().splitlines() if excluded.exists() else []):
+        row_id, _reason = entry.split("\t")
+        if row_id not in rows:
+            raise SystemExit(f"{run_id}: {row_id} is excluded and not in the table")
+        if rows[row_id][0] != RESULT_PASS:
+            raise SystemExit(f"{run_id}: {row_id} is excluded, and the table says {rows[row_id][0]}, not a pass")
+        rows[row_id] = (RESULT_EXCLUDED, rows[row_id][1])
+    return rows
+
+
+def read_build(run_id):
+    """The full commit the programs of a run were built from, from the record the kit wrote (runs/ID.build, device-build.tsv: its first
+    line, written by device/build-guard.sh from a tree with nothing uncommitted), or None: a run without one proves nothing."""
+    build = RUNS / f"{run_id}.build"
+    first = build.read_text().splitlines()[:1] if build.exists() else []
+    found = re.fullmatch(r"commit\t([0-9a-f]{40})", first[0]) if first else None
+    return found.group(1) if found else None
+
+
+def read_flags(field):
+    """The flags of the sixth field of runs.tsv, separated by commas: "reported" (the run reported passes and its test programs were not
+    committed, so the exact code that ran is not recorded: the rows it names are reported by an old run and never proven by it) and
+    "incomplete=ROW" (the run ended before its kit row did, panic or reboot, with ROW the last row it reached).  -> (reported, incomplete)"""
+    flags = field.split(",") if field else []
+    incomplete = next((flag[len(INCOMPLETE) + 1:] for flag in flags if flag.startswith(INCOMPLETE + "=")), None)
+    return REPORTED in flags, incomplete
+
+
 def read_runs():
-    """The runs in the order of runs.tsv: id, date, card, boot environment, kit commit, and an optional sixth field, "reported": the run
-    reported passes and its test programs were not committed, so the exact code that ran is not recorded (the rows it names are
-    reported by an old run and never proven by it).  Then the rows."""
+    """The runs in the order of runs.tsv: id, date, card, boot environment, kit commit, and an optional sixth field of flags (read_flags).
+    Then the rows."""
     runs = []
     last_date = ""
     for line in (RUNS / "runs.tsv").read_text().splitlines():
         fields = line.split("\t")
         run_id, date, card, boot_env, kit = fields[:5]
-        reported = len(fields) > 5 and fields[5] == REPORTED
+        reported, incomplete = read_flags(fields[5] if len(fields) > 5 else "")
         if date < last_date:
             raise SystemExit(f"{run_id}: runs.tsv is in the order of the runs, and {date} comes after {last_date}")
         last_date = date
-        rows = {}
-        for entry in (RUNS / f"{run_id}.tsv").read_text().splitlines():
-            row_id, result, output = entry.split("\t")
-            if row_id in rows:
-                raise SystemExit(f"{run_id}: {row_id} twice")
-            rows[row_id] = (result, output)
-        excluded = RUNS / f"{run_id}.excluded"
-        for entry in (excluded.read_text().splitlines() if excluded.exists() else []):
-            row_id, _reason = entry.split("\t")
-            if row_id not in rows:
-                raise SystemExit(f"{run_id}: {row_id} is excluded and not in the table")
-            if rows[row_id][0] != RESULT_PASS:
-                raise SystemExit(f"{run_id}: {row_id} is excluded, and the table says {rows[row_id][0]}, not a pass")
-            rows[row_id] = (RESULT_EXCLUDED, rows[row_id][1])
+        rows = read_table(run_id)
         log = RUNS / f"{run_id}.log"
         if not log.exists():
             raise SystemExit(f"{run_id}: a run without its log {log.name}")
-        # the record of the build the run wrote (device-build.tsv of the kit, kept as runs/ID.build): its first line names the full commit
-        # of the tree the programs were built from, with nothing uncommitted (device/build-guard.sh); a run without one proves nothing
-        build = RUNS / f"{run_id}.build"
-        build_commit = None
-        if build.exists():
-            first = build.read_text().splitlines()[:1]
-            found = re.fullmatch(r"commit\t([0-9a-f]{40})", first[0]) if first else None
-            build_commit = found.group(1) if found else None
         runs.append({"id": run_id, "date": date, "card": card, "boot": boot_env, "kit": kit, "reported": reported,
-                     "build_commit": build_commit, "rows": rows,
-                     "log": log.read_text().splitlines()})
+                     "incomplete": incomplete, "build_commit": read_build(run_id), "rows": rows,
+                     "outputs": {} if reported else kept_outputs(run_id, rows), "log": log.read_text().splitlines()})
     return runs
 
 
@@ -97,61 +161,128 @@ def invocation(output):
 
 
 def sentence(run, row_id):
+    """The sentence of one run about one row: that it passed, or failed, left no output, or was running when the run ended; None for a
+    row the run did not run (skipped, not reached) or excluded."""
     result, output = run["rows"][row_id]
-    if result != RESULT_PASS:
+    if result != RESULT_PASS and result not in FAILED_RESULTS:
         return None
+    shown = output if output != NO_OUTPUT else "no output kept"
     text = (f"{run['card']} test boot ({run['date']}, BE {run['boot']}, kit commit "
-            f"{run['kit'][:COMMIT_SHORT]}), kit row {KIT_ROW}: {invocation(output)} passed ({output}).")
-    return text + (" " + REPORTED_SENTENCE if run.get("reported") else "")
+            f"{run['kit'][:COMMIT_SHORT]}), kit row {KIT_ROW}: {invocation(output)} {VERBS[result]} ({shown}).")
+    return text + (" " + REPORTED_SENTENCE if run.get("reported") and result == RESULT_PASS else "")
+
+
+def row_states(runs):
+    """row id -> what the runs say of it, card by card: the latest event of each card (a pass or a failure), in the order of the runs, with
+    the pass a failure follows on the same card.  A failure on one card takes back the pass of that card only."""
+    states = {}
+    for run in runs:
+        for row_id, (result, _output) in run["rows"].items():
+            if result != RESULT_PASS and result not in FAILED_RESULTS:
+                continue
+            cards = states.setdefault(row_id, {})
+            before = cards.pop(run["card"], None)
+            earlier = before["pass"] if before else None
+            cards[run["card"]] = {"run": run, "result": result, "pass": run if result == RESULT_PASS else earlier}
+    return states
+
+
+def state_text(row_id, cards):
+    """The evidence sentences of a row: for each card its latest event, a failure followed by the pass it took back."""
+    pieces = []
+    for entry in cards.values():
+        pieces.append(sentence(entry["run"], row_id))
+        if entry["result"] != RESULT_PASS and entry["pass"] is not None:
+            pieces += [sentence(entry["pass"], row_id), TAKEN_BACK]
+    return " ".join(pieces)
+
+
+def proof_run(cards):
+    """The latest run that proves the row on a card whose latest word on it is a pass: None when every card ends with a failure."""
+    passing = [entry["run"] for entry in cards.values() if entry["result"] == RESULT_PASS]
+    return passing[-1] if passing else None
 
 
 def latest_sentences(runs):
-    """row id -> the sentence of the latest run that names the row with a pass."""
-    return {row_id: text for row_id, (text, _kit) in latest_runs(runs).items()}
+    """row id -> the evidence sentences of every row some run passed or failed."""
+    return {row_id: state_text(row_id, cards) for row_id, cards in row_states(runs).items()}
 
 
-def latest_runs(runs):
-    """row id -> (the sentence, the kit commit) of the latest run that names the row with a pass."""
+def failure_history(runs):
+    """row id -> [(card, the failing run, the pass it took back or None)] for the rows whose latest word on some card is a failure."""
     found = {}
-    for run in runs:
-        for row_id in run["rows"]:
-            text = sentence(run, row_id)
-            if text:
-                found[row_id] = (text, run["kit"])
+    for row_id, cards in row_states(runs).items():
+        history = [(card, entry["run"]["id"], entry["pass"]["id"] if entry["pass"] else None)
+                   for card, entry in cards.items() if entry["result"] != RESULT_PASS]
+        if history:
+            found[row_id] = history
     return found
 
 
 def host_part(evidence):
-    """What an evidence text says besides a run sentence: the host checks, without a claim that a run is still to come."""
-    text = STALE.sub("", SENTENCE.sub("", evidence or ""))
+    """What an evidence text says besides run sentences: the host checks, without a claim that a run is still to come."""
+    text = evidence or ""
+    while LEADING.match(text):
+        text = LEADING.sub("", text, count=1)
     text = PENDING.split(text, maxsplit=1)[0].strip()
     if text.startswith(HOST_ONLY):
         text = HOST_SIDE + text[len(HOST_ONLY):]
     return text
 
 
-def evidence_for(row_evidence, text, stale=None):
-    """The evidence text: the run sentence, then (when the code of the row changed after the run) the sentence that says so, then the
-    host part."""
+NOT_AT_BUILD_SENTENCE = ("The commit that the programs of that run were built from does not hold the line of this row and the build script, "
+                         "so the run does not cover it.")
+
+
+# ---- the state of a row: ONE function decides whether a run proves it -----------------------------------------------------------
+
+# The named states of a row that a run names.  A state is what is decided; the sentence of an evidence text is made from it
+# (STATE_SENTENCES), never the other way round, and the header's list, the promotion, the counts of the README and the report all read
+# the same states (proof_states).  PROVEN is the only state that promotes.
+PROVEN = "proven"
+REPORTED_ONLY = "reported"
+NO_BUILD = "no-build"
+NO_LINE = "no-line"
+UNKNOWN = "unknown-kit"
+CHANGED = "changed"
+NOT_AT_BUILD = "not-at-build"
+FAILED = "failed"
+STATES = (PROVEN, REPORTED_ONLY, NO_BUILD, NO_LINE, UNKNOWN, CHANGED, NOT_AT_BUILD, FAILED)
+# What each state says in an evidence text, after the sentences of the runs (the reported sentence is part of the run's own sentence).
+STATE_SENTENCES = {
+    PROVEN: "", REPORTED_ONLY: "", FAILED: "", NO_BUILD: NO_BUILD_SENTENCE, NO_LINE: NO_LINE_SENTENCE, UNKNOWN: UNCOMPARED_SENTENCE,
+    CHANGED: LATE_SENTENCE, NOT_AT_BUILD: NOT_AT_BUILD_SENTENCE,
+}
+# What each state says in a report, one row at a time.
+STATE_REPORTS = {
+    NO_BUILD: "its run kept no record of its build, so the code that ran is not known",
+    NO_LINE: "it has no line in device-cuda-rows.txt (or there is no manifest), so the code its run exercised cannot be told",
+    UNKNOWN: "the commit of its run is not in this repository, so the run cannot be compared",
+    CHANGED: "the code changed after its run (%s)",
+    NOT_AT_BUILD: "the commit its programs were built from does not hold its line and the build script",
+}
+
+
+def state_sentence(state, detail=None):
+    """The sentence that a state adds to the evidence of a row."""
+    text = STATE_SENTENCES[state]
+    return text % detail if state == CHANGED else text
+
+
+def evidence_for(row_evidence, text, state=PROVEN, detail=None):
+    """The evidence text: the sentences of the runs, then the sentence of the state of the row (when it is not proven for a reason
+    that is not the runs' own), then the host part."""
     host = host_part(row_evidence)
-    if stale == REPORTED_ONLY:
-        pass  # the run sentence already says so (REPORTED_SENTENCE)
-    elif stale == NO_LINE:
-        text += " " + NO_LINE_SENTENCE
-    elif stale == UNKNOWN:
-        text += " " + UNCOMPARED_SENTENCE
-    elif stale:
-        text += " " + LATE_SENTENCE % stale
-    return text + (" " + host if host else "")
+    added = state_sentence(state, detail)
+    return text + (" " + added if added else "") + (" " + host if host else "")
 
 
 # ---- what a run covers ---------------------------------------------------------------------------------------------------------
 
 # The files of the device directory that are not code of a row: the tables of the runs and the scripts that read them.
 NOT_CODE = ("runs/", "record_run.py", "device_runs.py", "device-cuda-rows.txt")
-UNKNOWN = "unknown commit"
-NO_LINE = "no manifest line"
-REPORTED_ONLY = "reported only"
+
+
 
 
 def vcs(tree, *args):
@@ -209,14 +340,6 @@ def row_changes(tree, device_dir, row_id, manifest):
     return {commit for commit in found if commit}
 
 
-def proving_rows(runs):
-    """The rows whose latest passing run is not marked reported: the only rows a table can leave out of device_unproven_rows."""
-    latest = {}
-    for run in runs:
-        for row_id, (result, _output) in run["rows"].items():
-            if result == RESULT_PASS:
-                latest[row_id] = run
-    return {row_id for row_id, run in latest.items() if not run.get("reported")}
 
 
 def code_committed_at(tree, device_dir, kit, row_line):
@@ -228,21 +351,6 @@ def code_committed_at(tree, device_dir, kit, row_line):
     return bool(manifest) and build == "blob" and row_line in manifest.splitlines()
 
 
-def proof_counts(tree, device_dir, runs):
-    """(reported, proven): the rows that carry the evidence of a run, and those of them that a run of committed code proves.  A row is
-    proven only when the latest run that names it with a pass is not marked reported, kept the record of its build (runs/ID.build, from
-    device-build.tsv: the full commit of a tree with nothing uncommitted), and that commit holds the line of the row in
-    device-cuda-rows.txt and the build script; the rest are reported passes of a run whose code the repository cannot show."""
-    manifest = manifest_lines(device_dir)
-    latest = {}
-    for run in runs:
-        for row_id, (result, _output) in run["rows"].items():
-            if result == RESULT_PASS:
-                latest[row_id] = run
-    proven = sum(1 for row_id, run in latest.items()
-                 if not run.get("reported") and run.get("build_commit") and row_id in manifest
-                 and code_committed_at(tree, device_dir, run["build_commit"], manifest[row_id]))
-    return len(latest), proven
 
 
 def change_after_run(tree, changes, run_kit):
@@ -254,3 +362,76 @@ def change_after_run(tree, changes, run_kit):
         if subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", commit, run_kit]).returncode:
             return commit[:COMMIT_SHORT]
     return None
+
+
+def classify(tree, device_dir, manifest, row_id, run):
+    """(state, detail) of a row whose latest word on some card is the pass of this run.  PROVEN needs all of: the run is not marked
+    reported; it kept the record of its build; the row has a line in the manifest; the repository knows the kit commit and that commit
+    holds the last change of the code the row names; and the commit the programs were built from holds the row's line and the build
+    script.  Anything else is the first of the states that fits, in this order."""
+    if run.get("reported"):
+        return REPORTED_ONLY, None
+    if not run.get("build_commit"):
+        return NO_BUILD, None
+    if row_id not in manifest:
+        return NO_LINE, None
+    late = change_after_run(tree, row_changes(tree, device_dir, row_id, manifest), run["kit"])
+    if late == UNKNOWN:
+        return UNKNOWN, None
+    if late:
+        return CHANGED, late
+    if not code_committed_at(tree, device_dir, run["build_commit"], manifest[row_id]):
+        return NOT_AT_BUILD, None
+    return PROVEN, None
+
+
+def proof_states(tree, device_dir, runs):
+    """row id -> (state, detail) for every row some run passed or failed: the one decision that coverage_test.py (the header's list),
+    record_run.py (the promotion), the counts of the README and the report all read."""
+    manifest = manifest_lines(device_dir)
+    found = {}
+    for row_id, cards in row_states(runs).items():
+        run = proof_run(cards)
+        found[row_id] = (FAILED, None) if run is None else classify(tree, device_dir, manifest, row_id, run)
+    return found
+
+
+def count_states(states):
+    """state -> number of rows, for every state (zero too)."""
+    counts = dict.fromkeys(STATES, 0)
+    for state, _detail in states.values():
+        counts[state] += 1
+    return counts
+
+
+def counts_line(counts):
+    """The one line that says how many rows are in each state: coverage_test.py prints it and the README holds it, so that a number in
+    the README is the number of the checker."""
+    return ("Rows that a run names, by state: proven by a run of committed code %d; reported by an old run %d; run without a record of its "
+            "build %d; with no line in the manifest %d; run at a commit this repository does not know %d; changed after their run %d; "
+            "built from a commit that lacks them %d; failed %d."
+            % (counts[PROVEN], counts[REPORTED_ONLY], counts[NO_BUILD], counts[NO_LINE], counts[UNKNOWN], counts[CHANGED],
+               counts[NOT_AT_BUILD], counts[FAILED]))
+
+
+def unproven_rows(statuses, states):
+    """The rows the header's device_unproven_rows must list: every covered-untested row that no run proves.  statuses is row id -> status.
+    The one rule that coverage_test.py checks and record_run.py writes."""
+    return {row_id for row_id, status in statuses.items() if status == "covered-untested" and states.get(row_id, (None,))[0] != PROVEN}
+
+
+def header_problem(statuses, listed, states):
+    """What is wrong with the header's list, or None: a row on it that is not covered-untested or that a run proves, or a row that
+    should be on it and is not."""
+    wanted = unproven_rows(statuses, states)
+    extra = sorted(set(listed) - wanted)
+    if extra:
+        return f"{extra} listed in device_unproven_rows, and not covered-untested rows that no run proves (run record_run.py)"
+    lacking = sorted(wanted - set(listed))
+    return f"device_unproven_rows lacks {lacking}" if lacking else None
+
+
+def readme_problem(text, counts):
+    """What is wrong with the README, or None: it must hold the line of the counts of the states."""
+    line = counts_line(counts)
+    return None if line in text else f"README.md does not hold the counts of the checker: {line}"

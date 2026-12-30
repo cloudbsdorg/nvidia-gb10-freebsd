@@ -160,7 +160,7 @@ ptx-0072 device_math sysflag
 ptx-0076 device_math sysflag
 ptx-0137 device_math mma_bf16
 ptx-0144 device_math mma_fp8
-gb20x_blocks_per_sm-0001 device_occupancy_blocks
+arch_matrix-0290 device_occupancy_blocks
 arch_matrix-0035 device_ptx
 arch_matrix-0053 device_ptx
 arch_matrix-0125 device_math mma_bf16k8

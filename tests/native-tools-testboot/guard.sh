@@ -1243,6 +1243,27 @@ guard_compiler_record()
 	echo "pass the compiler is the build of the commit of the pin, openmesa $commit"
 }
 
+# guard_device_staged_set DIR LIST: the names of the staged files that the record of the build must name: the device programs, the manifest and
+# the libraries the programs link
+guard_device_staged_set()
+{
+	(cd "$1" && { ls | grep -E '^(device_[a-z0-9_]+|device-cuda-rows[.]txt)$'; for _f in libcuda.so.1 libcudart.so.13 libcublas.so.13 libcublasLt.so.13 libnvrm.so.1 nvptx-compile; do [ -f "$_f" ] && echo "$_f"; done; true; } | sort | tr '\n' ' ')
+}
+
+# guard_device_same_set DIR: the record names exactly the files that are staged: none staged and not named (an extra file goes unseen otherwise),
+# none named and not staged (a missing file is skipped otherwise); prints the difference and returns 1 when it is not so
+guard_device_same_set()
+{
+	local staged named name extra="" absent=""
+	staged=$(guard_device_staged_set "$1")
+	named=$(awk -F'	' 'NR > 1 && $1 != "openmesa" { print $2 }' "$1/device-build.tsv" | sort | tr '\n' ' ')
+	for name in $staged; do case " $named " in *" $name "*) ;; *) extra="$extra $name" ;; esac; done
+	for name in $named; do case " $staged " in *" $name "*) ;; *) absent="$absent $name" ;; esac; done
+	[ -z "$extra$absent" ] && return 0
+	echo "${extra:+staged and not named in the record:$extra}${extra:+${absent:+; }}${absent:+named in the record and not staged:$absent}"
+	return 1
+}
+
 # guard_device_build DIR [PIN]: the record of the build of the device programs (device-build.tsv, written by device/build-guard.sh from a
 # tree with nothing uncommitted): the first line "commit<TAB>" and the full commit (40 hex digits), then "SHA256<TAB>NAME" lines, at least
 # one for a device program, and every named file that is staged must have the recorded hash.  A run on a card is evidence only for
@@ -1264,6 +1285,10 @@ guard_device_build()
 			return 1
 		fi
 	fi
+	if [ -n "$(tail -c 1 "$record")" ]; then
+		echo "fail device-build.tsv is cut off: its last line has no newline"
+		return 1
+	fi
 	if ! awk -F'\t' '
 	    NR == 1 { if ($1 != "commit" || NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
 	    NR == 2 && $1 == "openmesa" { if (NF != 2 || $2 !~ /^[0-9a-f]{40}$/) exit 1; next }
@@ -1274,7 +1299,7 @@ guard_device_build()
 		echo "fail invalid device-build.tsv (the first line is the full commit, then a hash and a name for each program)"
 		return 1
 	fi
-	while IFS="	" read -r want name; do
+	while IFS="	" read -r want name || [ -n "$want" ]; do
 		[ "$want" = commit ] && continue
 		[ "$want" = openmesa ] && continue
 		[ -f "$directory/$name" ] || continue
@@ -1284,6 +1309,7 @@ guard_device_build()
 			return 1
 		fi
 	done < "$record"
+	line=$(guard_device_same_set "$directory") || { echo "fail device-build.tsv and the staged files are not the same set ($line)"; return 1; }
 	echo "pass device-build.tsv ties the staged device programs to commit $(sed -n 's/^commit	//p' "$record")"
 }
 

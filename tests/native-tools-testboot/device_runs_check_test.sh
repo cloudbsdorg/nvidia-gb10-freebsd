@@ -36,41 +36,61 @@ fresh() {
 }
 check() { python3 "$work/t/tests/native-tools-testboot/device/coverage_test.py" >"$work/out" 2>&1; }
 
+# refuses PATTERN WHAT: the checker must refuse the copy, and for the reason PATTERN names: a control that is refused for another reason
+# than the one in its name proves nothing about it
+refuses() {
+	if check; then
+		bad "$2: accepted"
+	elif grep -q -- "$1" "$work/out"; then
+		ok "$2"
+	else
+		bad "$2: refused for another reason: $(tail -1 "$work/out" | cut -c1-140)"
+	fi
+}
+
 fresh
 if check; then ok "the checker passes on the copy of the tree"; else bad "the checker fails on the copy: $(tail -1 "$work/out")"; fi
 
 fresh
 sed '$d' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
-if check; then bad "a log without its last line is accepted"; else ok "a log without its last line is refused"; fi
+refuses 'the log does not end with' "a log without its last line is refused"
 
 fresh
 sed '$s/of [0-9]*/of 1/' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
-if check; then bad "a log that counts another number of rows is accepted"; else ok "a log that counts another number of rows is refused"; fi
+refuses 'the log does not end with' "a log that counts another number of rows is refused"
 
 fresh
 sed '1s/ for .*/ for no_such-0001/' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
-if check; then bad "a log that runs a row the table does not have is accepted"; else ok "a log that runs a row the table does not have is refused"; fi
+refuses 'the table says None' "a log that runs a row the table does not have is refused"
 
 fresh
 sed '1s/^running [^ ]* /running device_other /' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
-if check; then bad "a log that runs another program than the table names is accepted"; else ok "a log that runs another program than the table names is refused"; fi
+refuses 'the log runs device_other' "a log that runs another program than the table names is refused"
 
 fresh
 rm "$runs/$run.log"
-if check; then bad "a run without its log is accepted"; else ok "a run without its log is refused"; fi
+refuses 'a run without its log' "a run without its log is refused"
 
-# the two numbers: passes reported by an old run, and passes proven by a run of committed code, printed apart
+# the counts of the states are one line, and the README holds the same line
 fresh
 check
-if grep -q 'reported by an old run: [0-9]* rows; proven by a run of committed code: [0-9]* rows' "$work/out"; then
-	ok "the checker prints the passes reported by an old run and those proven by a run of committed code, apart"
+if grep -q '^Rows that a run names, by state: proven by a run of committed code [0-9]*; reported by an old run [0-9]*;' "$work/out"; then
+	ok "the checker prints the counts of the states apart: proven, reported, never built, and the rest"
 else
-	bad "the checker does not print the two numbers apart: $(head -1 "$work/out")"
+	bad "the checker does not print the counts of the states apart: $(head -1 "$work/out")"
 fi
+fresh
+cp "$repo/README.md" "$work/t/README.md"
+if check; then ok "the checker passes with the README of the tree"; else bad "the checker fails with the README of the tree: $(tail -1 "$work/out" | cut -c1-140)"; fi
+sed 's/reported by an old run [0-9]*;/reported by an old run 1;/' "$work/t/README.md" > "$work/readme" && cp "$work/readme" "$work/t/README.md"
+refuses 'README.md does not hold the counts' "a README with another number than the checker's is refused"
 # a run marked reported has a sentence that says so: unmarking the run makes the evidence of its rows wrong
 fresh
 sed 's/\treported$//' "$runs/runs.tsv" >"$work/runs.tsv" && cp "$work/runs.tsv" "$runs/runs.tsv"
-if check; then bad "a run that is not marked reported is accepted with evidence that says it was reported"; else ok "evidence that says a run was reported is refused when the run is not marked reported"; fi
+# the outputs of the run are kept (a run that is not reported has them), so that the evidence is the only thing that is wrong
+mkdir -p "$runs/$run"
+cut -f3 "$runs/$run.tsv" | sort -u | while read -r output; do printf 'it ran\nexit 0\n' > "$runs/$run/$output"; done
+refuses 'expected device evidence' "evidence that says a run was reported is refused when the run is not marked reported"
 
 # a pass for a row the inventory marks missing
 fresh
@@ -84,14 +104,14 @@ for row in rows:
         row["status"] = "missing"
 open(path, "w").write("".join(json.dumps(row) + "\n" for row in rows))
 EOF
-if check; then bad "a pass for a row the inventory marks missing is accepted"; else ok "a pass for a row the inventory marks missing is refused"; fi
+refuses 'marks missing' "a pass for a row the inventory marks missing is refused"
 
 # an output of the table that the log never ran (device_math sign, the only line of its output)
 fresh
 grep -v ' for ptx-0032$' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
-if check; then bad "an output of the table that the log never ran is accepted"; else ok "an output of the table that the log never ran is refused"; fi
+refuses 'log never ran' "an output of the table that the log never ran is refused"
 
-# the header lists a row that carries the evidence of a run as unproven
+# the header lists a row that is covered-tested (the rows a run proves are covered in proof_agreement_test.py)
 fresh
 python3 - "$work/t/docs/coverage/native-cuda.jsonl" "$runs/$run.tsv" <<'EOF'
 import json, sys
@@ -101,13 +121,13 @@ rows = [json.loads(line) for line in open(path)]
 rows[0]["device_unproven_rows"].append(row_id)
 open(path, "w").write("".join(json.dumps(row) + "\n" for row in rows))
 EOF
-if check; then bad "a header that lists a proven row as unproven is accepted"; else ok "a header that lists a proven row as unproven is refused"; fi
+refuses 'listed in device_unproven_rows' "a header that lists a row that is not covered-untested is refused"
 
 # an exclusion cannot hide a result that is not a pass
 fresh
 sed 's/^ptx-0032\tpass\t/ptx-0032\tfail\t/' "$runs/$run.tsv" >"$work/tsv" && cp "$work/tsv" "$runs/$run.tsv"
 printf 'ptx-0032\tno reason\n' >>"$runs/$run.excluded"
-if check; then bad "an exclusion over a failed result is accepted"; else ok "an exclusion over a failed result is refused"; fi
+refuses 'excluded, and the table says' "an exclusion over a failed result is refused"
 
 # the header leaves out a covered-untested row that no run proves
 fresh
@@ -118,14 +138,14 @@ rows = [json.loads(line) for line in open(path)]
 rows[0]["device_unproven_rows"].remove("runtime_api-0043")
 open(path, "w").write("".join(json.dumps(row) + "\n" for row in rows))
 EOF
-if check; then bad "a header that leaves out an unproven row is accepted"; else ok "a header that leaves out an unproven row is refused"; fi
+refuses 'device_unproven_rows lacks' "a header that leaves out an unproven row is refused"
 
 # runs.tsv out of the order of the runs
 fresh
 printf '%s\n' "20261201-old	2026-12-01	GB10	nvidia-native-tools-test-20261201-1	0000000000000000000000000000000000000000" >>"$runs/runs.tsv"
 cp "$runs/$run.tsv" "$runs/20261201-old.tsv"
 cp "$runs/$run.log" "$runs/20261201-old.log"
-if check; then bad "a run listed after a later one is accepted"; else ok "a run listed after a later one is refused"; fi
+refuses 'comes after' "a run listed after a later one is refused"
 
 # the pending text of an old evidence goes whatever its place
 fresh
@@ -154,12 +174,34 @@ else
 	bad "build_guard_test.sh failed: $(grep -m1 FAIL "$work/build-guard.out")"
 fi
 
+# one decision, four readers: record_run.py, the header check, the README and the report agree on the state of each row
+if python3 "$here/device/proof_agreement_test.py" > "$work/proof-agreement.out" 2>&1; then
+	ok "the promotion, the header check, the counts of the README and the report read one state of each row (device/proof_agreement_test.py)"
+else
+	bad "device/proof_agreement_test.py failed: $(grep -m1 'FAIL' "$work/proof-agreement.out")"
+fi
+
 # the verdict of trap_reference.cu, the program that is to settle the error code of trap and brkpt under NVIDIA's CUDA
 if cc -std=gnu11 -Wall -Wextra -Werror -I"$here/device" "$here/device/trap_reference_test.c" -o "$work/trap_reference_test" 2>"$work/trap-reference.log" &&
     "$work/trap_reference_test" >"$work/trap-reference.out" 2>&1; then
 	ok "trap_reference.cu judges a refused launch, a control that completes and a trap that fires as it should (device/trap_reference_test.c)"
 else
 	bad "device/trap_reference_test.c: $(grep -m1 'FAIL\|error' "$work/trap-reference.out" "$work/trap-reference.log")"
+fi
+
+# failures: a failed row takes back the pass of an older run on the same card, another card's failure takes nothing back, and a run that
+# ended early is read whole (device/record_run_failures_test.py)
+if python3 "$here/device/record_run_failures_test.py" > "$work/record-run-failures.out" 2>&1; then
+	ok "record_run.py records failures and an early end, and a failure takes back the pass of the same card only (device/record_run_failures_test.py)"
+else
+	bad "device/record_run_failures_test.py failed: $(grep -m1 'FAIL' "$work/record-run-failures.out")"
+fi
+
+# a run is recorded whole, with one record for each row and every output kept; a run whose outputs are not kept is refused (device/add_run.py)
+if python3 "$here/device/add_run_test.py" > "$work/add-run.out" 2>&1; then
+	ok "add_run.py adds a run with a record for each row and its outputs kept, and a run without its outputs is refused (device/add_run_test.py)"
+else
+	bad "device/add_run_test.py failed: $(grep -m1 'FAIL\|Error' "$work/add-run.out")"
 fi
 
 # the failure paths of the coherence exercises: one check of this suite; every sanitizer unavailable is a skip, not a pass

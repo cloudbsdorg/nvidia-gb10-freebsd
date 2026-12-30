@@ -6,10 +6,11 @@
 # (device/device_math_scalar.c), no card: the program builds, its references
 # agree with the numbers worked out by hand from the PTX manual
 # (scalar_selftest), and the PTX of every exercise of the manifest is taken by
-# the native ptxas.  The exercises themselves run only on a card, in the kit
-# row device-cuda-rows.
+# the ptxas of the SDK (a raw ptxas compile for sm_120: it does not go through
+# nvptx-compile, and nothing here needs it).  The exercises themselves run only
+# on a card, in the kit row device-cuda-rows.
 #   PAYLOAD                   a directory with libcuda.so.1 (the staged libraries)
-#   CUDA_NATIVE_PTX_COMPILER  nvptx-compile; PTXAS the ptxas of the SDK
+#   PTXAS                     the ptxas of the SDK
 #   TMPDIR                    scratch directory
 # Exit 0 all hold, 1 a check failed, 2 the setup is incomplete (never a skip).
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
@@ -17,7 +18,6 @@ LC_ALL=C
 export PATH LC_ALL
 die() { echo "error: $*" >&2; exit 2; }
 : "${TMPDIR:?set TMPDIR}" "${PAYLOAD:?set PAYLOAD}" "${PTXAS:?set PTXAS}"
-[ -n "${CUDA_NATIVE_PTX_COMPILER:-}" ] || die "set CUDA_NATIVE_PTX_COMPILER"
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/../.." && pwd)
 W=$(mktemp -d "$TMPDIR/device-scalar.XXXXXXXX") || exit 2
@@ -43,7 +43,7 @@ for name in $(cat "$W/names"); do
 	grep -qx "$name" "$W/listed" || bad "$name is in the manifest and not in the program"
 	"$W/device_math" "$name" --ptx >"$W/$name.ptx" || { bad "$name: no PTX"; continue; }
 	if "$PTXAS" --gpu-name sm_120 -o "$W/$name.cubin" "$W/$name.ptx" >"$W/$name.log" 2>&1; then
-		ok "$name: the compiler takes the program"
+		ok "$name: the SDK ptxas takes the program (raw ptxas, sm_120)"
 	else
 		bad "$name: $(tr '\n' ' ' <"$W/$name.log")"
 	fi
