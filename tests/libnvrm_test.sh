@@ -766,8 +766,10 @@ mutant unavail-reason nvrm_query.c 's/f->reason = reason;/f->reason = 0;/' core_
 mutant issetugid nvrm.c 's/if (!tainted)/if (1)/' core_test
 mutant json-available nvrm_json.c 's/"available\\":true,\\"value\\":%ju/"available\\":false,\\"value\\":%ju/' core_test
 mutant chip-order nvrm_chip.c 's/chips\[nchips++\] = extras\[i - 1\];/chips[nchips++] = extras[nextras - i];/' chip_test
-mutant chip-required nvrm_chip.c 's/NVRM_RM_CLS_COMPUTE, NVRM_RM_CLS_COPY }/NVRM_RM_CLS_COMPUTE }/' chip_test
-mutant chip-usermode nvrm_chip.c 's/: f->cls_usermode;/: 0;/' chip_test
+mutant chip-required nvrm_chip.c 's/{ NVRM_RM_CLS_COPY, "copy" },//' chip_test
+mutant chip-compute nvrm_chip.c 's/{ NVRM_RM_CLS_COMPUTE, "compute" },//' chip_test
+mutant chip-gpfifo nvrm_chip.c 's/{ NVRM_RM_CLS_GPFIFO, "GPFIFO" },//' chip_test
+mutant chip-usermode nvrm_chip.c 's/{ SLOT_USERMODE, "usermode" },//' chip_test
 mutant chip-empty-group nvrm_chip.c 's/if (a->count == 0 || a->architecture != architecture)/if (a->architecture != architecture)/' chip_test
 mutant chip-rows-overflow nvrm_chip.c 's/chip->nfamilies > NVRM_CHIP_FAMILIES_MAX - nfamily_rows/nfamily_rows + chip->nfamilies > NVRM_CHIP_FAMILIES_MAX/' chip_test
 mutant chip-same-arch nvrm_chip.c 's/if (arch == chip_architecture(chips\[i\]))/if (0)/' chip_test

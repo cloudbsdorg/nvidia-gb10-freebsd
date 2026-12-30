@@ -305,11 +305,20 @@ nvrm_chip_find(uint64_t architecture, uint64_t implementation)
 	return (nvrm_family_match(rows, n, architecture, implementation));
 }
 
-/* The classes a row requires of a device, in the order they are checked:
- * those the channel cannot be made without.  The other slots are bound when
- * the device lists them. */
-static const unsigned required_slots[] = { NVRM_RM_CLS_GPFIFO,
-    NVRM_RM_CLS_COMPUTE, NVRM_RM_CLS_COPY };
+/* The classes a row requires of a device, in the order they are checked, each
+ * with its name for the message: those the channel cannot be made without.
+ * The usermode class is the slot after the last of the channel's.  The other
+ * slots are bound when the device lists them. */
+#define SLOT_USERMODE	NVRM_RM_CLS__COUNT
+static const struct {
+	unsigned	slot;
+	const char	*label;
+} required_slots[] = {
+	{ NVRM_RM_CLS_GPFIFO, "GPFIFO" },
+	{ NVRM_RM_CLS_COMPUTE, "compute" },
+	{ NVRM_RM_CLS_COPY, "copy" },
+	{ SLOT_USERMODE, "usermode" },
+};
 
 static uint32_t
 row_slot(const nvrm_family *row, unsigned slot)
@@ -327,6 +336,8 @@ row_slot(const nvrm_family *row, unsigned slot)
 		return (row->cls_copy);
 	case NVRM_RM_CLS_GPFIFO:
 		return (row->cls_gpfifo);
+	case SLOT_USERMODE:
+		return (row->cls_usermode);
 	default:
 		return (0);
 	}
@@ -358,7 +369,7 @@ nvrm_chip_resolve(uint64_t architecture, uint64_t implementation,
     char *err, size_t errlen)
 {
 	const nvrm_family *f = nvrm_chip_find(architecture, implementation);
-	unsigned slot;
+	unsigned i;
 	uint32_t cls;
 
 	if (f == NULL) {
@@ -369,9 +380,8 @@ nvrm_chip_resolve(uint64_t architecture, uint64_t implementation,
 	}
 	/* a class the row requires and does not have is as much a refusal as
 	 * one the device does not list: nothing is bound with class 0 */
-	for (slot = 0; slot < nitems(required_slots) + 1; slot++) {
-		cls = slot < nitems(required_slots) ?
-		    row_slot(f, required_slots[slot]) : f->cls_usermode;
+	for (i = 0; i < nitems(required_slots); i++) {
+		cls = row_slot(f, required_slots[i].slot);
 		if (cls == 0)
 			goto none;
 		if (!class_in(classes, nclasses, cls))
@@ -380,15 +390,15 @@ nvrm_chip_resolve(uint64_t architecture, uint64_t implementation,
 	*row = *f;
 	return (NVRM_OK);
 none:
-	snprintf(err, errlen, "the %s row of chip %s names no class for a "
-	    "slot a channel cannot be made without (architecture 0x%jx)",
-	    f->name, f->chip->dir, (uintmax_t)architecture);
+	snprintf(err, errlen, "the %s row of chip %s names no %s class, which "
+	    "a channel cannot be made without (architecture 0x%jx)", f->name,
+	    f->chip->dir, required_slots[i].label, (uintmax_t)architecture);
 	return (NVRM_E_NOTSUP);
 missing:
-	snprintf(err, errlen, "the device does not list class 0x%04x, which "
-	    "the %s row of chip %s requires (architecture 0x%jx, "
-	    "implementation 0x%jx)", cls, f->name, f->chip->dir,
-	    (uintmax_t)architecture, (uintmax_t)implementation);
+	snprintf(err, errlen, "the device does not list class 0x%04x, the %s "
+	    "class which the %s row of chip %s requires (architecture 0x%jx, "
+	    "implementation 0x%jx)", cls, required_slots[i].label, f->name,
+	    f->chip->dir, (uintmax_t)architecture, (uintmax_t)implementation);
 	return (NVRM_E_NOTSUP);
 }
 

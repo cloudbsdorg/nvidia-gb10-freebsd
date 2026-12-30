@@ -272,6 +272,56 @@ test_row_without_a_required_class(void)
 	nvrm_chip_unregister_all();
 }
 
+/* Each class a row requires, GPFIFO, compute, copy and usermode: a device that
+ * does not list it is refused naming the class and its kind, and a row that
+ * does not name it is refused naming its kind. */
+static void
+test_each_required_slot(void)
+{
+	static const char *const labels[] = { "GPFIFO", "compute", "copy",
+	    "usermode" };
+	static const nvrm_compute_row cap = { .architecture = 0xf50,
+	    .implementation = UINT64_MAX, .major = 1 };
+	const uint32_t all[] = { 0x10, 0x20, 0x30, 0x40 };
+	nvrm_family fam;
+	nvrm_chip chip = { .dir = "slots", .families = &fam, .nfamilies = 1,
+	    .compute = &cap, .ncompute = 1 };
+	uint32_t list[4];
+	nvrm_family row;
+	unsigned i, k, n;
+	char err[200], want[32];
+
+	for (i = 0; i < 4; i++) {
+		/* the device lacks class i */
+		fam = (nvrm_family){ .name = "SLOTS", .cls_gpfifo = 0x10,
+		    .cls_compute = 0x20, .cls_copy = 0x30,
+		    .cls_usermode = 0x40 };
+		for (k = 0, n = 0; k < 4; k++)
+			if (k != i)
+				list[n++] = all[k];
+		nvrm_chip_unregister_all();
+		CHECK_EQ(nvrm_chip_register(&chip), 0);
+		CHECK_EQ(nvrm_chip_resolve(0xf50, 0, list, 3, &row, err,
+		    sizeof(err)), NVRM_E_NOTSUP);
+		snprintf(want, sizeof(want), "class 0x%04x, the %s", all[i],
+		    labels[i]);
+		CHECK(strstr(err, want) != NULL);
+		/* the row does not name class i */
+		fam = (nvrm_family){ .name = "SLOTS",
+		    .cls_gpfifo = i == 0 ? 0 : 0x10,
+		    .cls_compute = i == 1 ? 0 : 0x20,
+		    .cls_copy = i == 2 ? 0 : 0x30,
+		    .cls_usermode = i == 3 ? 0 : 0x40 };
+		nvrm_chip_unregister_all();
+		CHECK_EQ(nvrm_chip_register(&chip), 0);
+		CHECK_EQ(nvrm_chip_resolve(0xf50, 0, all, 4, &row, err,
+		    sizeof(err)), NVRM_E_NOTSUP);
+		snprintf(want, sizeof(want), "names no %s class", labels[i]);
+		CHECK(strstr(err, want) != NULL);
+	}
+	nvrm_chip_unregister_all();
+}
+
 /* A chip whose rows leave a choice, or that repeats the architecture of one
  * registered, is refused whatever the order; architecture zero is no
  * architecture. */
@@ -535,6 +585,7 @@ main(void)
 	test_registered();
 	test_refused();
 	test_row_without_a_required_class();
+	test_each_required_slot();
 	test_ambiguity_refused();
 	test_order_and_shadow();
 	test_unregister();
