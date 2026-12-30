@@ -450,7 +450,8 @@ for _f in $OPTIONAL; do
 		continue
 	fi
 	if [ "$_f" = compiler-build.tsv ]; then
-		echo "native $_f: the record of the compiler's build, checked by its hash and with nvptx-compile (guard_compiler_record)"
+		_l=$(guard_compiler_record "$STAGE" "$KITDIR/compiler-pin.tsv") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+		echo "native $_f: ${_l#* }"
 		continue
 	fi
 	if [ "$_f" = device-build.tsv ]; then
@@ -822,6 +823,8 @@ KROOT=$MNT/usr/local/share/nvidia-native-tools-test
 run install -d $ROOTOWN -m 0755 "$KROOT" "$KROOT/repo" "$KROOT/static-rows" "$MNT/usr/local/sbin" "$MNT/usr/local/etc/rc.d" "$MNT/etc/rc.conf.d" "$MNT/var/db"
 tar -xf "$SCRATCH/kit.tar" -C "$KROOT/repo" || { echo "make-be.sh: the kit does not unpack into the clone" >&2; exit 1; }
 for _f in boot-safety.sh guard.sh summarize.py gpu-detect.sh native-tools-summary.schema.json; do run install $ROOTOWN -m 0444 "$A/$_f" "$KROOT/$_f"; done
+# the pin of the compiler: the kit row compares the staged compiler with it (and with what the binary says), never with a file of the stage
+[ ! -f "$A/compiler-pin.tsv" ] || run install $ROOTOWN -m 0444 "$A/compiler-pin.tsv" "$KROOT/compiler-pin.tsv"
 run install $ROOTOWN -m 0444 "$SHAFILE" "$KROOT/SHA256.txt"
 for _r in "$SR"/*; do install $ROOTOWN -m 0444 "$_r" "$KROOT/static-rows/"; done
 [ -z "$ROOTOWN" ] || chown -R root:wheel "$KROOT"

@@ -1211,7 +1211,7 @@ guard_device_manifest()
 # (compiler-pin.tsv: the line "openmesa<TAB>40 hex digits").  Prints "pass ... COMMIT" or "fail ...".
 guard_compiler_record()
 {
-	local directory pin record commit want got pinned
+	local directory pin record commit want got pinned line
 	directory=$1
 	pin=$2
 	record=$directory/compiler-build.tsv
@@ -1240,7 +1240,42 @@ guard_compiler_record()
 		echo "fail the compiler was built from openmesa $commit, the pin is $pinned"
 		return 1
 	fi
+	line=$(guard_compiler_answer "$directory/nvptx-compile") || { echo "$line"; return 1; }
+	if [ "${line#pass }" != "$pinned clean git" ]; then
+		echo "fail nvptx-compile says it was built from ${line#pass } (commit, changes, source); the pin is $pinned, built from a tree with no changes, from git"
+		return 1
+	fi
 	echo "pass the compiler is the build of the commit of the pin, openmesa $commit"
+}
+
+# guard_compiler_answer BINARY: what the compiler says it was built from (nvptx-compile --version: the lines "commit: <40 hex digits | unknown>",
+# "modified: <yes | no | unknown>" and "source: <git | option | unknown>"; the compiler of the pin gives "<commit> clean git").  Prints
+# "pass COMMIT clean|modified|unknown SOURCE", or "fail ..." when the binary does not answer (a compiler older than the answer has no
+# --version) or answers something else.  Asking the binary is the only way to know what it is: the files beside it say what someone wrote.
+guard_compiler_answer()
+{
+	local out commit changes source
+	out=$("$1" --version < /dev/null 2> /dev/null) || { echo "fail $1 does not answer --version: it is a compiler that does not say which source it was built from"; return 1; }
+	[ "$(printf '%s\n' "$out" | sed -n 1p)" = nvptx-compile ] || { echo "fail the answer of $1 --version is not the one of nvptx-compile"; return 1; }
+	commit=$(printf '%s\n' "$out" | awk '$1 == "commit:" && NF == 2 { print $2 }')
+	changes=$(printf '%s\n' "$out" | awk '$1 == "modified:" && NF == 2 { print $2 }')
+	source=$(printf '%s\n' "$out" | awk '$1 == "source:" && NF == 2 { print $2 }')
+	case $commit in
+	unknown) ;;
+	*[!0-9a-f]* | "") echo "fail the commit in the answer of $1 --version is not 40 hexadecimal digits or unknown"; return 1 ;;
+	*) [ ${#commit} -eq 40 ] || { echo "fail the commit in the answer of $1 --version is not 40 hexadecimal digits or unknown"; return 1; } ;;
+	esac
+	case $changes in
+	no) changes=clean ;;
+	yes) changes=modified ;;
+	unknown) ;;
+	*) echo "fail the answer of $1 --version has no 'modified:' line of yes, no or unknown"; return 1 ;;
+	esac
+	case $source in
+	git | option | unknown) ;;
+	*) echo "fail the answer of $1 --version has no 'source:' line of git, option or unknown"; return 1 ;;
+	esac
+	echo "pass $commit $changes $source"
 }
 
 # guard_device_staged_set DIR LIST: the names of the staged files that the record of the build must name: the device programs, the manifest and

@@ -172,6 +172,7 @@ full=$(vcs rev-parse HEAD)
 # (a stand-in compiler records the sources it was asked for)
 cp "$here/device/build.sh" "$repo/tests/native-tools-testboot/device/build.sh"
 cp "$guard" "$repo/tests/native-tools-testboot/device/build-guard.sh"
+cp "$here/guard.sh" "$repo/tests/native-tools-testboot/guard.sh"
 printf 'row device_driver\n' > "$repo/tests/native-tools-testboot/device/device-cuda-rows.txt"
 for f in device_driver.c device_runtime.c device_startup.c device_sgemm.c device_ptx.c device_math.c device_math_warp.c device_math_scalar.c device_math_coherence.c occupancy_blocks.c device_directives.c; do echo "$f" > "$repo/tests/native-tools-testboot/device/$f"; done
 echo 'x' > "$repo/tests/native-tools-testboot/device/device_occupancy.cc"
@@ -216,10 +217,16 @@ if [ "$rc" -eq 1 ] && [ ! -e "$out" ]; then ok "a payload with no device program
 # the compiler: a staged nvptx-compile needs the record of its build and the commit of the pin
 recorder=$here/device/compiler-record.sh
 pin=$work/compiler-pin.tsv
-pinned=1111111111111111111111111111111111111111
+skipped=0
+if [ -z "${NVPTX_PINNED:-}" ] || [ ! -x "${NVPTX_PINNED:-}" ]; then
+	echo "skip NVPTX_PINNED is not set: the compiler cases need a real nvptx-compile built from a git tree with no changes (the guard asks the binary what it is)"
+	skipped=1
+else
+# the commit the real compiler says it was built from is the pin of these cases; the compiler of another commit is the same binary against another pin
+pinned=$("$NVPTX_PINNED" --version < /dev/null | awk '$1 == "commit:" { print $2 }')
 other=2222222222222222222222222222222222222222
 printf 'openmesa\t%s\n' "$pinned" > "$pin"
-printf '\177ELF compiler\n' > "$work/payload/nvptx-compile"
+cp "$NVPTX_PINNED" "$work/payload/nvptx-compile"
 rm -f "$out" "$work/payload/compiler-build.tsv"
 BUILD_GUARD_PIN=$pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
 rc=$?
@@ -228,16 +235,16 @@ if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'no compiler-build.tsv' "$work/
 else
 	bad "a compiler with no record: status $rc"
 fi
-sh "$recorder" "$work/payload/nvptx-compile" "$other" > /dev/null 2>&1
-BUILD_GUARD_PIN=$pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
+sh "$recorder" "$work/payload/nvptx-compile" "$pinned" > /dev/null 2>&1
+printf 'openmesa\t%s\n' "$other" > "$work/other-pin.tsv"
+BUILD_GUARD_PIN=$work/other-pin.tsv sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
 rc=$?
-if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q "the pin is $pinned" "$work/msg"; then
+if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q "the pin is $other" "$work/msg"; then
 	ok "a compiler built from another commit than the pin is refused"
 else
 	bad "a compiler of another commit: status $rc"
 fi
-sh "$recorder" "$work/payload/nvptx-compile" "$pinned" > /dev/null 2>&1
-printf '\177ELF changed\n' > "$work/payload/nvptx-compile"
+printf 'changed' >> "$work/payload/nvptx-compile"
 BUILD_GUARD_PIN=$pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
 rc=$?
 if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'its hash differs' "$work/msg"; then
@@ -245,7 +252,7 @@ if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'its hash differs' "$work/msg";
 else
 	bad "a compiler with another hash: status $rc"
 fi
-printf '\177ELF compiler\n' > "$work/payload/nvptx-compile"
+cp "$NVPTX_PINNED" "$work/payload/nvptx-compile"
 BUILD_GUARD_PIN=$work/no-such-pin sh "$guard" record "$repo" "$work/payload" "$out" > "$work/msg" 2>&1
 rc=$?
 if [ "$rc" -eq 1 ] && [ ! -e "$out" ] && grep -q 'no pin of the compiler' "$work/msg"; then
@@ -266,5 +273,8 @@ else
 	bad "the compiler of the pin is refused: status $rc"
 fi
 
-echo "build_guard_test: $passed passed, $failed failed"
-[ "$failed" -eq 0 ]
+fi
+
+echo "build_guard_test: $passed passed, $failed failed${skipped:+, $skipped skipped}"
+[ "$failed" -eq 0 ] || exit 1
+[ "$skipped" -eq 0 ] || exit 3

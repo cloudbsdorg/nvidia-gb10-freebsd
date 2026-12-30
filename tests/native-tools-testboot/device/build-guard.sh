@@ -27,6 +27,10 @@
 # Exit 0 done; 1 refused (a dirty tree, a missing file); 2 git does not answer; 64 a wrong use.
 set -u
 
+# what the compiler says it was built from is asked of the binary (guard_compiler_answer)
+_here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$_here/../guard.sh"
+
 # the paths of the repository that the programs are built from, one to a line (a path may hold a space); BUILD_GUARD_PATHS names others
 # (the test of this guard uses it for a path with a space)
 DEVICE_PATHS=${BUILD_GUARD_PATHS:-"tests/native-tools-testboot/device
@@ -106,6 +110,11 @@ compiler_commit() {
 	fi
 	if [ "$_ccommit" != "$_cpinned" ]; then
 		echo "build-guard.sh: the compiler was built from openmesa $_ccommit, the pin is $_cpinned" >&2
+		return 1
+	fi
+	_canswer=$(guard_compiler_answer "$_cpayload/nvptx-compile") || { echo "build-guard.sh: ${_canswer#* }" >&2; return 1; }
+	if [ "${_canswer#pass }" != "$_ccommit clean git" ]; then
+		echo "build-guard.sh: nvptx-compile says it was built from ${_canswer#pass } (commit, changes, source), not from the pin $_ccommit with no changes, from git" >&2
 		return 1
 	fi
 	printf '%s\n' "$_ccommit"

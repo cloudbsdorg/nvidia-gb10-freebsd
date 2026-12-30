@@ -349,7 +349,7 @@ for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe $_opt; do
 		continue
 	fi
 	if [ "$_f" = compiler-build.tsv ]; then
-		ok "compiler-build.tsv: the record of the compiler's build, checked by its hash and with nvptx-compile"
+		_l=$(guard_compiler_record "$MODS" "$KITDIR/compiler-pin.tsv") && ok "compiler-build.tsv: ${_l#* }" || bad "${_l#* }"
 		continue
 	fi
 	if [ "$_f" = device-build.tsv ]; then
@@ -487,6 +487,10 @@ for _p in boot-safety.sh:"$KROOT/boot-safety.sh" nvidia_native_watchdog:"$MNT/et
 	[ -f "$_dst" ] || { bad "$_n is not installed ($_dst)"; continue; }
 	git_ show "$COMMIT:tests/native-tools-testboot/$_n" 2> /dev/null | cmp -s - "$_dst" && ok "$_n is the one of commit $COMMIT" || bad "$_n differs from the one of commit $COMMIT"
 done
+# the pin of the compiler (when the commit has one) is installed with the kit and is the commit's: the kit row compares the staged compiler with it
+if git_ show "$COMMIT:tests/native-tools-testboot/compiler-pin.tsv" > /dev/null 2>&1; then
+	git_ show "$COMMIT:tests/native-tools-testboot/compiler-pin.tsv" 2> /dev/null | cmp -s - "$KROOT/compiler-pin.tsv" && ok "compiler-pin.tsv is the one of commit $COMMIT" || bad "compiler-pin.tsv is not installed with the kit, or differs from the one of commit $COMMIT"
+fi
 pin() { git_ show "$COMMIT:tests/native-tools-testboot/VENDOR" 2> /dev/null | awk -v f="$1" '$1 == "file" && $3 == f { on = 1; next } $1 == "file" { on = 0 } on && $1 == "sha256" { print $3; exit }'; }
 for _p in gpu-detect.sh:"$KROOT/gpu-detect.sh" testboot-return:"$MNT/usr/local/sbin/testboot-return"; do
 	_n=${_p%%:*}; _w=$(pin "$_n")

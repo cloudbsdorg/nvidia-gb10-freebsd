@@ -11,7 +11,7 @@
 #
 # usage: CARD_DIR=<tests/card> NVPTX_COMPILE=<nvptx-compile> LANDCTL=<landctl> [COMPILER_TIP=<40 digits>] \
 #            sh compiler_record_test.sh TMPDIR
-# Without those variables the test prints a skip line and succeeds.
+# Without those variables the test prints a skip line and ends 3 (skipped, not passed).
 set -u
 KIT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 T=$(mktemp -d "${1:?usage: see the head of this file}/crecord.XXXXXXXX") || exit 2
@@ -22,7 +22,7 @@ ok() { echo "ok   $*"; }
 no() { echo "FAIL $*"; fails=$((fails + 1)); }
 for _v in CARD_DIR NVPTX_COMPILE LANDCTL; do
 	eval "_x=\${$_v:-}"
-	[ -n "$_x" ] && [ -e "$_x" ] || { echo "skip $_v is not set or does not exist: the compiler record part did not run"; exit 0; }
+	[ -n "$_x" ] && [ -e "$_x" ] || { echo "skip $_v is not set or does not exist: the compiler record part did not run"; exit 3; }
 done
 TIP=${COMPILER_TIP:-89abcdef0123456789abcdef0123456789abcdef}
 FILES="run.sh card_compare.py card_fmt.py card_fref.py card_gen.py card_prog.py card_progs_float.py card_progs_int.py card_progs_mem.py card_progs_params.py"

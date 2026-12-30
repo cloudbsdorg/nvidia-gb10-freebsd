@@ -172,13 +172,25 @@ for script in make-be.sh check-be.sh; do
     grep -q 'guard_device_manifest ' "$kit/$script"
 done
 echo 'ok stage and clone validate the checked text manifest separately from ELF probes'
-# a staged compiler: the record of its build (compiler-build.tsv) and the pin
-pinned=1111111111111111111111111111111111111111
+# a staged compiler: the record of its build (compiler-build.tsv), the pin, and what the binary says it is.  The compiler is a real one
+# (NVPTX_PINNED: built from a git tree of the pinned commit with no changes): the checks ask the binary, a file that says what someone wrote
+# is no evidence.  Without it these cases are a skip, and the script ends 3.
+skipped=0
+if [ -z "${NVPTX_PINNED:-}" ] || [ ! -x "${NVPTX_PINNED:-}" ]; then
+    echo 'skip NVPTX_PINNED is not set to a real nvptx-compile of the pinned commit: the cases of a staged compiler did not run'
+    skipped=1
+else
+pinned=$("$NVPTX_PINNED" --version < /dev/null | awk '$1 == "commit:" { print $2 }')
 printf 'openmesa\t%s\n' "$pinned" > "$work/compiler-pin.tsv"
-printf '\177ELF compiler\n' > "$MODS/nvptx-compile"
+KIT=$work/kitroot
+mkdir -p "$KIT"
+cp "$work/compiler-pin.tsv" "$KIT/compiler-pin.tsv"
+cp "$NVPTX_PINNED" "$MODS/nvptx-compile"
 chmod +x "$MODS/nvptx-compile"
+# the record of the compiler with the commit it names (by hand: the hash is the binary's, so that the commit is what is judged), and the
+# record of the device programs that names the same commit
 write_compiler_record() { # write_compiler_record COMMIT
-    sh "$kit/device/compiler-record.sh" "$MODS/nvptx-compile" "$1"
+    printf 'openmesa\t%s\n%s\tnvptx-compile\n' "$1" "$(sha256 -q "$MODS/nvptx-compile")" > "$MODS/compiler-build.tsv"
     write_build_record "$FULL_COMMIT"
     { sed -n 1p "$MODS/device-build.tsv"; printf 'openmesa\t%s\n' "$1"; sed -n '2,$p' "$MODS/device-build.tsv"
       printf '%s\tnvptx-compile\n' "$(sha256 -q "$MODS/nvptx-compile")"; } > "$work/rec"
@@ -194,24 +206,46 @@ write_compiler_record "$pinned"
 if guard_device_build "$MODS" "$work/no-pin.tsv" > /dev/null; then echo 'FAIL guard_device_build accepts a compiler when there is no pin'; exit 1; fi
 sed '2d' "$MODS/device-build.tsv" > "$work/rec" && cp "$work/rec" "$MODS/device-build.tsv"
 if guard_device_build "$MODS" "$work/compiler-pin.tsv" > /dev/null; then echo 'FAIL guard_device_build accepts a build record that does not name the compiler commit'; exit 1; fi
-# the row: it runs only with a record that names the compiler and ties it to the binary
+# the row: it runs only with a record that names the compiler, ties it to the binary and to the pin
 printf 'ptx-0043 device_math add\n' > "$MODS/device-cuda-rows.txt"
 write_compiler_record "$pinned"
 rm -f "$OUT/status"
 hash_ok() { return 0; }
 device_cuda_rows
 test -f "$OUT/compiler-build.tsv"
-printf '\177ELF changed\n' > "$MODS/nvptx-compile"
+printf 'changed' >> "$MODS/nvptx-compile"
 rm -f "$OUT/status"
 if device_build_ok; then echo 'FAIL device_build_ok accepts a compiler that is not the recorded binary'; exit 1; fi
+cp "$NVPTX_PINNED" "$MODS/nvptx-compile"
 write_compiler_record "$pinned"
 rm -f "$MODS/compiler-build.tsv"
 if device_build_ok; then echo 'FAIL device_build_ok accepts a compiler with no record of its build'; exit 1; fi
+# both files name the same wrong commit: they agree with each other, and not with the pin
+write_compiler_record 2222222222222222222222222222222222222222
+if device_build_ok; then echo 'FAIL device_build_ok accepts a compiler whose two records agree on a commit that is not the pin'; exit 1; fi
+rm -f "$OUT/status" "$OUT/device_math-add.out"
+device_cuda_rows && { echo 'FAIL the row runs with a compiler whose two records agree on a commit that is not the pin'; exit 1; }
+test ! -e "$OUT/device_math-add.out"
+# the pin of the kit is the one that counts: the kit has none, or another one
+write_compiler_record "$pinned"
+device_build_ok || { echo 'FAIL device_build_ok refuses the compiler of the pin'; exit 1; }
+rm -f "$KIT/compiler-pin.tsv"
+if device_build_ok; then echo 'FAIL device_build_ok accepts a compiler when the kit has no pin'; exit 1; fi
+printf 'openmesa\t%s\n' 2222222222222222222222222222222222222222 > "$KIT/compiler-pin.tsv"
+if device_build_ok; then echo 'FAIL device_build_ok accepts a compiler when the pin of the kit is another commit'; exit 1; fi
+cp "$work/compiler-pin.tsv" "$KIT/compiler-pin.tsv"
+# the branch of make-be.sh and of check-be.sh for compiler-build.tsv asks guard_compiler_record and refuses: it does not only print
 for script in make-be.sh check-be.sh; do
     grep '^OPTIONAL=' "$kit/$script" | grep -q 'compiler-build.tsv'
     grep -q 'compiler-pin.tsv' "$kit/$script"
+    sed -n '/_f" = compiler-build.tsv \]/,/continue/p' "$kit/$script" | grep -q 'guard_compiler_record'
 done
-echo 'ok a staged compiler needs the record of its build and the commit of the pin: stage, clone and row refuse the others'
+sed -n '/_f" = compiler-build.tsv \]/,/continue/p' "$kit/make-be.sh" | grep -q 'exit 1'
+# the control: a branch that only prints is not one that refuses
+printf '\tif [ "$_f" = compiler-build.tsv ]; then\n\t\techo "native $_f: checked"\n\t\tcontinue\n\tfi\n' > "$work/print-only.sh"
+if sed -n '/_f" = compiler-build.tsv \]/,/continue/p' "$work/print-only.sh" | grep -q 'guard_compiler_record'; then echo 'FAIL the check of the branch cannot fail'; exit 1; fi
+echo 'ok a staged compiler needs the record of its build, the pin of the kit and what the binary says it is: stage, clone and row refuse the others'
+fi
 # an exercise that says it is of another generation (it ends with 77, device_target.h) is skipped by name: the table says skipped, nothing fails
 cat > "$MODS/device_gen" <<'PROBE'
 #!/bin/sh
@@ -227,3 +261,4 @@ device_cuda_rows
 grep -q "^ptx-0009	skipped	device_gen.out$" "$OUT/device-cuda-rows.tsv"
 grep -qx 'device-cuda-rows pass' "$OUT/status"
 echo 'ok a program that ends with 77 is a skipped row, not a failed one'
+[ "$skipped" -eq 0 ] || exit 3

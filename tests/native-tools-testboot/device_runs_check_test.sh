@@ -168,11 +168,26 @@ else
 fi
 
 # the guard of the build: a run on a card is recorded only for programs built from committed code, with their commit and hashes
-if sh "$here/build_guard_test.sh" >"$work/build-guard.out" 2>&1; then
-	ok "the build of the device programs is refused on a tree with an uncommitted or untracked source, and records the commit and the hashes (build_guard_test.sh)"
-else
-	bad "build_guard_test.sh failed: $(grep -m1 FAIL "$work/build-guard.out")"
-fi
+sh "$here/build_guard_test.sh" >"$work/build-guard.out" 2>&1
+case $? in
+0) ok "the build of the device programs is refused on a tree with an uncommitted or untracked source, and records the commit and the hashes (build_guard_test.sh)" ;;
+3) printf 'skip %s\n' "build_guard_test.sh: NVPTX_PINNED is not set, so its compiler cases were not run" ;;
+*) bad "build_guard_test.sh failed: $(grep -m1 FAIL "$work/build-guard.out")" ;;
+esac
+# the card programs of the compiler alone (the older card run of the compiler, not the gate of a card): a named skip without openmesa's tests
+sh "$here/compiler_record_test.sh" "$work" >"$work/compiler-record.out" 2>&1
+case $? in
+0) ok "the card programs of the compiler leave a directory that landctl card-run record accepts, and four broken ones that it refuses (compiler_record_test.sh)" ;;
+3) printf 'skip %s\n' "compiler_record_test.sh: it needs CARD_DIR (tests/card of openmesa), NVPTX_COMPILE, LANDCTL (the kit of cloudbsdorg/openmesa) and a runner built from openmesa's tests; the compiler's own card run, not the gate of the RTX 3060" ;;
+*) bad "compiler_record_test.sh failed: $(grep -m1 'FAIL' "$work/compiler-record.out")" ;;
+esac
+# the kit asks the compiler binary what it is (nvptx-compile --version): the pin, no changes, git (NVPTX_PINNED, NVPTX_MODIFIED, NVPTX_ARCHIVE, NVPTX_OLD)
+sh "$here/compiler_version_test.sh" >"$work/compiler-version.out" 2>&1
+case $? in
+0) ok "the compiler is accepted only when the binary itself says it is the pinned commit, built from git with no changes (compiler_version_test.sh)" ;;
+3) printf 'skip %s\n' "compiler_version_test.sh: a compiler binary was not given (NVPTX_PINNED, NVPTX_MODIFIED, NVPTX_ARCHIVE, NVPTX_OLD), so its cases were not run" ;;
+*) bad "compiler_version_test.sh failed: $(grep -m1 FAIL "$work/compiler-version.out")" ;;
+esac
 
 # one decision, four readers: record_run.py, the header check, the README and the report agree on the state of each row
 if python3 "$here/device/proof_agreement_test.py" > "$work/proof-agreement.out" 2>&1; then

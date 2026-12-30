@@ -287,7 +287,16 @@ names the commit the card tip is run with.  `device/build.sh` (build-guard.sh), 
 `check-be.sh` and the row device-cuda-rows refuse a compiler with no record, with a hash that is not the binary's, or whose commit is not
 the pin; `device-build.tsv` then has the second line `openmesa<TAB>COMMIT`, and the results carry `compiler-build.tsv`.  Add
 `compiler-build.tsv` to the stage checksum list.  The record is the word of the step that built the compiler: the kit checks that it
-is whole, that it fits the binary and that it names the pin, and cannot see inside the binary.
+is whole, that it fits the binary and that it names the pin; the record alone is a file, so the kit also ASKS THE BINARY: `nvptx-compile
+--version` prints its own commit, whether the tree it was built from had changes, and where the commit came from (`git`, a build option
+`nvptx-commit`, or unknown), and the compiler is accepted only when it says the commit of the pin, `modified: no` and `source: git`
+(`guard_compiler_answer`, `guard_compiler_record`).  A compiler without `--version`, one built from a changed tree, one built from an
+unpacked archive (its commit is the word of a build option, the changes are unknown) and one whose commit is not the pin are refused
+by every check: the build (`build-guard.sh`, `compiler-record.sh`), the stage (`make-be.sh`) and the clone (`check-be.sh`) end with an
+error, and the row device-cuda-rows compares with the pin that the kit carries (`compiler-pin.tsv`, installed beside `guard.sh`), not
+with the record of the device programs.  `compiler-record.sh` writes no record when the binary does not say the commit or when the
+hash cannot be made.  `compiler_version_test.sh` runs the cases on real compilers (`NVPTX_PINNED`, `NVPTX_MODIFIED`, `NVPTX_ARCHIVE`,
+`NVPTX_OLD`); a binary that is not given is a skip (status 3), never a pass.
 A pass means the indicated case passed on this boot. It covers the
 specific inputs in the probe and does not certify every instruction form,
 other SM versions or the architecture and application feature matrices.
