@@ -160,7 +160,11 @@ when a later kernel needs more (the queue goes idle first, so no launch that
 uses the old area is in flight), stays when a kernel needs less, and is freed
 by
 .Fn nvrm_compute_close .
-A launch may ask for more: nvrm_compute_launch_params.stack_bytes is added to the
+The wait for the queue to be idle before the area grows lasts as long as the
+launch's own wait says (the default wait when it says none).
+A launch may ask for more: nvrm_compute_launch_params.stack_bytes (read only when
+the size of the structure is its full size; the size 0 and the size before the
+member mean the structure without it) is added to the
 local memory of the kernel for that launch (the sum is at most 512 KiB, else
 .Er NVRM_E_RANGE ) .
 A launch whose area would be above half of the device's memory is refused with

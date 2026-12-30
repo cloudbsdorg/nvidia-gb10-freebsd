@@ -38,15 +38,12 @@ desc_device_limits(const nvrm_compute *c, nvrm_compute_desc *dd)
 /* A slot in use by a launch the GPU has not finished is not ours yet (lock
  * held; the failure is the queue's message). */
 static int
-slot_wait(nvrm_compute *c, unsigned slot, const nvrm_submit_opts *o)
+slot_wait(nvrm_compute *c, unsigned slot, uint64_t wait_ns)
 {
-	uint64_t wait_ns;
 	int rc;
 
 	if (c->slot_point[slot] == 0)
 		return (NVRM_OK);
-	wait_ns = o != NULL && o->timeout_ns != 0 ? o->timeout_ns :
-	    NVRM_CHAN_WAIT_DEFAULT_NS;
 	rc = nvrm_chan_wait(c->ch, c->slot_point[slot], wait_ns);
 	if (rc != NVRM_OK)
 		(void)nvrm_compute_cpass_locked(c, rc);
@@ -78,8 +75,10 @@ static int
 launch_stack(nvrm_compute *c, const nvrm_compute_kernel *k,
     const nvrm_compute_launch_params *p, uint32_t *stack)
 {
-	*stack = p->size == NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE ? 0 :
-	    p->stack_bytes;
+	/* only the structure of the size that has the member is read for it: a
+	 * size of 0 and the older size mean the layout before it, and the
+	 * bytes after that layout are not the caller's */
+	*stack = p->size == sizeof(*p) ? p->stack_bytes : 0;
 	if ((uint64_t)k->local_bytes + *stack > NVRM_COMPUTE_MAX_LMEM)
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE, "local memory "
 		    "%u + stack %u bytes is above %u", k->local_bytes, *stack,
@@ -106,7 +105,7 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	nvrm_gp_entry e;
 	nvrm_submit_result sr = { 0 };
 	char err[160];
-	uint64_t base;
+	uint64_t base, wait_ns;
 	unsigned slot, n;
 	size_t csize, nparams;
 	int rc;
@@ -119,14 +118,16 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	    ~(size_t)(NVRM_COMPUTE_CBUF_UNIT - 1);
 	(void)pthread_mutex_lock(&c->lock);
 	slot = c->next % NVRM_COMPUTE_SLOTS;
-	rc = slot_wait(c, slot, o);
+	wait_ns = o != NULL && o->timeout_ns != 0 ? o->timeout_ns :
+	    NVRM_CHAN_WAIT_DEFAULT_NS;
+	rc = slot_wait(c, slot, wait_ns);
 	if (rc != NVRM_OK) {
 		(void)pthread_mutex_unlock(&c->lock);
 		return (rc);
 	}
 	/* local memory: the area holds what this kernel asks, before the launch
 	 * is built (the queue is idle when it grows) */
-	rc = nvrm_compute_lmem_ensure(c, dd.lmem_bytes);
+	rc = nvrm_compute_lmem_ensure(c, dd.lmem_bytes, wait_ns);
 	if (rc != NVRM_OK) {
 		(void)pthread_mutex_unlock(&c->lock);
 		return (rc);
@@ -236,7 +237,8 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
 	    p->size != NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE)
 		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
 		    "nvrm_compute_launch_params."
-		    "size must be 0 or sizeof(nvrm_compute_launch_params)"));
+		    "size must be 0, the size before stack_bytes or "
+		    "sizeof(nvrm_compute_launch_params)"));
 	rc = launch_stack(c, k, p, &stack);
 	if (rc != NVRM_OK)
 		return (rc);

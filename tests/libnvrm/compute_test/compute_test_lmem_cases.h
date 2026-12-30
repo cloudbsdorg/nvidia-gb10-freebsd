@@ -192,7 +192,7 @@ test_lmem_fault(void)
 	for (mode = 0; mode < 3; mode++) {
 		lm_rig(&r, &kp, &lp);
 		CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
-		CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES),
+		CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES, WAIT_NS),
 		    NVRM_OK);
 		if (mode == 0)
 			r.cx->lmem.va = 0;		/* no area bound */
@@ -389,7 +389,7 @@ test_lmem_two_queues(void)
 	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
 	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
 	CHECK(r.cx->lmem_bytes != 0);
-	CHECK_EQ(nvrm_compute_lmem_ensure(cx2, t), NVRM_E_NOMEM);
+	CHECK_EQ(nvrm_compute_lmem_ensure(cx2, t, WAIT_NS), NVRM_E_NOMEM);
 	CHECK(strstr(nvrm_compute_errmsg(cx2), "local memory") != NULL);
 	CHECK_EQ(cx2->lmem_bytes, 0);
 	CHECK_EQ(cx2->lmem_per_thread, 0);
@@ -406,7 +406,7 @@ test_lmem_two_queues(void)
 	nvrm_compute_close(r.cx);
 	r.cx = NULL;
 	r.ch = NULL;
-	CHECK_EQ(nvrm_compute_lmem_ensure(cx2, t), NVRM_OK);
+	CHECK_EQ(nvrm_compute_lmem_ensure(cx2, t, WAIT_NS), NVRM_OK);
 	nvrm_compute_close(cx2);
 	nvrm_mem_free(other);
 	rig_down(&r);
@@ -432,8 +432,8 @@ test_lmem_grow_when_full(void)
 	/* 6 held by another, 3 by the queue: 8 does not fit beside the old
 	 * area (6 + 3 + 8 > 16) but does once it is freed (6 + 8) */
 	other = lm_occupy(r.cl, 6);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, small), NVRM_OK);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, big), NVRM_OK);
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, small, WAIT_NS), NVRM_OK);
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, big, WAIT_NS), NVRM_OK);
 	CHECK_EQ(r.cx->lmem_per_thread, big);
 	CHECK(r.cx->lmem_bytes > 0 && r.cx->lmem.va == r.cx->lmem_va);
 	CHECK(r.cx->lmem_mem != NULL);
@@ -442,8 +442,8 @@ test_lmem_grow_when_full(void)
 	/* 9 held by another: 8 does not fit with the old 3 (9 + 3 + 8) and
 	 * not without it (9 + 8 > 16) */
 	other = lm_occupy(r.cl, 9);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, small), NVRM_OK);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, big), NVRM_E_NOMEM);
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, small, WAIT_NS), NVRM_OK);
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, big, WAIT_NS), NVRM_E_NOMEM);
 	CHECK_EQ(r.cx->lmem_bytes, 0);
 	CHECK_EQ(r.cx->lmem_per_thread, 0);
 	CHECK_EQ(r.cx->lmem.va, 0);
@@ -451,7 +451,7 @@ test_lmem_grow_when_full(void)
 	CHECK(r.cx->lmem_mem == NULL && r.cx->lmem_va == 0);
 	/* the next ask makes an area once the other let go */
 	nvrm_mem_free(other);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, big), NVRM_OK);
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, big, WAIT_NS), NVRM_OK);
 	CHECK_EQ(r.cx->lmem_per_thread, big);
 	rig_down(&r);
 	teardown();
@@ -548,14 +548,14 @@ test_lmem_soc_and_size_bits(void)
 	 * the same way */
 	r.cl->vram_size.reason = NVRM_R_RM_FAILED;
 	nvrm_compute_lmem_free(r.cx);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES), NVRM_OK);
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES, WAIT_NS), NVRM_OK);
 	CHECK(r.cx->lmem_bytes != 0);
 	/* the bytes for each TPC above 2^40: no device is that big, so the
 	 * device's numbers are set to what makes it so */
 	r.cl->max_warps_per_mp = 1U << 12;
 	r.cl->mp_per_tpc = 1U << 14;
 	nvrm_compute_lmem_free(r.cx);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES), NVRM_E_RANGE);
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES, WAIT_NS), NVRM_E_RANGE);
 	CHECK(strstr(nvrm_compute_errmsg(r.cx), "40-bit") != NULL);
 	CHECK_EQ(r.cx->lmem_bytes, 0);
 	rig_down(&r);
@@ -614,6 +614,18 @@ test_lmem_size_overflow(void)
 	/* then the TPCs */
 	CHECK(!nvrm_lmem_size_for(UINT32_MAX, 0, 1U << 12, 1U << 12, UINT32_MAX,
 	    &sz));
+	/* each alignment adds before it rounds: a sum that wraps is no small
+	 * area that succeeds.  The bytes for each TPC: 0xffffffe0 * 32 bytes a
+	 * warp, 0x08000001 warps is 0xfffffffffffffc00, and the 0x8000
+	 * alignment would add past 2^64. */
+	CHECK(!nvrm_lmem_size_for(0xffffffe0U, 0, 0x08000001U, 1, 1, &sz));
+	/* The area: 1 KiB a thread is 0x8000 a warp, and 3254779710 warps of
+	 * 172961 SMs make 2^49 - 2 of them, 2^64 - 0x10000 bytes: the 0x20000
+	 * alignment of the area would add past 2^64. */
+	CHECK(!nvrm_lmem_size_for(1024, 0, 3254779710U, 172961U, 1, &sz));
+	/* the numbers just below those that wrap fit */
+	CHECK(nvrm_lmem_size_for(0xffffffe0U, 0, 0x08000000U, 1, 1, &sz));
+	CHECK(nvrm_lmem_size_for(1024, 0, 3254779710U, 172960U, 1, &sz));
 	/* one step below each: it fits */
 	CHECK(nvrm_lmem_size_for(1 << 16, 0, 1 << 12, 1 << 12, 1 << 12, &sz));
 }
@@ -643,7 +655,7 @@ test_lmem_ensure_refusals(void)
 		r.cl->tpc_count = i == 0 ? 0 : saved[0];
 		r.cl->mp_per_tpc = i == 1 ? 0 : saved[1];
 		r.cl->max_warps_per_mp = i == 2 ? 0 : saved[2];
-		CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES),
+		CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES, WAIT_NS),
 		    NVRM_E_NOTSUP);
 	}
 	r.cl->tpc_count = saved[0];
@@ -652,14 +664,14 @@ test_lmem_ensure_refusals(void)
 	/* an area that does not fit 64 bits */
 	r.cl->mp_per_tpc = UINT32_MAX;
 	r.cl->max_warps_per_mp = UINT32_MAX;
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, NVRM_COMPUTE_MAX_LMEM),
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, NVRM_COMPUTE_MAX_LMEM, WAIT_NS),
 	    NVRM_E_RANGE);
 	CHECK(strstr(nvrm_compute_errmsg(r.cx), "64 bits") != NULL);
 	r.cl->mp_per_tpc = saved[1];
 	r.cl->max_warps_per_mp = saved[2];
 	/* the address of the area cannot be reserved */
 	nvrm_fake_mem_fail(NVRM_FAKE_OP_VA_RESERVE, 1);
-	CHECK(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES) != NVRM_OK);
+	CHECK(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES, WAIT_NS) != NVRM_OK);
 	nvrm_fake_mem_fail_clear();
 	CHECK_EQ(r.cx->lmem_bytes, 0);
 	/* the windows leave no address below the limit: every try is inside */
@@ -670,7 +682,7 @@ test_lmem_ensure_refusals(void)
 		const nvrm_cs_class *row = r.cx->row;
 
 		r.cx->row = &windows;
-		CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES),
+		CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, LM_THREAD_BYTES, WAIT_NS),
 		    NVRM_E_RANGE);
 		CHECK(strstr(nvrm_compute_errmsg(r.cx), "no address") != NULL);
 		CHECK_EQ(r.cx->lmem_bytes, 0);
@@ -682,7 +694,7 @@ test_lmem_ensure_refusals(void)
 	nvrm_fake_chan_manual(1);
 	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
 	nvrm_fake_chan_fault(r.ch, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
-	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, 2 * LM_THREAD_BYTES),
+	CHECK_EQ(nvrm_compute_lmem_ensure(r.cx, 2 * LM_THREAD_BYTES, WAIT_NS),
 	    NVRM_E_LOST);
 	CHECK(strstr(nvrm_compute_errmsg(r.cx), "idle") != NULL);
 	CHECK_EQ(r.cx->lmem_per_thread, LM_THREAD_BYTES);
@@ -711,6 +723,84 @@ test_lmem_engine_without_numbers(void)
 	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
 	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_E_LOST);
 	nvrm_compute_kernel_destroy(k);
+	rig_down(&r);
+	teardown();
+}
+
+/* A launch description of the size before stack_bytes, and one of size 0 (the
+ * older meaning of "the current size"), has no stack_bytes: the bytes after the
+ * structure are not read.  The structure sits at the end of a page and the page
+ * after it is not readable. */
+static void
+test_lmem_launch_size_layout(void)
+{
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_launch_params lp, *guarded;
+	nvrm_compute_kernel *k = NULL;
+	size_t page = (size_t)sysconf(_SC_PAGESIZE);
+	unsigned sizes[2] = { 0, NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE };
+	unsigned i;
+	char *mem;
+	kparams kp;
+	rig r;
+
+	lm_rig(&r, &kp, &lp);
+	mem = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	CHECK(mem != MAP_FAILED);
+	if (mem == MAP_FAILED)
+		return;
+	CHECK_EQ(mprotect(mem + page, page, PROT_NONE), 0);
+	guarded = (nvrm_compute_launch_params *)(void *)(mem + page -
+	    NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE);
+	p.local_bytes = LM_THREAD_BYTES;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	for (i = 0; i < 2; i++) {
+		memcpy(guarded, &lp, NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE);
+		guarded->size = sizes[i];
+		CHECK_EQ(nvrm_compute_launch(r.cx, k, guarded), NVRM_OK);
+		CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+		/* no stack was asked for: the area is the kernel's own */
+		CHECK_EQ(r.cx->lmem_per_thread, LM_THREAD_BYTES);
+	}
+	nvrm_compute_kernel_destroy(k);
+	CHECK_EQ(munmap(mem, 2 * page), 0);
+	rig_down(&r);
+	teardown();
+}
+
+/* The wait for the queue to go idle before the area grows lasts as long as
+ * the launch that asks for it says: with a launch pending on a queue that does
+ * not run, a launch of 30 ms ends at about 30 ms and not at the default wait of
+ * two seconds. */
+static void
+test_lmem_grow_timeout(void)
+{
+	enum { TIMEOUT_NS = 30000000, SLACK_NS = 500000000 };
+	nvrm_compute_desc d = { 0 };
+	nvrm_submit_opts o = { .size = sizeof(o), .timeout_ns = TIMEOUT_NS };
+	struct timespec t0, t1;
+	uint64_t spent;
+	kparams kp;
+	nvrm_compute_launch_params lp;
+	rig r;
+
+	lm_rig(&r, &kp, &lp);
+	d = good_desc(&r);
+	d.lmem_bytes = LM_THREAD_BYTES;
+	nvrm_fake_chan_manual(1);
+	CHECK_EQ(nvrm_compute_launch_desc(r.cx, &d, NULL, NULL), NVRM_OK);
+	d.lmem_bytes = 2 * LM_THREAD_BYTES;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	CHECK_EQ(nvrm_compute_launch_desc(r.cx, &d, &o, NULL), NVRM_E_TIMEOUT);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	spent = (uint64_t)(t1.tv_sec - t0.tv_sec) * 1000000000ULL +
+	    (uint64_t)t1.tv_nsec - (uint64_t)t0.tv_nsec;
+	CHECK(spent >= TIMEOUT_NS);
+	CHECK(spent < SLACK_NS);
+	/* the area did not grow while the queue was busy */
+	CHECK_EQ(r.cx->lmem_per_thread, LM_THREAD_BYTES);
+	drain(&r);
 	rig_down(&r);
 	teardown();
 }

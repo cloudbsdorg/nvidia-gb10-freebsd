@@ -111,7 +111,10 @@ int	nvrm_compute_cpass_locked(nvrm_compute *c, int rc);
 int	nvrm_compute_cpass(nvrm_compute *c, int rc);
 void	nvrm_compute_kernel_release(nvrm_compute_kernel *k);
 /* The local memory area of a queue (nvrm_compute_lmem.c). */
-int	nvrm_compute_lmem_ensure(nvrm_compute *c, uint32_t per_thread);
+/* The wait for the queue to go idle before the area grows lasts the timeout of
+ * the launch that asks (as nvrm_chan_wait takes it). */
+int	nvrm_compute_lmem_ensure(nvrm_compute *c, uint32_t per_thread,
+	    uint64_t timeout_ns);
 void	nvrm_compute_lmem_free(nvrm_compute *c);
 
 #endif

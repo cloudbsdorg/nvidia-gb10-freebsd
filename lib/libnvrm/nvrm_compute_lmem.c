@@ -40,10 +40,18 @@ mul_ok(uint64_t a, uint64_t b, uint64_t *r)
 	return (!__builtin_mul_overflow(a, b, r));
 }
 
-static uint64_t
-align_up(uint64_t v, uint64_t a)
+/* v rounded up to a multiple of the power of two a; 0 when the rounded value
+ * does not fit 64 bits (a sum that wrapped would be a small area that the
+ * caller takes for a real one). */
+static int
+align_ok(uint64_t v, uint64_t a, uint64_t *out)
 {
-	return ((v + a - 1) & ~(a - 1));
+	uint64_t sum;
+
+	if (__builtin_add_overflow(v, a - 1, &sum))
+		return (0);
+	*out = sum & ~(a - 1);
+	return (1);
 }
 
 /*
@@ -67,15 +75,16 @@ nvrm_lmem_size_for(uint32_t per_thread, uint32_t crs_bytes,
 
 	if (per_thread == 0 || warps_per_mp == 0 || mp_per_tpc == 0 || tpcs == 0)
 		return (0);
-	out->per_warp = align_up((uint64_t)per_thread * LMEM_WARP_THREADS +
-	    crs_bytes, LMEM_WARP_ALIGN);
+	/* 32 threads of at most 2^32 bytes and a stack of at most 2^32 fit 64 bits
+	 * with the rounding: the first alignment cannot overflow. */
+	out->per_warp = ((uint64_t)per_thread * LMEM_WARP_THREADS + crs_bytes +
+	    LMEM_WARP_ALIGN - 1) & ~(LMEM_WARP_ALIGN - 1);
 	if (!mul_ok(out->per_warp, warps_per_mp, &per_mp) ||
-	    !mul_ok(per_mp, mp_per_tpc, &per_tpc))
+	    !mul_ok(per_mp, mp_per_tpc, &per_tpc) ||
+	    !align_ok(per_tpc, LMEM_TPC_ALIGN, &out->per_tpc) ||
+	    !mul_ok(out->per_tpc, tpcs, &total) ||
+	    !align_ok(total, LMEM_AREA_ALIGN, &out->total))
 		return (0);
-	out->per_tpc = align_up(per_tpc, LMEM_TPC_ALIGN);
-	if (!mul_ok(out->per_tpc, tpcs, &total))
-		return (0);
-	out->total = align_up(total, LMEM_AREA_ALIGN);
 	return (1);
 }
 
@@ -212,7 +221,8 @@ lmem_make(nvrm_compute *c, uint64_t bytes)
  * memory are said in the queue's message.
  */
 int
-nvrm_compute_lmem_ensure(nvrm_compute *c, uint32_t per_thread)
+nvrm_compute_lmem_ensure(nvrm_compute *c, uint32_t per_thread,
+    uint64_t timeout_ns)
 {
 	nvrm_lmem_size sz;
 	nvrm_mem *old_mem;
@@ -251,8 +261,7 @@ nvrm_compute_lmem_ensure(nvrm_compute *c, uint32_t per_thread)
 		    c->cl->mp_per_tpc, c->cl->tpc_count, (uintmax_t)bound));
 	/* nothing that reads the old area may be in flight */
 	if (c->last_point != 0) {
-		rc = nvrm_chan_wait(c->ch, c->last_point,
-		    NVRM_CHAN_WAIT_DEFAULT_NS);
+		rc = nvrm_chan_wait(c->ch, c->last_point, timeout_ns);
 		if (rc != NVRM_OK)
 			return (lmem_fail(c, rc, "the queue did not go idle "
 			    "before its local memory area grew"));

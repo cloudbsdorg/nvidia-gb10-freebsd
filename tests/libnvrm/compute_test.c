@@ -10,6 +10,7 @@
  * take kills the channel and nothing else).
  */
 #include <sys/types.h>
+#include <sys/mman.h>
 
 #include <pthread.h>
 #include <stddef.h>
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <nvrm/nvrm_compute.h>

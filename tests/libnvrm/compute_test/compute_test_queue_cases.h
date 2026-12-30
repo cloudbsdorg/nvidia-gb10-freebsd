@@ -208,6 +208,8 @@ test_max_params(void)
 	X("lmem", test_lmem_stack_bytes)				\
 	X("lmem", test_lmem_size_overflow)			\
 	X("lmem", test_lmem_ensure_refusals)			\
+	X("lmem", test_lmem_launch_size_layout)		\
+	X("lmem", test_lmem_grow_timeout)			\
 	X("lmem", test_lmem_engine_without_numbers)					\
 	X("fake", test_fake_unbound)
 

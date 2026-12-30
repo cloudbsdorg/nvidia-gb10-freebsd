@@ -118,7 +118,10 @@ typedef struct nvrm_compute_kernel_params {
 } nvrm_compute_kernel_params;
 
 typedef struct nvrm_compute_launch_params {
-	uint32_t size;		/* sizeof(nvrm_compute_launch_params); 0 means that */
+	uint32_t size;		/* sizeof(nvrm_compute_launch_params), or
+				 * NVRM_COMPUTE_LAUNCH_PARAMS_SIZE_BASE, the
+				 * structure before stack_bytes; 0 means the
+				 * older one (it has no stack_bytes) */
 	uint32_t grid[3];
 	uint32_t block[3];
 	uint32_t shared_bytes;	/* dynamic shared memory */
