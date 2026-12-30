@@ -105,6 +105,11 @@ const nvrm_field nvrm_fields[] = {
 	    "zcull subregion header size in bytes"),
 	F("memory", vram_used, NVRM_K_U64, "video memory in use, in bytes"),
 	F("memory", vram_free, NVRM_K_U64, "video memory still free, in bytes"),
+	/* Added after NVRM_2.5: where the compute capability is from. */
+	F("gpu", compute_capability_row, NVRM_K_U64,
+	    "implementation of the compute row the capability is from"),
+	F("gpu", sm_version_agrees, NVRM_K_U64,
+	    "1: the RM's SM version is the one of the row the capability is from; 0: another"),
 };
 
 /* CPD-ON */

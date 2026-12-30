@@ -399,15 +399,15 @@ returns the version answer to the RM query with source
 returns the RM version against which the library was built.
 .Fn nvrm_library_version
 returns the library API version, currently
-.Li 2.5.0 .
+.Li 2.6.0 .
 .Fn nvrm_symbol_version
 returns the library symbol version, currently the string
-.Li NVRM_2.5
-with integer parts 2 and 5.
+.Li NVRM_2.6
+with integer parts 2 and 6.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
-.Li 2.9
-with integer parts 2 and 9.
+.Li 2.10
+with integer parts 2 and 10.
 The built-for, library, symbol and schema versions have source
 .Li derived .
 The schema version is also the
@@ -728,6 +728,13 @@ The limit of a VA reservation and the address limits of the classes are
 API minor 2.5
 (see
 .Xr nvrm_mem 3 ) .
+The source of the compute capability, the members
+.Li compute_capability_row
+and
+.Li sm_version_agrees
+of the device information, is API minor 2.6
+(see
+.Xr nvrm 7 ) .
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_PROFILE"
 .It Ev NVRM_BACKEND

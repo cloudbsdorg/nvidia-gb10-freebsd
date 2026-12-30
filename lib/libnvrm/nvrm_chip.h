@@ -71,6 +71,11 @@ typedef struct nvrm_family {
 typedef struct nvrm_compute_row {
 	uint64_t	architecture, implementation;
 	uint32_t	major, minor;
+	uint32_t	rm_sm;	/* the SM version the RM answers (0: none known) */
+	/* where rm_sm is from: the test boot of a real card that answered it,
+	 * or NULL when it is the value the RM header gives for the chip, which
+	 * no card has confirmed (a card may answer another than the header) */
+	const char	*sm_run;
 } nvrm_compute_row;
 
 /* The name of a chipset, keyed by the same pair. */
@@ -102,6 +107,18 @@ typedef struct nvrm_chip {
 
 /* The family rows of every chip, newest chip first. */
 const nvrm_family *nvrm_family_rows(unsigned *count);
+/* The compute row of a chip: the row of its implementation, else the row of
+ * every implementation of its architecture; NULL for none. */
+const nvrm_compute_row *nvrm_compute_row_for(uint64_t architecture,
+	    uint64_t implementation);
+/* Is the architecture one a chip of the registry is? */
+int	nvrm_chip_architecture_known(uint64_t architecture);
+/* The first row of the architecture that answers this SM version (the RM's
+ * code, major << 8 | minor): the key to a chip with no row of its own.  Rows
+ * that share an SM version have the same capability.  NULL for none, and for
+ * a version that exists only in another architecture. */
+const nvrm_compute_row *nvrm_compute_row_for_sm(uint64_t architecture,
+	    uint64_t rm_sm);
 int	nvrm_compute_capability_for(uint64_t architecture,
 	    uint64_t implementation, uint32_t *major, uint32_t *minor);
 /* The name of the chipset for an architecture and an implementation; NULL

@@ -33,8 +33,7 @@ static const nvrm_family gh100_families[] = {
 };
 
 static const nvrm_compute_row gh100_compute[] = {
-	COMPUTE(GH100, GH100, 9, 0),	/* literal: compute capability */
-	COMPUTE(GH100, GH100_SOC, 9, 0),	/* literal: compute capability */
+	COMPUTE_ALL(GH100, 9, 0, 9_00),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip gh100_chipset[] = {

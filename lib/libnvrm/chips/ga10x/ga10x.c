@@ -57,13 +57,14 @@ static const nvrm_family ga10x_families[] = {
 };
 
 static const nvrm_compute_row ga10x_compute[] = {
-	COMPUTE(GA100, GA100, 8, 0),	/* literal: compute capability */
-	COMPUTE(GA100, GA102, 8, 6),	/* literal: compute capability */
-	COMPUTE(GA100, GA103, 8, 6),	/* literal: compute capability */
-	COMPUTE(GA100, GA104, 8, 6),	/* literal: compute capability */
-	COMPUTE(GA100, GA106, 8, 6),	/* literal: compute capability */
-	COMPUTE(GA100, GA107, 8, 6),	/* literal: compute capability */
-	COMPUTE(GA100, GA10B, 8, 7),	/* literal: compute capability */
+	COMPUTE(GA100, GA100, 8, 0, 8_02),	/* literal: compute capability */
+	COMPUTE(GA100, GA102, 8, 6, 8_06),	/* literal: compute capability */
+	COMPUTE(GA100, GA103, 8, 6, 8_06),	/* literal: compute capability */
+	COMPUTE(GA100, GA104, 8, 6, 8_06),	/* literal: compute capability */
+	COMPUTE_MEASURED(GA100, GA106, 8, 6, 8_06,
+	    "test boot of a GA106M card, 2026-12-29: raw 0x0806"),	/* literal: compute capability */
+	COMPUTE(GA100, GA107, 8, 6, 8_06),	/* literal: compute capability */
+	COMPUTE(GA100, GA10B, 8, 7, 8_07),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip ga10x_chipset[] = {

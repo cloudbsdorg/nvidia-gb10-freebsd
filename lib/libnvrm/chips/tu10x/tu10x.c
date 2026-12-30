@@ -33,7 +33,7 @@ static const nvrm_family tu10x_families[] = {
 };
 
 static const nvrm_compute_row tu10x_compute[] = {
-	COMPUTE_ALL(TU100, 7, 5),	/* literal: compute capability */
+	COMPUTE_ALL(TU100, 7, 5, 7_05),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip tu10x_chipset[] = {

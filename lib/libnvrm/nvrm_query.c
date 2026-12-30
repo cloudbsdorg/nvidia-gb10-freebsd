@@ -191,18 +191,58 @@ nvrm_core_query_chipset(nvrm_device_info *info)
 		set_str(&info->chipset_name, name, NVRM_R_NONE, NVRM_S_DERIVED);
 }
 
-static int
-nvrm_compute_from_table(nvrm_device_info *info)
+/*
+ * The compute capability of the device: the row of its own chip when it has
+ * one; else the row of its architecture that answers the SM version the RM
+ * reports (the number is the key to a row, never a value to compute with);
+ * else none, with the reason.  A chip that has a row whose SM version is not
+ * the one the RM reports keeps its row, and says so.
+ */
+static void
+nvrm_compute_capability(nvrm_device_info *info)
 {
-	uint32_t major, minor;
+	const nvrm_compute_row *own = NULL, *by_sm = NULL, *row;
+	int reason = NVRM_R_INPUT_MISSING;
+	int have_sm = NVRM_HAVE(info->rm_sm_version);
 
-	if (!NVRM_HAVE(info->architecture) || !NVRM_HAVE(info->implementation) ||
-	    !nvrm_compute_capability_for(info->architecture.value,
-	    info->implementation.value, &major, &minor))
-		return (0);
-	nvrm_core_avail(&info->compute_capability_major, major, NVRM_S_DERIVED);
-	nvrm_core_avail(&info->compute_capability_minor, minor, NVRM_S_DERIVED);
-	return (1);
+	if (NVRM_HAVE(info->architecture) && NVRM_HAVE(info->implementation)) {
+		own = nvrm_compute_row_for(info->architecture.value,
+		    info->implementation.value);
+		reason = NVRM_R_FAMILY_UNKNOWN;
+	}
+	if (own == NULL && NVRM_HAVE(info->architecture) &&
+	    NVRM_HAVE(info->implementation) && have_sm &&
+	    nvrm_chip_architecture_known(info->architecture.value)) {
+		by_sm = nvrm_compute_row_for_sm(info->architecture.value,
+		    info->rm_sm_version.value);
+		reason = NVRM_R_SM_VERSION_UNKNOWN;
+	}
+	row = own != NULL ? own : by_sm;
+	if (row == NULL) {
+		nvrm_core_unavail(&info->compute_capability_major, reason,
+		    NVRM_S_DERIVED);
+		nvrm_core_unavail(&info->compute_capability_minor, reason,
+		    NVRM_S_DERIVED);
+		nvrm_core_unavail(&info->compute_capability_row, reason,
+		    NVRM_S_DERIVED);
+		nvrm_core_unavail(&info->sm_version_agrees, reason,
+		    NVRM_S_DERIVED);
+		return;
+	}
+	nvrm_core_avail(&info->compute_capability_major, row->major,
+	    own != NULL ? NVRM_S_DERIVED : NVRM_S_SM_VERSION);
+	nvrm_core_avail(&info->compute_capability_minor, row->minor,
+	    own != NULL ? NVRM_S_DERIVED : NVRM_S_SM_VERSION);
+	nvrm_core_avail(&info->compute_capability_row, row->implementation,
+	    own != NULL ? NVRM_S_DERIVED : NVRM_S_SM_VERSION);
+	if (own != NULL && have_sm)
+		nvrm_core_avail(&info->sm_version_agrees,
+		    own->rm_sm == info->rm_sm_version.value, NVRM_S_DERIVED);
+	else if (own != NULL)
+		nvrm_core_unavail(&info->sm_version_agrees,
+		    NVRM_R_INPUT_MISSING, NVRM_S_DERIVED);
+	else
+		nvrm_core_avail(&info->sm_version_agrees, 1, NVRM_S_SM_VERSION);
 }
 
 /* Layer 1, the gpu class: what any compute or graphics GPU reports. */
@@ -235,18 +275,7 @@ nvrm_core_query_gpu_class(const nvrm_backend_ops *ops, nvrm_gpu *g,
 	info->sm_version_major.value >>= 8;
 	info->sm_version_minor.value &= 0xff;
 	info->rm_sm_version = raw_sm;
-	if (!nvrm_compute_from_table(info)) {
-		int reason = NVRM_R_INPUT_MISSING;
-
-		/* the table reads architecture and implementation only */
-		if (NVRM_HAVE(info->architecture) &&
-		    NVRM_HAVE(info->implementation))
-			reason = NVRM_R_FAMILY_UNKNOWN;
-		nvrm_core_unavail(&info->compute_capability_major, reason,
-		    NVRM_S_DERIVED);
-		nvrm_core_unavail(&info->compute_capability_minor, reason,
-		    NVRM_S_DERIVED);
-	}
+	nvrm_compute_capability(info);
 
 	/* GPC, TPC and SM counts from the enabled-unit masks. */
 	r = ops->gpu_u64(g, NVRM_P_GPC_MASK, 0, &mask);

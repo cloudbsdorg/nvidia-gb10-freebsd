@@ -37,8 +37,7 @@ static const nvrm_family gb10x_families[] = {
 };
 
 static const nvrm_compute_row gb10x_compute[] = {
-	COMPUTE(GB100, GB100, 10, 0),	/* literal: compute capability */
-	COMPUTE(GB100, GB102, 10, 0),	/* literal: compute capability */
+	COMPUTE_PAIR(GB100, GB100, GB102, 10, 0, 10_00),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip gb10x_chipset[] = {

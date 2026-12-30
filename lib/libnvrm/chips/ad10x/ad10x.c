@@ -35,7 +35,7 @@ static const nvrm_family ad10x_families[] = {
 };
 
 static const nvrm_compute_row ad10x_compute[] = {
-	COMPUTE_ALL(AD100, 8, 9),	/* literal: compute capability */
+	COMPUTE_ALL(AD100, 8, 9, 8_09),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip ad10x_chipset[] = {

@@ -45,7 +45,8 @@ static const char *const later[] = {
 	"zcull_width_align_pixels", "zcull_height_align_pixels",
 	"zcull_aliquot_total", "zcull_region_multiplier",
 	"zcull_region_header_bytes", "zcull_subregion_header_bytes",
-	"vram_used", "vram_free",
+	"vram_used", "vram_free", "compute_capability_row",
+	"sm_version_agrees",
 };
 #define NLATER (sizeof(later) / sizeof(later[0]))
 

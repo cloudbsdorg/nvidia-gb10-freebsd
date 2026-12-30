@@ -187,9 +187,8 @@ nvrm_family_rows(unsigned *count)
 	return (family_rows);
 }
 
-int
-nvrm_compute_capability_for(uint64_t architecture, uint64_t implementation,
-    uint32_t *major, uint32_t *minor)
+const nvrm_compute_row *
+nvrm_compute_row_for(uint64_t architecture, uint64_t implementation)
 {
 	const nvrm_chip *const *list;
 	unsigned c, i, n;
@@ -200,16 +199,60 @@ nvrm_compute_capability_for(uint64_t architecture, uint64_t implementation,
 		for (i = 0; i < list[c]->ncompute; i++) {
 			const nvrm_compute_row *r = &list[c]->compute[i];
 
-			if (r->architecture != architecture ||
-			    (r->implementation != UINT64_MAX &&
-			    r->implementation != implementation))
-				continue;
-			*major = r->major;
-			*minor = r->minor;
-			return (1);
+			if (r->architecture == architecture &&
+			    (r->implementation == UINT64_MAX ||
+			    r->implementation == implementation))
+				return (r);
 		}
 	}
+	return (NULL);
+}
+
+int
+nvrm_chip_architecture_known(uint64_t architecture)
+{
+	const nvrm_chip *const *list;
+	unsigned c, n;
+
+	list = nvrm_chip_list(&n);
+	for (c = 0; architecture != 0 && c < n; c++)
+		if (chip_architecture(list[c]) == architecture)
+			return (1);
 	return (0);
+}
+
+const nvrm_compute_row *
+nvrm_compute_row_for_sm(uint64_t architecture, uint64_t rm_sm)
+{
+	const nvrm_chip *const *list;
+	unsigned c, i, n;
+
+	list = nvrm_chip_list(&n);
+	/* only the rows of the architecture: the number is a key, and the
+	 * same number in another architecture is another chip */
+	for (c = 0; c < n; c++) {
+		for (i = 0; i < list[c]->ncompute; i++) {
+			const nvrm_compute_row *r = &list[c]->compute[i];
+
+			if (r->architecture == architecture && r->rm_sm == rm_sm)
+				return (r);
+		}
+	}
+	return (NULL);
+}
+
+int
+nvrm_compute_capability_for(uint64_t architecture, uint64_t implementation,
+    uint32_t *major, uint32_t *minor)
+{
+	const nvrm_compute_row *r = nvrm_compute_row_for(architecture,
+	    implementation);
+
+	if (r == NULL)
+		return (0);
+	*major = r->major;
+	*minor = r->minor;
+	return (1);
 }
 
 const char *

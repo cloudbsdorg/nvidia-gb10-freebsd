@@ -742,8 +742,8 @@ mutant dup-appended-row nvrm_fields.c 's/F("versions", gsp_firmware, NVRM_K_VERS
 mutant nfields-1-0-low nvrm_support.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
 mutant sm-shift nvrm_query.c 's/>>= 8;/>>= 7;/' core_test
 mutant sm-mask nvrm_query.c 's/&= 0xff;/\&= 0x7f;/' core_test
-mutant compute-table-minor gb20x.c 's/COMPUTE(GB200, GB206, 12, 0)/COMPUTE(GB200, GB206, 12, 1)/' core_test
-mutant compute-raw-fallback nvrm_query.c 's/nvrm_core_unavail(&info->compute_capability_minor, reason,/if (reason == NVRM_R_FAMILY_UNKNOWN) { nvrm_core_avail(\&info->compute_capability_major, raw_sm.value >> 8, NVRM_S_DERIVED); nvrm_core_avail(\&info->compute_capability_minor, raw_sm.value \& 0xff, NVRM_S_DERIVED); } else nvrm_core_unavail(\&info->compute_capability_minor, reason,/' core_test
+mutant compute-table-minor gb20x.c 's/COMPUTE_MEASURED(GB200, GB206, 12, 0,/COMPUTE_MEASURED(GB200, GB206, 12, 1,/' core_test
+mutant compute-raw-fallback nvrm_query.c 's/nvrm_core_unavail(&info->compute_capability_minor, reason,/if (reason == NVRM_R_FAMILY_UNKNOWN) { nvrm_core_avail(\&info->compute_capability_major, info->rm_sm_version.value >> 8, NVRM_S_DERIVED); nvrm_core_avail(\&info->compute_capability_minor, info->rm_sm_version.value \& 0xff, NVRM_S_DERIVED); } else nvrm_core_unavail(\&info->compute_capability_minor, reason,/' core_test
 mutant version-overflow include/nvrm/nvrm_version.h 's/value > (UINT32_MAX - (uint32_t)d) \/ base/0/' version_test
 mutant version-width include/nvrm/nvrm_version.h 's/out->width\[out->nparts\] = (uint8_t)width/out->width[out->nparts] = 1/' version_test
 mutant version-suffix include/nvrm/nvrm_version.h 's/if (\*p == .-. || \*p == .+.) {/if (0) {/' version_test
@@ -1502,7 +1502,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 2.5.0' 'library symbol version NVRM_2.5' 'schema version 2.9'; do
+for v in 'RM API version 580.178.04' 'library version 2.6.0' 'library symbol version NVRM_2.6' 'schema version 2.10'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
@@ -2541,6 +2541,7 @@ NVRM_2.2 NVRM_2.1
 NVRM_2.3 NVRM_2.2
 NVRM_2.4 NVRM_2.3
 NVRM_2.5 NVRM_2.4
+NVRM_2.6 NVRM_2.5
 EOF
 cmp -s "$W/expected-version-parents.txt" "$W/version-parents.txt"; rc=$?
 expect_rc "Version.map: NVRM_1.0 is the root and each successor inherits its immediate predecessor" $rc 0

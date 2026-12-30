@@ -340,7 +340,8 @@ static const char *const field_rm[] = {
 };
 static const char *const field_derived[] = {
 	"chip_id", "compute_capability_major", "compute_capability_minor",
-	"sm_count", "chipset_name", "vram_used",
+	"sm_count", "chipset_name", "vram_used", "compute_capability_row",
+	"sm_version_agrees",
 };
 static const char *const field_family[] = {
 	"cls_gpfifo", "cls_compute", "cls_eng3d", "cls_copy", "family",

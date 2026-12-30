@@ -80,6 +80,8 @@ enum nvrm_reason {
 				   this kind */
 	NVRM_R_NO_SAMPLE,	/* the provider has no sample of it yet */
 	NVRM_R_NO_CONTROL,	/* the provider has no control that reports it */
+	NVRM_R_SM_VERSION_UNKNOWN,	/* the SM version the RM answers is no
+				   row of the architecture's chips */
 	NVRM_R__COUNT
 };
 
@@ -90,6 +92,8 @@ enum nvrm_source {
 	NVRM_S_DERIVED,		/* computed from RM values */
 	NVRM_S_FAMILY,		/* the chip family table */
 	NVRM_S_BOARD,		/* a PCI-subsystem decorator */
+	NVRM_S_SM_VERSION,	/* the SM version the RM answers, as the key to
+				   the row of a chip of the architecture */
 	NVRM_S__COUNT
 };
 
@@ -190,6 +194,17 @@ typedef struct nvrm_device_info {
 	 * semaphores (a GPU semaphore can be released and acquired) and
 	 * events (a CPU wait can sleep on an OS event). */
 	nvrm_u64	lib_caps[NVRM_NLIBCAPS];
+	/* NVRM_2.6: appended.  The implementation of the compute row the
+	 * capability is from (UINT64_MAX: the row of every implementation of
+	 * the architecture); the capability is that row's, either because it
+	 * is the row of the chip itself (source derived) or because the SM
+	 * version the RM answered is the one of that row (source
+	 * sm_version).  sm_version_agrees: 1 when the SM version the RM
+	 * answered is the one of the row the capability is from (the chip's own
+	 * row, or the row found by the code), 0 when it is another
+	 * (the row is kept and the difference reported). */
+	nvrm_u64	compute_capability_row;
+	nvrm_u64	sm_version_agrees;
 } nvrm_device_info;
 
 /* Describes one member of nvrm_device_info (the one definition that drives

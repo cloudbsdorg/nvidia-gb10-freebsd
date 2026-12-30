@@ -201,3 +201,10 @@ NVRM_2.5 {
 		nvrm_class_va_limit;
 		nvrm_client_va_limit;
 } NVRM_2.4;
+
+/* API minor 2.6: the source of the compute capability (nvrm_device_info
+ * members compute_capability_row and sm_version_agrees).  Additive: no
+ * function was added, the library carries the version so that a program
+ * can ask for it. */
+NVRM_2.6 {
+} NVRM_2.5;

@@ -190,21 +190,21 @@ static void
 test_public_versions(void)
 {
 	static const uint32_t built_for[] = { 580, 178, 4 };
-	static const uint32_t library[] = { 2, 5, 0 };
-	static const uint32_t symbols[] = { 2, 5 };
-	static const uint32_t schema[] = { 2, 9 };
+	static const uint32_t library[] = { 2, 6, 0 };
+	static const uint32_t symbols[] = { 2, 6 };
+	static const uint32_t schema[] = { 2, 10 };
 	nvrm_ctx *ctx;
 	const nvrm_version *v;
 
 	CHECK_EQ(NVRM_API_MAJOR, 2);
-	CHECK_EQ(NVRM_API_MINOR, 5);
+	CHECK_EQ(NVRM_API_MINOR, 6);
 	t_check_version(nvrm_built_for_version(), NVRM_RM_VERSION, built_for, 3,
 	    "");
-	t_check_version(nvrm_library_version(), "2.5.0", library, 3, "");
+	t_check_version(nvrm_library_version(), "2.6.0", library, 3, "");
 	v = nvrm_symbol_version();
-	t_check_version(v, "NVRM_2.5", symbols, 2, "");
+	t_check_version(v, "NVRM_2.6", symbols, 2, "");
 	CHECK(v == nvrm_symbol_version());
-	t_check_version(nvrm_schema_version(), "2.9", schema, 2, "");
+	t_check_version(nvrm_schema_version(), "2.10", schema, 2, "");
 	CHECK(nvrm_schema_version() == nvrm_schema_version());
 	CHECK(nvrm_built_for_version() == nvrm_built_for_version());
 	CHECK(nvrm_library_version() == nvrm_library_version());
@@ -244,7 +244,7 @@ test_json(void)
 	CHECK(strstr(buf, "{,") == NULL && strstr(buf, ",,") == NULL &&
 	    strstr(buf, ",}") == NULL && strstr(buf, "}\"") == NULL);
 	CHECK(strstr(buf, "\"kind\":\"document\"") != NULL);
-	CHECK(strstr(buf, "\"schema_minor\":9") != NULL);
+	CHECK(strstr(buf, "\"schema_minor\":10") != NULL);
 	CHECK(strstr(buf, "\"built_for_rm_version\":\"580.178.04\"") != NULL);
 	CHECK(strstr(buf, "\"running_rm_version\":{\"available\":true,"
 	    "\"value\":\"580.178.04\",\"source\":\"os\"}") != NULL);
@@ -256,13 +256,13 @@ test_json(void)
 	    "\"string\":\"580.178.04\",\"major\":580,\"minor\":178,"
 	    "\"patch\":4,\"parts\":[580,178,4],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library\":{\"available\":true,"
-	    "\"string\":\"2.5.0\",\"major\":2,\"minor\":5,\"patch\":0,"
-	    "\"parts\":[2,5,0],\"source\":\"derived\"}") != NULL);
+	    "\"string\":\"2.6.0\",\"major\":2,\"minor\":6,\"patch\":0,"
+	    "\"parts\":[2,6,0],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\":{\"available\":true,"
-	    "\"string\":\"NVRM_2.5\",\"major\":2,\"minor\":5,\"patch\":0,"
-	    "\"parts\":[2,5],\"source\":\"derived\"}") != NULL);
-	CHECK(strstr(buf, "\"schema\":{\"available\":true,\"string\":\"2.9\","
-	    "\"major\":2,\"minor\":9,\"patch\":0,\"parts\":[2,9],"
+	    "\"string\":\"NVRM_2.6\",\"major\":2,\"minor\":6,\"patch\":0,"
+	    "\"parts\":[2,6],\"source\":\"derived\"}") != NULL);
+	CHECK(strstr(buf, "\"schema\":{\"available\":true,\"string\":\"2.10\","
+	    "\"major\":2,\"minor\":10,\"patch\":0,\"parts\":[2,10],"
 	    "\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"pci_vendor\":{\"available\":true,\"value\":4318,"
 	    "\"source\":\"os\"}") != NULL);

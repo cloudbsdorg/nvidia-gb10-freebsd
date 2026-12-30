@@ -105,9 +105,10 @@ Every value is available, or carries a reason identifier and a source:
 .Li rm ,
 .Li os ,
 .Li derived ,
-.Li family
+.Li family ,
+.Li board
 or
-.Li board .
+.Li sm_version .
 An unavailable value is never reported as a number.
 VRAM size 0 on a unified-memory part is available, with the value 0.
 .Ss SM and compute versions
@@ -121,17 +122,30 @@ preserves that raw code.
 .Li compute_capability_major
 and
 .Li compute_capability_minor
-are derived only from the architecture/implementation table.
-When that table has no row, both are unavailable with reason
-.Li family_unknown :
-neither an RM alias nor the raw high and low bytes is a compute capability.
-The reason does not depend on the raw code: zero or an unavailable raw code
-without a table row is
+come from the row of the chip itself in the architecture/implementation table
+(source
+.Li derived ) .
+A chip with no row of its own takes the capability of the row of the same
+architecture that answers the same raw RM code (source
+.Li sm_version ;
+.Li compute_capability_row
+names the implementation of that row, or is the maximum 64-bit value for the
+row of every implementation of the architecture).
+The code is the key to a row, never a number the library computes with:
+rows that share a code have the same capability, and a code that no row of
+the architecture answers leaves both unavailable with reason
+.Li sm_version_unknown ,
+so that a user can report it.
+A code that is the one of another architecture is not found.
+When the chip has a row of its own, the row is kept; if the card answers
+another code than the row's,
+.Li sm_version_agrees
+is 0 and says so.
+Without a row and without a raw code the reason is
 .Li family_unknown
-too.
-Only a missing architecture or implementation leaves compute capability
-unavailable with reason
-.Li input_unavailable .
+(the pair is no row) or
+.Li input_unavailable
+(the architecture or implementation is missing).
 The raw code remains available separately as
 .Li rm_sm_version
 when the RM reports it.
@@ -175,6 +189,8 @@ the kernel module version sysctls disagree with its version string.
 the provider has no sample of the value yet.
 .It Li no_control
 the provider has no control that reports the value.
+.It Li sm_version_unknown
+the SM version the RM answers is the one of no chip of the architecture.
 .El
 .Ss Capabilities
 A fixed, indexed set of flags; the index is stable and new flags are only
@@ -298,7 +314,7 @@ and on every GPU of the session.
 .Ss JSON
 Schema
 .Li nvrm-info/2 ,
-minor 9;
+minor 10;
 documents name it in the
 .Li schema
 member.
@@ -364,9 +380,18 @@ which the library returns when a system call to the UVM module failed with
 .Er EAGAIN
 (its lock was busy, or a resource is short for now);
 the call may be repeated.
+Minor 10 added the source
+.Li sm_version ,
+the reason
+.Dq sm_version_unknown
+and the values
+.Li compute_capability_row
+and
+.Li sm_version_agrees ,
+which say where the compute capability is from.
 Until the first package release the interface is provisional (see
 .Xr nvrm 3 ) ,
-and this schema is minor 9 of it.
+and this schema is minor 10 of it.
 .Sh FILES
 The sources of the library are sorted by domain.
 The core, the registries and the lookups are in the top directory of

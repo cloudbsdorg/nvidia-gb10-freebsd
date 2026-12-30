@@ -35,12 +35,18 @@ static const nvrm_family gb20x_families[] = {
 };
 
 static const nvrm_compute_row gb20x_compute[] = {
-	COMPUTE(GB200, GB202, 12, 0),	/* literal: compute capability */
-	COMPUTE(GB200, GB203, 12, 0),	/* literal: compute capability */
-	COMPUTE(GB200, GB205, 12, 0),	/* literal: compute capability */
-	COMPUTE(GB200, GB206, 12, 0),	/* literal: compute capability */
-	COMPUTE(GB200, GB207, 12, 0),	/* literal: compute capability */
-	COMPUTE(GB200, GB20B, 12, 1),	/* literal: compute capability */
+	COMPUTE(GB200, GB202, 12, 0, 12_00),	/* literal: compute capability */
+	COMPUTE(GB200, GB203, 12, 0, 12_00),	/* literal: compute capability */
+	COMPUTE(GB200, GB205, 12, 0, 12_00),	/* literal: compute capability */
+	/* 10_04, not the 12_00 of the others: the SM version the RM answered on an
+	 * RTX 5060 Ti (GB206) in the test boot 20261122T095018Z, raw 2564 in
+	 * tests/data/nvrm-info-boot-20261122T095018Z/nvrm-info.json; the header
+	 * keeps 10_04 beside 12_00 while the 12_* codes are validated.  The
+	 * other GB20x rows have the header's 12_00, not a card's answer. */
+	COMPUTE_MEASURED(GB200, GB206, 12, 0, 10_04,
+	    "test boot 20261122T095018Z of an RTX 5060 Ti: raw 0x0a04"),
+	COMPUTE(GB200, GB207, 12, 0, 12_00),	/* literal: compute capability */
+	COMPUTE(GB200, GB20B, 12, 1, 12_01),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip gb20x_chipset[] = {

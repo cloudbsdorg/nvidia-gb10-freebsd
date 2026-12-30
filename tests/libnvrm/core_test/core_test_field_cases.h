@@ -53,7 +53,7 @@ test_field_table(void)
 		 * and a duplicated row is caught by the count and by the
 		 * pairwise distinct offsets. */
 		CHECK_EQ(nvrm_nfields - appended, NVRM_NFIELDS_1_0);
-		CHECK_EQ(appended, 5 + 19);
+		CHECK_EQ(appended, 5 + 21);
 		for (j = 0; j < nvrm_nfields; j++) {
 			unsigned k;
 
@@ -86,8 +86,13 @@ test_field_table(void)
 		CHECK_EQ(offsetof(nvrm_device_info, lib_caps),
 		    offsetof(nvrm_device_info, vram_free) +
 		    sizeof(np->vram_free));
-		CHECK_EQ(sizeof(nvrm_device_info),
+		/* NVRM_2.6 appended the two members that say where the
+		 * compute capability is from */
+		CHECK_EQ(offsetof(nvrm_device_info, compute_capability_row),
 		    offsetof(nvrm_device_info, lib_caps) + sizeof(np->lib_caps));
+		CHECK_EQ(sizeof(nvrm_device_info),
+		    offsetof(nvrm_device_info, sm_version_agrees) +
+		    sizeof(np->sm_version_agrees));
 		CHECK_EQ(sizeof(np->lib_caps) / sizeof(np->lib_caps[0]),
 		    NVRM_NLIBCAPS);
 		CHECK_EQ(sizeof(np->caps) / sizeof(np->caps[0]), NVRM_NCAPS);
