@@ -225,16 +225,41 @@ ref_barrier(const uint32_t *in, uint32_t *x)
 		x[OUT_D + i] = in[IN_A + (i + WARP) % THREADS];
 }
 
-/* 9.7.11 membar and fence: the consumer in the second warp sees the data the
- * producer in the first warp wrote before its fences and its flag. */
+/*
+ * 9.7.11 membar and fence: the consumer in the second warp sees the data the producer in the first warp wrote before its fences and its
+ * flag.  The two words of the exercise are named once, in bytes from %scr as the PTX addresses them, and the reference reads the same
+ * names: the data at byte MEMBAR_DATA_BYTE (word 0), the flag at byte MEMBAR_FLAG_BYTE (word 1: the ptx address %scr+4 is a byte offset).
+ * The flag word starts at zero (make_inputs clears the spare words; scratch_init sets only the words of red) and the producer alone
+ * writes it, so a consumer that has seen the flag has seen a store of the producer; the selftest holds both facts.
+ */
+#define MEMBAR_DATA_BYTE 0
+#define MEMBAR_FLAG_BYTE 4
+#define STRINGIFY_(x) #x
+#define STRINGIFY(x) STRINGIFY_(x)
+#define MEMBAR_DATA_ADDR "[%scr+" STRINGIFY(MEMBAR_DATA_BYTE) "]"
+#define MEMBAR_FLAG_ADDR "[%scr+" STRINGIFY(MEMBAR_FLAG_BYTE) "]"
+#define MEMBAR_DATA_WORD (SCRATCH + MEMBAR_DATA_BYTE / WORD_BYTES)
+#define MEMBAR_FLAG_WORD (SCRATCH + MEMBAR_FLAG_BYTE / WORD_BYTES)
+#define MEMBAR_FLAG_UP 1u
+
 static void
 ref_membar(const uint32_t *in, uint32_t *x)
 {
 	for (unsigned i = 0; i < THREADS; i++)
 		x[OUT_D + i] = in[IN_A + i];
 	x[OUT_D + WARP] = in[IN_A] ^ 0x5a5a5a5au;
-	x[SCRATCH] = in[IN_A] ^ 0x5a5a5a5au;
-	x[SCRATCH + 1] = 1;
+	x[MEMBAR_DATA_WORD] = in[IN_A] ^ 0x5a5a5a5au;
+	x[MEMBAR_FLAG_WORD] = MEMBAR_FLAG_UP;
+}
+
+/* The control: the producer publishes the data and never raises the flag.  The consumer must then wait out its spin and report the
+ * poison, which shows the consumer waits for the flag and does not pass on whatever the memory holds. */
+static void
+ref_membar_noflag(const uint32_t *in, uint32_t *x)
+{
+	ref_membar(in, x);
+	x[OUT_D + WARP] = POISON;
+	x[MEMBAR_FLAG_WORD] = 0;
 }
 
 /* 9.7.11 red: add, max, or, min and and into five words, all 64 threads. */
@@ -423,14 +448,23 @@ static const struct scalar_case cases[] = {
 	    ref_barrier, 0, CUDA_SUCCESS },
 	{ "scalar_membar", "mov.b32 %d,%a; setp.eq.u32 %p,%t,0; @%p bra produce;"
 	    "setp.eq.u32 %p,%t,32; @!%p bra finish; mov.u32 %n,0;"
-	    "wait: ld.volatile.global.b32 %m,[%scr+4]; setp.ne.u32 %p,%m,0;"
+	    "wait: ld.volatile.global.b32 %m," MEMBAR_FLAG_ADDR "; setp.ne.u32 %p,%m,0;"
 	    "@%p bra seen; add.u32 %n,%n,1; setp.lt.u32 %p,%n,20000000;"
 	    "@%p bra wait; mov.b32 %d,0xdead0000; bra finish;"
-	    "seen: membar.gl; ld.volatile.global.b32 %d,[%scr]; bra finish;"
-	    "produce: xor.b32 %n,%a,0x5a5a5a5a; st.global.b32 [%scr],%n;"
+	    "seen: membar.gl; ld.volatile.global.b32 %d," MEMBAR_DATA_ADDR "; bra finish;"
+	    "produce: xor.b32 %n,%a,0x5a5a5a5a; st.global.b32 " MEMBAR_DATA_ADDR ",%n;"
 	    "membar.cta; membar.gl; membar.sys; fence.sc.gpu; fence.acq_rel.sys;"
-	    "mov.u32 %m,1; st.volatile.global.b32 [%scr+4],%m; finish:",
+	    "mov.u32 %m,1; st.volatile.global.b32 " MEMBAR_FLAG_ADDR ",%m; finish:",
 	    ref_membar, 0, CUDA_SUCCESS },
+	{ "scalar_membar_noflag", "mov.b32 %d,%a; setp.eq.u32 %p,%t,0; @%p bra produce;"
+	    "setp.eq.u32 %p,%t,32; @!%p bra finish; mov.u32 %n,0;"
+	    "wait: ld.volatile.global.b32 %m," MEMBAR_FLAG_ADDR "; setp.ne.u32 %p,%m,0;"
+	    "@%p bra seen; add.u32 %n,%n,1; setp.lt.u32 %p,%n,20000000;"
+	    "@%p bra wait; mov.b32 %d,0xdead0000; bra finish;"
+	    "seen: membar.gl; ld.volatile.global.b32 %d," MEMBAR_DATA_ADDR "; bra finish;"
+	    "produce: xor.b32 %n,%a,0x5a5a5a5a; st.global.b32 " MEMBAR_DATA_ADDR ",%n;"
+	    "membar.cta; membar.gl; membar.sys; fence.sc.gpu; fence.acq_rel.sys; finish:",
+	    ref_membar_noflag, 0, CUDA_SUCCESS },
 	{ "scalar_red", "red.global.add.u32 [%scr],%a; red.global.max.u32 [%scr+4],%a;"
 	    "red.global.or.b32 [%scr+8],%a; red.global.min.u32 [%scr+12],%a;"
 	    "red.global.and.b32 [%scr+16],%a;", ref_red, 0, CUDA_SUCCESS },
@@ -596,6 +630,26 @@ selftest_trap_verdicts(void)
 	return (bad);
 }
 
+/* The words of scalar_membar: the flag starts down, the reference raises it, and the data word and the flag word are two words. */
+static int
+selftest_membar_words(void)
+{
+	static uint32_t in[WORDS], x[WORDS];
+	int bad = 0;
+
+	make_inputs(in);
+	scratch_init(in);
+	memcpy(x, in, sizeof(x));
+	ref_membar(in, x);
+	bad += selftest_check("the flag of membar starts down", in[MEMBAR_FLAG_WORD], 0);
+	bad += selftest_check("the reference of membar raises the flag", x[MEMBAR_FLAG_WORD], MEMBAR_FLAG_UP);
+	bad += selftest_check("the flag and the data are two words", MEMBAR_FLAG_WORD != MEMBAR_DATA_WORD, 1);
+	ref_membar_noflag(in, x);
+	bad += selftest_check("the control of membar leaves the flag down", x[MEMBAR_FLAG_WORD], 0);
+	bad += selftest_check("the control of membar expects the consumer's poison", x[OUT_D + WARP], POISON);
+	return (bad);
+}
+
 static int
 selftest(void)
 {
@@ -632,6 +686,7 @@ selftest(void)
 	ref_vset4(in, x);
 	bad += selftest_check("vset4.s32.ne", x[OUT_E], 0x00010001u);
 	bad += selftest_trap_verdicts();
+	bad += selftest_membar_words();
 	return (bad != 0);
 }
 
