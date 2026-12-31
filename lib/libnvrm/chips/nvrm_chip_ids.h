@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include <nvtypes.h>
+#include <ctrl/ctrl2080/ctrl2080gr.h>
 #include <ctrl/ctrl2080/ctrl2080mc.h>
 
 #include "nvrm_chip.h"
@@ -41,14 +42,30 @@
 #define CHIPSET_NAMED(chip, shown) \
 	{ .implementation = IMPL(chip), .name = shown }
 
+/* The SM version the RM answers for a chip, by the name the RM header gives
+ * it: SMV(8_06) is NV2080_CTRL_GR_INFO_SM_VERSION_8_06.  It is the key to a
+ * row of its own architecture, never a number the library computes with. */
+#define SMV(name)	NV2080_CTRL_GR_INFO_SM_VERSION_##name
+
 /* One compute capability row: the capability of one implementation of an
- * architecture, or of every implementation. */
-#define COMPUTE(arch, chip, maj, min) \
+ * architecture, or of every implementation, with the SM version that
+ * implementation answers. */
+#define COMPUTE(arch, chip, maj, min, sm) \
 	{ .architecture = ARCH(arch), .implementation = IMPL(chip), \
-	  .major = (maj), .minor = (min) }
-#define COMPUTE_ALL(arch, maj, min) \
+	  .major = (maj), .minor = (min), .rm_sm = SMV(sm) }
+/* The same, for a row whose SM version a real card answered: sm_run names
+ * the test boot. */
+#define COMPUTE_MEASURED(arch, chip, maj, min, sm, run) \
+	{ .architecture = ARCH(arch), .implementation = IMPL(chip), \
+	  .major = (maj), .minor = (min), .rm_sm = SMV(sm), .sm_run = (run) }
+/* Two implementations of one architecture that have the same capability and
+ * the same SM version. */
+#define COMPUTE_PAIR(arch, chip_a, chip_b, maj, min, sm) \
+	COMPUTE(arch, chip_a, maj, min, sm), \
+	COMPUTE(arch, chip_b, maj, min, sm)
+#define COMPUTE_ALL(arch, maj, min, sm) \
 	{ .architecture = ARCH(arch), .implementation = UINT64_MAX, \
-	  .major = (maj), .minor = (min) }
+	  .major = (maj), .minor = (min), .rm_sm = SMV(sm) }
 
 /*
  * The limits of a multiprocessor, as several families share them: the thread

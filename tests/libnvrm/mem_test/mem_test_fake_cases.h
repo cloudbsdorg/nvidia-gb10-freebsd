@@ -332,11 +332,13 @@ test_release_failures(void)
 	CHECK_EQ(failed_releases(cl), 2);
 	stats_get(cl, &st);
 	CHECK_EQ(st.live_reservations, 1);
+	nvrm_fake_inject_va_granule(4096);	/* the address is the test's, not a multiple of the granule */
 	p = (nvrm_va_params){ 0, 0, 64 * KiB, 0, va };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &got), NVRM_E_RANGE);
 	CHECK_EQ(nvrm_va_release(cl, va), NVRM_OK);
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &got), NVRM_OK);
 	CHECK_EQ(nvrm_va_release(cl, got), NVRM_OK);
+	nvrm_fake_inject_va_granule(0);
 	/* an unmap refused while the object is freed: the mapping is kept as
 	 * an orphan, so its addresses stay out of use and the reservation busy */
 	va2 = reserve(cl, 1 * MiB, 0, 0);

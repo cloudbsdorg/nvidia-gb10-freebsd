@@ -85,13 +85,43 @@ cubins_copy(struct cudart_fatbin *record, const void *data,
 	return (0);
 }
 
+static void
+ptx_free(struct cudart_fatbin *record)
+{
+	for (unsigned i = 0; i < record->ptx_count; i++)
+		free(record->ptx[i].data);
+	record->ptx_count = 0;
+}
+
+/* Copy every PTX member into the record, each ended with a NUL. */
+static int
+ptx_copy(struct cudart_fatbin *record, const void *data, const struct cudart_container_info *info)
+{
+	for (unsigned i = 0; i < info->ptx_count; i++) {
+		const struct cudart_ptx_ref *ref = &info->ptx[i];
+		struct cudart_ptx *copy = &record->ptx[i];
+
+		copy->data = malloc(ref->length + 1);
+		if (copy->data == NULL) {
+			ptx_free(record);
+			return (-1);
+		}
+		memcpy(copy->data, (const char *)data + ref->offset, ref->length);
+		copy->data[ref->length] = '\0';
+		copy->length = ref->length;
+		copy->sm = ref->sm;
+		copy->suffix = ref->suffix;
+		record->ptx_count = i + 1;
+	}
+	return (0);
+}
+
 void **
 __cudaRegisterFatBinary(void *wrapper_pointer)
 {
 	struct cudart_fatbin_wrapper *wrapper = wrapper_pointer;
 	struct cudart_fatbin *record;
 	struct cudart_container_info info;
-	size_t ptx_length;
 	unsigned members;
 	char reason[128];
 
@@ -104,7 +134,6 @@ __cudaRegisterFatBinary(void *wrapper_pointer)
 	    sizeof(reason)) != 0)
 		return (cudart_fatbin_refused(reason));
 	members = info.members;
-	ptx_length = info.ptx_length;
 
 	pthread_mutex_lock(&cudart_registry_lock);
 	if (cudart_fatbin_count >= CUDART_MAX_FATBINS) {
@@ -124,19 +153,11 @@ __cudaRegisterFatBinary(void *wrapper_pointer)
 		pthread_mutex_unlock(&cudart_registry_lock);
 		return (cudart_fatbin_refused("host memory is exhausted"));
 	}
-	if (ptx_length > 0) {
-		record->ptx = malloc(ptx_length + 1);
-		if (record->ptx == NULL) {
-			cubins_free(record);
-			free(record);
-			pthread_mutex_unlock(&cudart_registry_lock);
-			return (cudart_fatbin_refused("host memory is "
-			    "exhausted"));
-		}
-		memcpy(record->ptx, (const char *)wrapper->data + info.ptx_offset,
-		    ptx_length);
-		record->ptx[ptx_length] = '\0';
-		record->ptx_length = ptx_length;
+	if (ptx_copy(record, wrapper->data, &info) != 0) {
+		cubins_free(record);
+		free(record);
+		pthread_mutex_unlock(&cudart_registry_lock);
+		return (cudart_fatbin_refused("host memory is exhausted"));
 	}
 	cudart_fatbins[cudart_fatbin_count++] = record;
 	pthread_mutex_unlock(&cudart_registry_lock);
@@ -200,7 +221,7 @@ __cudaUnregisterFatBinary(void **handle)
 			(void)cuModuleUnload(record->modules[i]);
 	free(record->kernels);
 	cudart_symbols_free(record);
-	free(record->ptx);
+	ptx_free(record);
 	cubins_free(record);
 	free(record);
 	pthread_mutex_unlock(&cudart_registry_lock);

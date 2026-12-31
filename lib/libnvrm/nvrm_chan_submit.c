@@ -105,7 +105,7 @@ check_elements(nvrm_chan *ch, const nvrm_gp_entry *e, unsigned n)
 		    "one element"));
 	for (i = 0; i < n; i++) {
 		if (e[i].va == 0 || (e[i].va & 3) != 0 ||
-		    e[i].va >= (1ULL << 40))
+		    e[i].va >= (1ULL << NVRM_GP_ENTRY_VA_BITS))
 			return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
 			    "element %u has "
 			    "an invalid GPU address", i));

@@ -28,10 +28,12 @@ nvrm_fake_mem_obj_unref(fake_obj *o)
 		return;
 	nvrm_va_free(d->region[o->place == NVRM_PLACE_VIDMEM ? 0 : 1], o->off,
 	    o->bytes);
+	nvrm_fake_mem_lock();
 	for (pp = &d->objs; *pp != o; pp = &(*pp)->next)
 		;
 	*pp = o->next;
 	nvrm_fake_mem_st.live_objects--;
+	nvrm_fake_mem_unlock();
 	free(o);
 }
 
@@ -58,15 +60,17 @@ obj_new(fake_dev *d, int place, uint64_t bytes, uint64_t align,
 		return (NULL);
 	}
 	o->dev = d;
-	o->serial = nvrm_fake_mem_st.next_serial++;
 	o->off = off;
 	o->bytes = bytes;
 	o->page_size = page_size;
 	o->place = place;
 	o->refs = 1;
+	nvrm_fake_mem_lock();
+	o->serial = nvrm_fake_mem_st.next_serial++;
 	o->next = d->objs;
 	d->objs = o;
 	nvrm_fake_mem_st.live_objects++;
+	nvrm_fake_mem_unlock();
 	return (o);
 }
 
@@ -122,7 +126,9 @@ nvrm_fake_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 	}
 	m->c = c;
 	m->o = o;
+	nvrm_fake_mem_lock();
 	m->serial = nvrm_fake_mem_st.next_wrapper++;
+	nvrm_fake_mem_unlock();
 	m->bytes = o->bytes;
 	nvrm_fake_mem_wrapper_add(c, m);
 	out->bytes = o->bytes;
@@ -153,7 +159,9 @@ nvrm_fake_mem_register(nvrm_bclient *c, void *addr, uint64_t bytes,
 	}
 	m->c = c;
 	m->user = addr;
+	nvrm_fake_mem_lock();
 	m->serial = nvrm_fake_mem_st.next_wrapper++;
+	nvrm_fake_mem_unlock();
 	m->bytes = bytes;
 	nvrm_fake_mem_wrapper_add(c, m);
 	out->bytes = bytes;
@@ -181,11 +189,14 @@ static int
 mapped_somewhere(const nvrm_bmem *m)
 {
 	const fake_map *g;
+	int found = 0;
 
+	nvrm_fake_mem_lock();
 	for (g = m->c->maps; g != NULL; g = g->next)
 		if (same_wrapper(g, m))
-			return (1);
-	return (0);
+			found = 1;
+	nvrm_fake_mem_unlock();
+	return (found);
 }
 
 int
@@ -198,6 +209,8 @@ nvrm_fake_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen)
 		free(m);
 		return (NVRM_OK);
 	}
+	if (nvrm_fake_chan_busy_release(m->c, "free of memory", err, errlen) != NVRM_OK)
+		return (NVRM_E_BUSY);
 	/* Still mapped (an unmap was refused): like the RM, the mapping keeps
 	 * the memory alive, until the client closes. */
 	if (mapped_somewhere(m)) {
@@ -257,9 +270,11 @@ nvrm_fake_map_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va, uint64_t offset,
 	g->o = m->o;
 	g->user = m->user;
 	g->read_only = read_only;
+	nvrm_fake_mem_lock();
 	g->next = r->c->maps;
 	r->c->maps = g;
 	nvrm_fake_mem_st.live_maps++;
+	nvrm_fake_mem_unlock();
 	return (NVRM_OK);
 }
 
@@ -272,13 +287,17 @@ nvrm_fake_unmap_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va, uint64_t length,
 	(void)length;
 	if (!owner)
 		return (NVRM_OK);
+	if (nvrm_fake_chan_busy_release(r->c, "unmap of memory", err, errlen) != NVRM_OK)
+		return (NVRM_E_BUSY);
 	INJECT(NVRM_FAKE_OP_UNMAP_GPU, err, errlen);
+	nvrm_fake_mem_lock();
 	for (pp = &r->c->maps; !same_wrapper(*pp, m) || (*pp)->va != va;
 	    pp = &(*pp)->next)
 		;
 	g = *pp;
 	*pp = g->next;
 	nvrm_fake_mem_st.live_maps--;
+	nvrm_fake_mem_unlock();
 	free(g);
 	return (NVRM_OK);
 }

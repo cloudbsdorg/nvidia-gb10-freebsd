@@ -67,6 +67,32 @@ cudaHostUnregister(void *ptr)
 }
 
 cudaError_t
+cudaHostGetFlags(unsigned int *pFlags, void *pHost)
+{
+	cudaError_t status;
+	CUresult result;
+
+	if (pFlags == NULL || pHost == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the flags query wants both pointers"));
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	if (cudart_driver_api.cuMemHostGetFlags == NULL)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "the driver does not provide the flags of pinned host "
+		    "memory"));
+	status = cudart_context_ensure(NULL);
+	if (status != cudaSuccess)
+		return (status);
+	result = cudart_driver_api.cuMemHostGetFlags(pFlags, pHost);
+	if (result != CUDA_SUCCESS)
+		return (cudart_driver_fail(result, "the driver could not "
+		    "report the flags of the pinned host memory"));
+	return (cudaSuccess);
+}
+
+cudaError_t
 cudaHostGetDevicePointer(void **pDevice, void *pHost, unsigned int flags)
 {
 	const unsigned int no_flags = 0;

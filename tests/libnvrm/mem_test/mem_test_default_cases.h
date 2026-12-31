@@ -30,7 +30,7 @@ test_default_page(void)
 	 * 4 KiB aligned one may start off a 64 KiB boundary, a 64 KiB aligned
 	 * one (the nvrm_mem(3) example) never does */
 	{
-		nvrm_va_params small = { 0, 0, 4 * KiB, 0, 0 };
+		nvrm_va_params small = { .bytes = 4 * KiB };
 		nvrm_va_params vp4 = { 0, 0, 1 * MiB, 0, 0 };
 		nvrm_va_params vp64 = { 0, 0, 1 * MiB, 64 * KiB, 0 };
 		uint64_t a0, a4, a64;
@@ -217,7 +217,7 @@ test_fork_child(void)
 {
 	nvrm_client *cl;
 	nvrm_mem *m, *unmapped, *x = NULL;
-	nvrm_va_params vp = { 0, 0, 1 * MiB, 0, 0 };
+	nvrm_va_params vp = { .bytes = 1 * MiB };
 	nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, 4096, 0, 0 };
 	nvrm_gpu_map_params gp;
 	nvrm_client_stats st = { 0 };

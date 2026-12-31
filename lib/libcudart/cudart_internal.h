@@ -108,10 +108,28 @@ struct cudart_cubin_ref {
 	size_t length;
 };
 
+/* One PTX member: where it is in the container and the capability it is for. */
+#define CUDART_MAX_PTX 8
+#define CUDART_REASON_BYTES 1024
+struct cudart_ptx_ref {
+	size_t offset;
+	size_t length;
+	unsigned sm;
+	char suffix;
+};
+
 struct cudart_container_info {
 	unsigned members;
+	/* Every PTX member the runtime can use, in the order of the container (the PTX of a target it cannot read is not one of them),
+	 * and the first of them in the fields below. */
+	unsigned ptx_count;
+	struct cudart_ptx_ref ptx[CUDART_MAX_PTX];
 	size_t ptx_offset;
 	size_t ptx_length;
+	/* The capability the PTX is for (the number of sm_75: 75) and its
+	 * suffix (a or f, or 0); zero when the container does not say. */
+	unsigned ptx_sm;
+	char ptx_suffix;
 	/* The compiled members that are cuda-native cubins, in the order of
 	 * the container, and a line that names every member, for the
 	 * refusal that lists them. */

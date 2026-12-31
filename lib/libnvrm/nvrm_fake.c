@@ -32,6 +32,7 @@ uint32_t nvrm_fake_inject_engine = NVRM_ENGINE__COUNT;
 static int inject_zcull_fail;
 static int inject_atom_fail;
 static uint64_t inject_atom_size;
+static uint64_t inject_va_granule;
 
 void
 nvrm_fake_inject(int prop, int reason)
@@ -103,9 +104,29 @@ nvrm_fake_inject_atom_size(uint64_t bytes, int reason)
 	inject_atom_fail = reason;
 }
 
+/* The granule a fixed reservation is judged by now: the one a test set, else
+ * the one of the device. */
+uint64_t
+nvrm_fake_va_granule_now(uint64_t device_granule)
+{
+	return (inject_va_granule != 0 ? inject_va_granule : device_granule);
+}
+
+/* A granule is a power of two of at least 4 KiB (0 takes the injection
+ * back): anything else is refused and nothing changes. */
+int
+nvrm_fake_inject_va_granule(uint64_t granule)
+{
+	if (granule != 0 && (granule < 4096 || (granule & (granule - 1)) != 0))
+		return (-1);
+	inject_va_granule = granule;
+	return (0);
+}
+
 void
 nvrm_fake_inject_clear(void)
 {
+	inject_va_granule = 0;
 	nvrm_fake_inject_monitor_on = 0;
 	nvrm_fake_inject_monitor_bits = 0;
 	nvrm_fake_inject_engine = NVRM_ENGINE__COUNT;
@@ -151,12 +172,22 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 	}
 	env = getenv("NVRM_FAKE_FAIL");
 	be->fail = env != NULL ? env : "";
-	if (strcmp(be->fail, "open") == 0) {
+	if (nvrm_fake_fail_check(err, errlen) != NVRM_OK) {
+		free(be);
+		return (NVRM_E_INVAL);
+	}
+	nvrm_fake_foreign_read();
+	if (nvrm_fake_progress_check(err, errlen) != NVRM_OK) {
+		free(be);
+		return (NVRM_E_INVAL);
+	}
+	if (nvrm_fake_fail("open")) {
 		snprintf(err, errlen, "fake backend: open failed (injected)");
 		free(be);
+		nvrm_fake_fail_report();
 		return (NVRM_E_OPEN);
 	}
-	if (strcmp(be->fail, "version") == 0) {
+	if (nvrm_fake_fail("version")) {
 		snprintf(err, errlen, "fake backend: version mismatch "
 		    "(injected): module 0.0.0, libnvrm built for %s",
 		    NVRM_RM_VERSION);
@@ -176,8 +207,8 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 			char known[NVRM_FAKE_PROFILES_MAX * PROFILE_NAME_MAX];
 
 			nvrm_fake_profile_names(known, sizeof(known));
-			snprintf(err, errlen, "fake backend: unknown profile "
-			    "\"%.*s\" in NVRM_FAKE_PROFILE; exact names: %s",
+			snprintf(err, errlen, "fake: unknown profile "
+			    "\"%.*s\"; exact names: %s",
 			    (int)(len > PROFILE_NAME_ECHO_MAX ? PROFILE_NAME_ECHO_MAX : len), p, known);
 			free(be);
 			return (NVRM_E_INVAL);
@@ -202,6 +233,7 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 	be->fd = pfd[0];
 	last_fd = be->fd;
 	*bep = be;
+	nvrm_fake_fail_opened();
 	return (NVRM_OK);
 }
 
@@ -211,6 +243,7 @@ fake_close(nvrm_backend *be)
 	close(be->fd);
 	last_fd = -1;
 	free(be);
+	nvrm_fake_fail_closed();
 }
 
 static void
@@ -235,13 +268,13 @@ fake_list_gpus(nvrm_backend *be, uint32_t *ids, unsigned max, unsigned *n,
 {
 	unsigned i;
 
-	if (strcmp(be->fail, "list") == 0) {
+	if (nvrm_fake_fail("list")) {
 		snprintf(err, errlen,
 		    "fake backend: listing failed (injected)");
 		return (NVRM_E_IO);
 	}
 	*n = 0;
-	if (strcmp(be->fail, "nogpu") == 0)
+	if (nvrm_fake_fail("nogpu"))
 		return (NVRM_OK);
 	for (i = 0; i < be->nprofiles && i < max; i++)
 		ids[(*n)++] = ((i + 1) << FAKE_GPU_ID_INDEX_SHIFT) | (uint32_t)(be->sel[i] - nvrm_fake_profiles);
@@ -254,7 +287,7 @@ fake_gpu_open(nvrm_backend *be, uint32_t id, nvrm_gpu **gpu, char *err,
 {
 	nvrm_gpu *g;
 
-	if (strcmp(be->fail, "gpu_open") == 0) {
+	if (nvrm_fake_fail("gpu_open")) {
 		snprintf(err, errlen, "fake backend: attaching the GPU "
 		    "failed (injected)");
 		return (NVRM_E_IO);
@@ -399,6 +432,40 @@ nvrm_fake_gpu_vram_kb(const nvrm_gpu *g)
 	    g->p->val[NVRM_P_VRAM_KB]);
 }
 
+unsigned
+nvrm_fake_gpu_va_bits(const nvrm_gpu *g)
+{
+	return (g->p->va_bits != 0 ? g->p->va_bits : 49);
+}
+
+/*
+ * What the RM asks of a fixed reservation on a part: the larger of the big
+ * page size and the compression page size of its VA space (gpu_vaspace.c
+ * gvaspaceApplyDefaultAlignment).  The numbers are simulated, not a
+ * measurement of a chip, except where a profile says that a card gave them:
+ * the big page size of the Pascal and later GMMU formats (64 KiB,
+ * gpu_vaspace.c bigPageSize) and a compression page size of 128 KiB.  A card
+ * reports them through NV0080_CTRL_CMD_DMA_ADV_SCHED_GET_VA_CAPS (the library
+ * reads it there).  A test may set the granule of a part.
+ */
+uint64_t
+nvrm_fake_gpu_va_big_page(const nvrm_gpu *g)
+{
+	return (g->p->va_big_page != 0 ? g->p->va_big_page : FAKE_VA_BIG_PAGE);
+}
+
+uint64_t
+nvrm_fake_gpu_va_granule(const nvrm_gpu *g)
+{
+	return (g->p->va_granule != 0 ? g->p->va_granule : FAKE_VA_GRANULE);
+}
+
+uint64_t
+nvrm_fake_gpu_system_bytes(const nvrm_gpu *g)
+{
+	return (g->p->system_bytes);
+}
+
 uint32_t
 nvrm_fake_gpu_id(const nvrm_gpu *g)
 {
@@ -410,7 +477,7 @@ fake_limit(nvrm_backend *be, int allow_alloc)
 {
 	static const unsigned long cmds[] = { FIONREAD };
 
-	if (strcmp(be->fail, "limit") == 0)
+	if (nvrm_fake_fail("limit"))
 		return (NVRM_E_CAPSICUM);
 	return (nvrm_cap_limit_fd(be->fd, cmds, 1));
 }

@@ -14,7 +14,10 @@
 	const char *name = "unknown"; \
 	cuGetErrorName(err, &name); \
 	printf("%s: %s\n", #call, name); \
-	if (err != CUDA_SUCCESS) return (1); \
+	if (err != CUDA_SUCCESS) { \
+		printf("  reason: %s\n", cudaNativeFailureReason()); \
+		return (1); \
+	} \
 } while (0)
 
 int

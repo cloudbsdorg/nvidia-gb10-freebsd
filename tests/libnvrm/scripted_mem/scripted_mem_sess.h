@@ -58,6 +58,9 @@ static struct {
 	uint64_t	surf_size;
 	uint64_t	page_size;	/* the page size query answers, or NOVERRIDE */
 	int		no_page_query;	/* the RM has no page size query */
+	NvU32		va_big, va_comp;	/* the big page size and the compression page size it reports (0: 64 KiB, 128 KiB) */
+	int		va_caps_fail;	/* the VA caps control fails */
+	int		nva_caps;	/* the VA caps were asked */
 	int		npagesize;	/* the page size query was asked */
 	int		fail_map_open;	/* opening /dev/nvidiaN fails */
 	int		map_dev_null;	/* /dev/nvidiaN is a node that cannot be mapped */
@@ -97,6 +100,8 @@ static struct {
 	int		nex;
 	/* the channel model */
 	uint32_t	classes[CLS_MAX];	/* the class list of the device */
+	uint64_t	arch, impl;	/* what the RM reports the device is */
+	unsigned	narch;	/* how often it was asked */
 	unsigned	nclasses;
 	uint32_t	want_entries;	/* the ring size the test asks for */
 	uint32_t	token;		/* the work submit token answered */
@@ -188,7 +193,10 @@ device_class_list(void)
 	M.classes[70] = CLS_COPY;
 	M.classes[71] = CLS_I2M;
 	M.classes[72] = CLS_2D;
+	M.classes[73] = CLS_USERMODE;	/* the library asks for the usermode class of the device's own list */
 	M.nclasses = 126;
+	M.arch = NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GB200;
+	M.impl = NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GB206;
 }
 
 /* A new session on a descriptor: its counters start again (a descriptor

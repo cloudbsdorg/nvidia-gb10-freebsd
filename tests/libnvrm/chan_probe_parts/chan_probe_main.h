@@ -86,9 +86,36 @@ banner(nvrm_ctx *ctx, unsigned n)
 	    (uintmax_t)step_ns);
 }
 
+/* chan_probe --copy [--json]: the copy channel steps only. */
+static void
+copy_banner(nvrm_ctx *ctx, unsigned n)
+{
+	printf("INFO backend %s, %u GPU(s), copy channel probe, wait timeout %ju ns\n",
+	    nvrm_backend_name(ctx), n, (uintmax_t)wait_ns);
+}
+
+static void
+json_tail_copy(const void *rec)
+{
+	(void)rec;
+}
+
+static void
+print_json_copy(void)
+{
+	probe_json_doc("chan-probe-copy/1", gpus, ngpus, sizeof(gpus[0]),
+	    json_tail_copy);
+}
+
 int
 main(int argc, char **argv)
 {
+	int copy_mode = argc > 1 && strcmp(argv[1], "--copy") == 0;
+
+	if (copy_mode) {
+		argc--;
+		argv++;
+	}
 	if (probe_args(argc, argv) != 0)
 		return (2);
 	/* The timeout of every wait and the deadline of every step: both have
@@ -97,6 +124,9 @@ main(int argc, char **argv)
 	wait_ns = env_u64("BOOT_CHAN_WAIT_NS", WAIT_TIMEOUT_DEFAULT_NS);
 	step_ns = env_u64("BOOT_CHAN_STEP_NS",
 	    STEP_SECONDS_DEFAULT * 1000000000ULL);
+	if (copy_mode)
+		return (probe_main(copy_banner, print_json_copy, gpus,
+		    sizeof(gpus[0]), MAX_GPUS, &ngpus, run_gpu_copy));
 	return (probe_main(banner, print_json, gpus, sizeof(gpus[0]), MAX_GPUS,
 	    &ngpus, run_gpu));
 }

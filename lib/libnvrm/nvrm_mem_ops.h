@@ -36,6 +36,12 @@ typedef struct nvrm_open_cfg {
 
 typedef struct nvrm_vainfo {
 	uint64_t	base, end;
+	/* The alignment and the size unit of a fixed reservation: what the RM
+	 * asks of one is an address that is a multiple of the larger of its big
+	 * page size and its compression page size, and a size raised to a
+	 * multiple of the big page size (a power of two; 0: not known, 2 MiB is
+	 * taken). */
+	uint64_t	granule;
 } nvrm_vainfo;
 
 /* What the core asks for; the core has chosen the place already. */
@@ -96,6 +102,7 @@ struct nvrm_va_req {
 	uint64_t	align;	/* a power of two, at least 4 KiB */
 	int		sparse;	/* unmapped addresses read as zero */
 	int		fixed;	/* the address is the caller's own */
+	uint64_t	limit;	/* the reservation must end by here (0: anywhere) */
 };
 
 typedef struct nvrm_mem_ops {

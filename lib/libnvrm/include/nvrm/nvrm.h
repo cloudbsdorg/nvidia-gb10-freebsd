@@ -48,11 +48,12 @@
  * NVRM_2.1 for the extended device, memory and compute calls,
  * NVRM_2.2 for the monitor, NVRM_2.3 for semaphores and events,
  * NVRM_2.4 for current device memory, the RM device instance and the
- * managed session).
+ * managed session, NVRM_2.5 for the limit of a VA reservation and the address
+ * limits of the classes, NVRM_2.6 for the source of the compute capability).
  * PROVISIONAL: the interface and the structures below are frozen at the first
  * package release and not before; a future version may still reshape them. */
 #define NVRM_API_MAJOR		2
-#define NVRM_API_MINOR		4
+#define NVRM_API_MINOR		6
 
 #include <nvrm/nvrm_info.h>
 #include <nvrm/nvrm_device.h>

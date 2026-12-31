@@ -927,9 +927,28 @@ and
 .Fn cuMemHostAlloc
 allocate system memory the caller writes to with ordinary stores.
 .Fn cuMemHostAlloc
-accepts only zero flags.
-Requesting any allocation flag returns
-.Dv CUDA_ERROR_NOT_SUPPORTED .
+takes the three flags of the CUDA documentation, alone or in any combination:
+.Dv CU_MEMHOSTALLOC_PORTABLE ,
+.Dv CU_MEMHOSTALLOC_DEVICEMAP
+and
+.Dv CU_MEMHOSTALLOC_WRITECOMBINED ;
+any other bit returns
+.Dv CUDA_ERROR_INVALID_VALUE
+and makes nothing.
+The memory is pinned and has a device address in every case.
+.Fn cuMemHostGetDevicePointer
+answers for memory made with the device-map flag, at any byte of it, and
+refuses memory made without it, as the documentation says it will.
+Portable memory is the caller's in every context, one made before or after it:
+it can be queried, freed, and read or written by the copies in any of them (the
+device address is the one of the context that made it, and another context
+asking for it gets
+.Dv CUDA_ERROR_NOT_SUPPORTED ) .
+Memory that is not portable belongs to its own context.
+The write-combined flag is taken and the memory is not mapped write-combined:
+it is ordinary cached memory, which every read and write sees correctly, and
+which is only slower to write across the bus than write-combined memory would
+be.
 The device pointer of an allocation is the address the GPU knows the memory
 by: for the nvrm provider it is a range of the address space of the RM
 client of the context.
@@ -1031,7 +1050,14 @@ Architecture suffixes require an exact numeric match.
 An unbounded pointer or malformed image returns
 .Dv CUDA_ERROR_INVALID_IMAGE .
 A container without a compatible member returns
-.Dv CUDA_ERROR_NO_BINARY_FOR_GPU .
+.Dv CUDA_ERROR_NO_BINARY_FOR_GPU ,
+and
+.Fn cudaNativeFailureReason
+names the device and the members:
+no image is loaded that was made for another generation:
+a cubin is only for the capability it was made for,
+and PTX only for a device of its capability or a later one.
+libcudart chooses its image by the same rule.
 .Pp
 .Fn cuModuleLoadData
 and
@@ -1655,8 +1681,8 @@ take the direction from the addresses.
 .Fn cuMemcpy
 uses the default stream and completes before returning.
 .Fn cuMemHostGetFlags
-reports the default flags for a host allocation owned by the current
-context and rejects caller-registered storage.
+reports the flags the allocation was made with, for a host allocation of the
+current context (or any portable one), and rejects caller-registered storage.
 .Pp
 .Fn cuMemsetD16
 fills a halfword-aligned range on the default stream before returning.

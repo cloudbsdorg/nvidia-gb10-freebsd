@@ -54,14 +54,15 @@
 #include <ctrl/ctrl0000/ctrl0000gpu.h>
 #include <ctrl/ctrl0000/ctrl0000unix.h>
 #include <ctrl/ctrl0041.h>
+#include <ctrl/ctrl0080/ctrl0080dma.h>
 #include <ctrl/ctrl0080/ctrl0080gpu.h>
 #include <ctrl/ctrl2080/ctrl2080bios.h>
 #include <ctrl/ctrl2080/ctrl2080bus.h>
 #include <ctrl/ctrl2080/ctrl2080fb.h>
 #include <ctrl/ctrl2080/ctrl2080gpu.h>
+#include <ctrl/ctrl2080/ctrl2080mc.h>
 #include <ctrl/ctrl2080/ctrl2080gr.h>
 #include <ctrl/ctrl2080/ctrl2080gsp.h>
-#include <ctrl/ctrl2080/ctrl2080mc.h>
 #include <ctrl/ctrlc36f.h>
 #include <ctrl/ctrla06c.h>
 
@@ -85,6 +86,8 @@
 #include "rm_mem_test/rm_mem_test_chan_cases.h"
 
 #include "rm_mem_test/rm_mem_test_chan_cases_2.h"
+
+#include "rm_mem_test/rm_mem_test_gap_cases.h"
 
 #include "rm_mem_test/rm_mem_test_chan_cases_3.h"
 

@@ -173,15 +173,22 @@ rm_doorbell(nvrm_bchan *b)
 	*p = rm_token(b);
 }
 
-/* The error of the channel: the status of the first notification of the
- * notifier page.  Zero means alive. */
+/* The error of the channel: the first notification of the notifier page.  Zero status means alive.  The RM fills a notification in the
+ * order time stamp, info32, info16, status (nvgputypes.h) and posts it with status IN_PROGRESS | VALUE 0xFFFF
+ * (kernel_channel.c, kchannelNotifyWorkSubmitToken: the same word for every notification), so the status of an error is 0xFFFF
+ * and the error itself is in info32 (the Xid 31 of a page fault).  A notifier that has a status and no info32 reports its status. */
 static uint32_t
 rm_error(nvrm_bchan *b)
 {
 	const volatile NvNotification *n;
+	uint32_t status, info;
 
 	n = (const volatile NvNotification *)b->notif.cpu;
-	return ((uint32_t)n->status);
+	status = (uint32_t)n->status;
+	if (status == 0)
+		return (0);
+	info = (uint32_t)n->info32;
+	return (info != 0 ? info : status);
 }
 
 /* The progress count of the client: it changes when any of its channels
@@ -192,16 +199,55 @@ rm_progress_gen(nvrm_bclient *bc)
 	return (bc->progress);
 }
 
-/* Sleep for a slice: an RM completion event can replace this polling delay. */
+/* The sleep of the polling wait: this backend polls (nothing wakes the sleeper: no RM event is registered for the channel), so a
+ * sleep of the caller's whole slice would add up to a slice to every wait that did not find the work done at its first look (100 ms on
+ * the GA106M on 2026-12-29).  0 is the spin.  The state is the client's, read and written with atomics: the channels of a client wait
+ * from several threads, and a race only picks another step of the same schedule. */
+uint64_t
+nvrm_rm_poll_step(nvrm_bclient *bc, uint64_t gen)
+{
+	uint64_t next, cur, sum;
+
+	if (__atomic_exchange_n(&bc->poll_gen, gen, __ATOMIC_RELAXED) != gen) {
+		__atomic_store_n(&bc->poll_ns, NVRM_RM_POLL_FIRST_NS, __ATOMIC_RELAXED);
+		__atomic_store_n(&bc->poll_sum, 0, __ATOMIC_RELAXED);
+		return (0);
+	}
+	cur = __atomic_load_n(&bc->poll_ns, __ATOMIC_RELAXED);
+	if (cur == 0)
+		cur = NVRM_RM_POLL_FIRST_NS;
+	sum = __atomic_load_n(&bc->poll_sum, __ATOMIC_RELAXED) + cur;
+	__atomic_store_n(&bc->poll_sum, sum, __ATOMIC_RELAXED);
+	/* the sleeps hold at the first length until the hold has been slept, then double up to the ceiling */
+	next = sum < NVRM_RM_POLL_HOLD_NS ? cur :
+	    (cur * 2 > NVRM_RM_POLL_CEILING_NS ? NVRM_RM_POLL_CEILING_NS : cur * 2);
+	__atomic_store_n(&bc->poll_ns, next, __ATOMIC_RELAXED);
+	return (cur);
+}
+
+/* Wait for progress of the client: the schedule above, never longer than the caller's slice.  An RM completion event can replace this
+ * polling delay. */
 static int
 rm_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
 {
 	struct timespec ts;
+	uint64_t ns, start;
 
-	(void)bc;
-	(void)gen;
-	ts.tv_sec = (time_t)(slice_ns / NVRM_NSEC_PER_SEC);
-	ts.tv_nsec = (long)(slice_ns % NVRM_NSEC_PER_SEC);
+	ns = nvrm_rm_poll_step(bc, gen);
+	if (ns == 0) {
+		/* the spin: look again after NVRM_RM_SPIN_NS without a system call that sleeps */
+		(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+		start = (uint64_t)ts.tv_sec * NVRM_NSEC_PER_SEC + (uint64_t)ts.tv_nsec;
+		do {
+			(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+		} while ((uint64_t)ts.tv_sec * NVRM_NSEC_PER_SEC + (uint64_t)ts.tv_nsec - start <
+		    (NVRM_RM_SPIN_NS < slice_ns ? NVRM_RM_SPIN_NS : slice_ns));
+		return (0);
+	}
+	if (ns > slice_ns)
+		ns = slice_ns;
+	ts.tv_sec = (time_t)(ns / NVRM_NSEC_PER_SEC);
+	ts.tv_nsec = (long)(ns % NVRM_NSEC_PER_SEC);
 	(void)clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
 	return (0);
 }

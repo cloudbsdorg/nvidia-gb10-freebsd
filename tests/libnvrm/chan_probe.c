@@ -37,5 +37,7 @@
 
 #include "chan_probe_parts/chan_probe_release.h"
 
+#include "chan_probe_parts/chan_probe_copy.h"
+
 #include "chan_probe_parts/chan_probe_main.h"
 

@@ -5,38 +5,6 @@
  * chan_test_create_cases.h - 4 test cases: create_smoke, incomplete_waits, one_batch, ... of chan_test.  Included by chan_test.c, in order; not a file of its own.
  */
 
-typedef struct copy_frame {
-	uint64_t	in;
-	uint64_t	out;
-	uint32_t	pitch_in;
-	uint32_t	pitch_out;
-	uint32_t	length;
-	uint32_t	lines;
-	uint32_t	launch;
-} copy_frame;
-
-static unsigned
-put_copy_frame(test_buf *b, unsigned pos, const copy_frame *f)
-{
-	uint64_t in = f->in, out = f->out;
-	uint32_t pitch_in = f->pitch_in, pitch_out = f->pitch_out;
-	uint32_t length = f->length, lines = f->lines, launch = f->launch;
-
-	put_inc(b, pos, 4, NVRM_FAKE_COPY_OFFSET_IN_UPPER, 4);
-	put_word(b, pos + 1, (uint32_t)(in >> 32));
-	put_word(b, pos + 2, (uint32_t)in);
-	put_word(b, pos + 3, (uint32_t)(out >> 32));
-	put_word(b, pos + 4, (uint32_t)out);
-	put_inc(b, pos + 5, 4, NVRM_FAKE_COPY_PITCH_IN, 4);
-	put_word(b, pos + 6, pitch_in);
-	put_word(b, pos + 7, pitch_out);
-	put_word(b, pos + 8, length);
-	put_word(b, pos + 9, lines);
-	put_word(b, pos + 10, nvrm_method_immd(4, NVRM_FAKE_COPY_LAUNCH_DMA,
-	    launch));
-	return (pos + 11);
-}
-
 static void
 make_nops(test_buf *b, unsigned n)
 {

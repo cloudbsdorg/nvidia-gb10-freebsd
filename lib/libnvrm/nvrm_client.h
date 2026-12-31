@@ -21,6 +21,29 @@ int	nvrm_va_take(nvrm_va *va, uint64_t addr, uint64_t size);
 uint64_t nvrm_va_free_bytes(const nvrm_va *va);
 unsigned nvrm_va_extents(const nvrm_va *va);
 
+/*
+ * The low window.  The fields that take an address below 2^40 (the GP
+ * entries of a pushbuffer, the host semaphores of the narrow host classes,
+ * the report semaphore and the QMD of a launch) are narrower than the VA
+ * space, and a general reservation that fills the range below 2^40 leaves no
+ * place for them.  A client keeps a window just below 2^40 for those
+ * reservations (the ones that ask for a limit), the general reservations never
+ * go into it, and when it is full a reservation with a limit asks the backend
+ * again.  Its size is what a client may hold at once, each part named:
+ *   channels         NVRM_VA_WINDOW_CHANNELS channels at the default ring
+ *   launch areas     NVRM_VA_WINDOW_COMPUTE_QUEUES queues, each at most
+ *                    NVRM_VA_WINDOW_AREA_BYTES (checked in nvrm_compute.c)
+ *   semaphore pools  NVRM_VA_WINDOW_SEM_POOLS pools of the most slots
+ * rounded up to NVRM_VA_WINDOW_ALIGN.
+ */
+enum {
+	NVRM_VA_WINDOW_CHANNELS = 64,
+	NVRM_VA_WINDOW_COMPUTE_QUEUES = 16,
+	NVRM_VA_WINDOW_SEM_POOLS = 4,
+	NVRM_VA_WINDOW_AREA_BYTES = 64 * 1024,
+	NVRM_VA_WINDOW_ALIGN = 2 * 1024 * 1024
+};
+
 /* The CPU memory attribute rule (nvrm_mem.c).  wc is the capability flag
  * os_device_wc_active as the device reports it; coherency is NVRM_COH_*. */
 int	nvrm_cpu_attr_rule(int place, int coherency, const nvrm_platform *host,
@@ -103,6 +126,13 @@ struct nvrm_client {
 	nvrm_bclient	*bc;
 	nvrm_va		*va;
 	uint64_t	va_base, va_end;
+	uint64_t	va_granule;	/* nvrm_vainfo.granule, never 0 */
+	nvrm_va		*low;		/* the low window (NULL: none) */
+	uint64_t	low_base, low_end;
+	uint32_t	va_class[NVRM_VA_CLASSES];	/* host, compute, copy */
+	/* what the local memory area is sized from (the device's own, 0 when it
+	 * reports none): the TPCs and the SMs of a TPC */
+	uint32_t	tpc_count, mp_per_tpc;
 	nvrm_reserve	*reserves;
 	nvrm_gmap	*gmaps;
 	nvrm_mem	*mems;
@@ -139,6 +169,13 @@ struct nvrm_client {
 	 * under it.  A close while another thread is inside a call on the
 	 * client's objects is not supported (the handles are gone). */
 	pthread_mutex_t	errlock;
+	/* The list `channels` is walked by every channel's refresh (under that
+	 * channel's own lock, not the client's) while another thread creates or
+	 * destroys one: readers hold this for reading, the changes hold it for
+	 * writing, and a channel is unlinked before its backend record goes.
+	 * Order: a channel's lock, then this; errlock before this; nothing is
+	 * taken while it is held. */
+	pthread_rwlock_t chanlist;
 	char		errmsg[160];
 };
 

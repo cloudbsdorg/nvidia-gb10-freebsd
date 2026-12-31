@@ -25,6 +25,7 @@ source 1 os 0
 source 2 derived 0
 source 3 family 0
 source 4 board 0
+source 5 sm_version 10
 reason 1 not_queried 0
 reason 2 rm_control_failed 0
 reason 3 rm_not_supported 0
@@ -42,6 +43,7 @@ reason 14 version_inconsistent 2
 reason 15 family_has_no_value 6
 reason 16 no_sample 7
 reason 17 no_control 7
+reason 18 sm_version_unknown 10
 error 1 no_backend 0
 error 2 open_failed 0
 error 3 version_mismatch 0

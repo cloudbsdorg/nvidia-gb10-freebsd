@@ -25,6 +25,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <ctrl/ctrl2080/ctrl2080mc.h>
+
 #include "nvrm_internal.h"
 #include "nvrm_fake.h"
 #include "nvrm_rm_sys.h"
@@ -44,6 +46,10 @@
 #include "core_test/core_test_field_cases.h"
 
 #include "core_test/core_test_fake_cases.h"
+
+#include "core_test/core_test_page_cases.h"
+
+#include "core_test/core_test_gap_cases.h"
 
 #include "core_test/core_test_json_cases.h"
 

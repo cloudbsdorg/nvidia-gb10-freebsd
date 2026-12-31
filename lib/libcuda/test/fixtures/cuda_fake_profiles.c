@@ -45,6 +45,44 @@ const fake_profile fake_profiles[] = {
 		.pci_function = 0,
 		.listed = 1
 	},
+	/*
+	 * Devices of the other generations a library has to run on, named for the
+	 * chip of the card; they are chosen by name (CUDA_NATIVE_FAKE_PROFILE) and
+	 * are not in the default list.  The capability is what the chip tables of
+	 * libnvrm give the family (ga10x 8.6, ad10x 8.9).
+	 */
+	{
+		.profile = "ga106",
+		.name = "cuda-native fake GA106",
+		.uuid = { 0xcb, 0x14, 0xa0, 0x00, 0x00, 0x00, 0x40, 0x00,
+		    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04 },
+		.memory = 12 * FAKE_GIB,
+		.compute_major = 8,
+		.compute_minor = 6,
+		.multiprocessors = 28,
+		.integrated = 0,
+		.pci_domain = 0,
+		.pci_bus = 1,
+		.pci_device = 0,
+		.pci_function = 0,
+		.listed = 0
+	},
+	{
+		.profile = "ad102",
+		.name = "cuda-native fake AD102",
+		.uuid = { 0xcb, 0x14, 0xa0, 0x00, 0x00, 0x00, 0x40, 0x00,
+		    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05 },
+		.memory = 24 * FAKE_GIB,
+		.compute_major = 8,
+		.compute_minor = 9,
+		.multiprocessors = 128,
+		.integrated = 0,
+		.pci_domain = 0,
+		.pci_bus = 1,
+		.pci_device = 0,
+		.pci_function = 0,
+		.listed = 0
+	},
 #ifdef CUDA_NATIVE_TESTING
 	/* Each half of this device spans multiple synthetic address steps. */
 	{ .profile = "tiny", .name = "capacity test", .memory = 16 * 1024,

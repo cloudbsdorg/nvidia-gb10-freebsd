@@ -31,13 +31,13 @@ now_ms(void)
 }
 
 static void
-setup(void)
+setup_profile(const char *profile)
 {
 	nvrm_enum_opts o = { .backend = "fake" };
 	char err[200];
 
 	setenv("NVRM_BACKEND", "fake", 1);
-	setenv("NVRM_FAKE_PROFILE", "discrete", 1);
+	setenv("NVRM_FAKE_PROFILE", profile, 1);
 	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
 	nvrm_fake_chan_manual(0);
 	nvrm_fake_chan_lag(0);
@@ -50,6 +50,12 @@ setup(void)
 	nvrm_kevent_hook = NULL;
 	nvrm_getpid_hook = NULL;
 	fail_calloc_at(0);
+}
+
+static void
+setup(void)
+{
+	setup_profile("discrete");
 }
 
 static void
@@ -261,6 +267,31 @@ eintr_kevent(int kq, const struct kevent *chg, int nchg, struct kevent *out,
 }
 
 /* ---- the pool ---------------------------------------------------------- */
+
+/* A device whose classes have no row of limits, so that the host and the report
+ * semaphore fields have the same limit (the "unknown" profile): the pool is
+ * made all the same. */
+static void
+test_pool_equal_fields(void)
+{
+	nvrm_client *cl;
+
+	setup_profile("unknown");
+	cl = open_client();
+	nvrm_sem_pool_destroy(make_pool(cl, 4));
+	teardown(cl);
+}
+
+/* NVRM_FAKE_FAIL=noevent: the raise of an event wakes nothing. */
+static void
+test_event_lost(void)
+{
+	setenv("NVRM_FAKE_FAIL", "noevent", 1);
+	setup();
+	nvrm_fake_event_raise(NULL);
+	teardown(NULL);
+	unsetenv("NVRM_FAKE_FAIL");
+}
 
 static void
 test_pool_arguments(void)

@@ -169,6 +169,7 @@ static void
 run_queue_tests(const char *only)
 {
 	RUN(test_create_smoke);
+	RUN(test_no_completion_event);
 	RUN(test_golden_words);
 	RUN(test_incomplete_waits);
 	RUN(test_one_batch);
@@ -315,6 +316,52 @@ test_chan_alloc(void)
 	teardown(cl);
 }
 
+/* The tests of the channel and the fake as a table of functions and one list
+ * of their names: the names are read back from the same macro, so a name and
+ * its function cannot differ. */
+#define TEST_PREFIX_LEN 5	/* the length of "test_" */
+#define HK_TESTS test_copy_needs_bind, test_profile_classes, \
+	test_copy_on_graphics_default, test_engine_class_missing, \
+	test_copy_queue_wait, test_copy_layer_lines, test_copy_remap_constants, \
+	test_copy_launch_semaphore, test_copy_remap_uvm_memsets, \
+	test_submit_fails_after_point, test_fake_sees_busy_free, \
+	test_fail_list_unknown_name, test_copy_unmodelled_launch_bits, \
+	test_copy_remap_bad_selector, test_copy_remap_unmapped, \
+	test_copy_semaphore_unmapped, test_bound_2d_method_ignored, \
+	test_fake_env_refused, test_engine_class_missing_per_engine, \
+	test_profile_without_class_list, test_fake_env_taken, \
+	test_progress_thread_manual, test_max_channels_empty, \
+	test_busy_release_waiting_pushbuffer, test_foreign_option_values, \
+	test_set_object_zero_and_unknown_class, \
+	test_progress_thread_cannot_start, \
+	test_fork_child_destroy_takes_no_lock, test_fail_list_combined, \
+	test_progress_thread, test_fail_report_at_exit, test_max_channels, \
+	test_pushbuffer_addresses_below_2_40
+#define NAMES_OF_(...) #__VA_ARGS__
+#define NAMES_OF(...) NAMES_OF_(__VA_ARGS__)
+
+static void (*const hk_fn[])(void) = { HK_TESTS };
+
+/* Run the functions of the table in order; NVRM_TEST_ONLY=name picks the one
+ * named test_name.  The names are the list "a, b, c" the macro made. */
+static void
+run_listed(const char *only, void (*const *fn)(void), size_t count,
+    const char *names)
+{
+	size_t i, len;
+
+	for (i = 0; i < count; i++) {
+		len = strcspn(names, ",");
+		if (only == NULL || (len > TEST_PREFIX_LEN &&
+		    strlen(only) == len - TEST_PREFIX_LEN &&
+		    strncmp(only, names + TEST_PREFIX_LEN,
+		    len - TEST_PREFIX_LEN) == 0))
+			fn[i]();
+		names += len;
+		names += strspn(names, ", ");
+	}
+}
+
 static void
 run_review_tests(const char *only)
 {
@@ -348,6 +395,7 @@ run_review_tests(const char *only)
 	RUN(test_errmsg_race);
 	RUN(test_lock_order);
 	RUN(test_chan_alloc);
+	run_listed(only, hk_fn, sizeof(hk_fn) / sizeof(*hk_fn), NAMES_OF(HK_TESTS));
 }
 
 int
@@ -355,6 +403,7 @@ main(void)
 {
 	const char *only = getenv("NVRM_TEST_ONLY");
 
+	default_copy_on_graphics = nvrm_fake_chan_ops.copy_on_graphics;
 	run_queue_tests(only);
 	run_semantic_tests(only);
 	run_review_tests(only);

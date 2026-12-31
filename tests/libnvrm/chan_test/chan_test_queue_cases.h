@@ -197,16 +197,6 @@ test_auto_rescan(void)
 }
 
 static void
-check_dead(nvrm_chan *ch, uint32_t error)
-{
-	nvrm_chan_status st = { .size = sizeof(st) };
-
-	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
-	CHECK_EQ(st.state, NVRM_CHAN_DEAD);
-	CHECK_EQ(st.error, error);
-}
-
-static void
 expect_words_fault(nvrm_client *cl, uint32_t engines, const uint32_t *words,
     unsigned nwords, uint32_t error)
 {
@@ -280,6 +270,57 @@ test_method_faults(void)
 	teardown(cl);
 }
 
+/* The copy class has to be bound on its subchannel before the first method
+ * of the subchannel: a channel straight from nvrm_chan_create has nothing
+ * bound, and a copy method on it kills the channel; after SET_OBJECT with the
+ * granted class the same copy runs.  (The UVM driver pushes SET_OBJECT first on
+ * every copy channel of every generation; NVK leaves the copy class to its
+ * kernel; the RM does not bind it for the caller.) */
+static void
+test_copy_needs_bind(void)
+{
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_fake_chan_counts_t counts;
+	nvrm_gp_entry e;
+	test_buf pb, src, dst;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_chan_params p = { .engines = NVRM_ENG_COPY, .entries = 8 };
+
+	setup();
+	cl = open_client();
+	nvrm_fake_chan_manual(1);
+	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
+	CHECK_EQ(buf_init(cl, &src, 4096), NVRM_OK);
+	CHECK_EQ(buf_init(cl, &dst, 4096), NVRM_OK);
+	memset(src.cpu, 0x5a, 64);
+	/* no bind: refused, nothing copied */
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	(void)put_copy_frame(&pb, 0, &(copy_frame){ .in = src.va,
+	    .out = dst.va, .pitch_in = 64, .pitch_out = 64, .length = 64,
+	    .lines = 1, .launch = LAUNCH_PIPELINED_PITCH });
+	e = (nvrm_gp_entry){ .va = pb.va, .dwords = 11 };
+	CHECK_EQ(nvrm_chan_submit(ch, &e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_fake_chan_step(ch, 1), NVRM_OK);
+	check_dead(ch, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+	counts = nvrm_fake_chan_counts(ch);
+	CHECK_EQ(counts.copies, 0);
+	nvrm_chan_destroy(ch);
+	/* bound first: the same frame runs */
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	e = put_bound_copy(&pb, NVRM_FAKE_CLASS_COPY, &src, &dst);
+	CHECK_EQ(nvrm_chan_submit(ch, &e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_fake_chan_step(ch, 1), NVRM_OK);
+	counts = nvrm_fake_chan_counts(ch);
+	CHECK_EQ(counts.copies, 1);
+	CHECK_EQ(counts.bytes_copied, 64);
+	nvrm_chan_destroy(ch);
+	buf_release(cl, &dst);
+	buf_release(cl, &src);
+	buf_release(cl, &pb);
+	teardown(cl);
+}
+
 static void
 test_method_matrix(void)
 {
@@ -298,22 +339,26 @@ test_method_matrix(void)
 	copy = make_chan(cl, NVRM_ENG_COPY, 8);
 	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
 	CHECK_EQ(buf_init(cl, &copy_pb, 4096), NVRM_OK);
-	put_word(&pb, 0, nvrm_method_immd(2, NVRM_MTHD_SET_OBJECT, 0));
-	put_word(&pb, 1, nvrm_method_immd(0, NVRM_MTHD_WFI, 0));
-	put_word(&pb, 2, nvrm_method_immd(0, 0x7c, 0));
-	put_word(&pb, 3, nvrm_method_immd(1, 0x400, 0));
-	put_word(&pb, 4, nvrm_method_immd(4, 0x400, 0));
-	put_inc(&pb, 5, 0, NVRM_MTHD_NOP, 2);
-	((uint32_t *)pb.cpu)[5] = nvrm_method_header(0, NVRM_MTHD_NOP, 2,
+	/* a method of a subchannel with no object bound is refused: the compute
+	 * class is bound first; the host methods (below 0x100) and the methods
+	 * the engine does not model are ignored, counted and not refused */
+	put_inc(&pb, 0, 1, NVRM_MTHD_SET_OBJECT, 1);
+	put_word(&pb, 1, NVRM_FAKE_CLASS_COMPUTE);
+	put_word(&pb, 2, nvrm_method_immd(0, NVRM_MTHD_WFI, 0));
+	put_word(&pb, 3, nvrm_method_immd(0, 0x7c, 0));
+	put_word(&pb, 4, nvrm_method_immd(1, 0x400, 0));
+	put_word(&pb, 5, nvrm_method_immd(1, 0x404, 0));
+	put_inc(&pb, 6, 0, NVRM_MTHD_NOP, 2);
+	((uint32_t *)pb.cpu)[6] = nvrm_method_header(0, NVRM_MTHD_NOP, 2,
 	    NVRM_MTHD_OP_NON_INC);
-	put_word(&pb, 6, 0x11);
-	put_word(&pb, 7, 0x22);
-	((uint32_t *)pb.cpu)[8] = nvrm_method_header(0, NVRM_MTHD_NOP, 2,
+	put_word(&pb, 7, 0x11);
+	put_word(&pb, 8, 0x22);
+	((uint32_t *)pb.cpu)[9] = nvrm_method_header(0, NVRM_MTHD_NOP, 2,
 	    NVRM_MTHD_OP_ONE_INC);
-	put_word(&pb, 9, 0x33);
-	put_word(&pb, 10, 0x44);
-	pos = put_sem_frame(&pb, 11, 0, 0, 2);
-	CHECK_EQ(pos, 17);
+	put_word(&pb, 10, 0x33);
+	put_word(&pb, 11, 0x44);
+	pos = put_sem_frame(&pb, 12, 0, 0, 2);
+	CHECK_EQ(pos, 18);
 	/* SET_OBJECT accepts the class granted on its subchannel. */
 	put_inc(&pb, pos, 1, NVRM_MTHD_SET_OBJECT, 1);
 	put_word(&pb, pos + 1, NVRM_FAKE_CLASS_COMPUTE);

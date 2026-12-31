@@ -179,6 +179,45 @@ const char *cnfatbin_strerror(enum cnfatbin_error err);
 int cnfatbin_has_magic(const uint8_t *data, size_t size);
 
 /*
+ * One image that a device may load: a cubin or PTX, made for a capability
+ * (the number of sm_86 is 86; the suffix is 'a' or 'f' or 0).  The driver
+ * and the runtime list their images this way and ask the same function.
+ */
+struct cnfatbin_candidate {
+	int is_cubin;
+	unsigned int sm;
+	char suffix;
+};
+
+#define CNFATBIN_NO_CANDIDATE ((size_t)-1)
+
+/*
+ * The one rule of which image a device loads, whoever asks (libcuda for a
+ * container it reads, libcudart for the members it copied): the cubin made
+ * for the capability of the device, else the PTX of the highest capability
+ * that is not above it (PTX of a suffixed target, sm_100a for example, only
+ * for the device of that very capability), else CNFATBIN_NO_CANDIDATE.  An
+ * image made for another generation is never chosen.  Time: O(count).
+ * Space: O(1).
+ */
+/*
+ * Why the PTX of a list is no image for a device, in words, one note for each PTX the rule passed by: a suffixed target is for that
+ * exact capability and for no other card, and any other PTX is for a newer capability than the device.  The notes are separated by
+ * "; ", written into out (cut at cap, always ended) and the number of bytes is returned; none when no PTX was passed by.
+ */
+size_t cnfatbin_ptx_notes(const struct cnfatbin_candidate *list, size_t count, unsigned int device_sm, char *out, size_t cap);
+
+/*
+ * head + middle + tail in out of cap bytes, so that the tail is never the part that is cut: the middle (a list that can be long) is
+ * shortened and ends in "..." when the three do not fit, and the head is cut only when the tail alone does not leave room.
+ * Returns the length written.
+ */
+size_t cnfatbin_fit_reason(char *out, size_t cap, const char *head, const char *middle, const char *tail);
+
+size_t cnfatbin_select(const struct cnfatbin_candidate *list, size_t count,
+    unsigned int device_sm);
+
+/*
  * Read a container.  The size is the number of bytes at data that are ours
  * to read: the container's own header must not claim more than that.  The
  * caller keeps the bytes alive until cnfatbin_close().  On failure the

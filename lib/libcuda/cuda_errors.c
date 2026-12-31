@@ -67,7 +67,7 @@ cuGetErrorString(CUresult error, const char **pStr)
 /* The reason of the last failure of the calling thread.  It is per thread:
  * a failure in one thread never names the failure of another one, and a
  * thread that never failed has no reason. */
-static __thread char failure_reason[256];
+static __thread char failure_reason[CUDA_REASON_MAX];
 
 void
 cuda_reason_set(const char *text)

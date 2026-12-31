@@ -16,11 +16,36 @@ static __global__ void
 narrow_matmul(struct cblt_narrow_job job)
 {
 	job.input = Kind;
+	/*
+	 * POINTER_MODE_DEVICE: read the scalars here, once, and drop the pointers.  Read in the cell they became
+	 * "*(p != NULL ? p : &job.alpha)": a load through an address that is chosen between a pointer of the
+	 * launch and a field of the parameter, which the native compiler refuses (the address has no one space).
+	 */
+	if (job.alpha_ptr != NULL)
+		job.alpha = *job.alpha_ptr;
+	if (job.beta_ptr != NULL)
+		job.beta = *job.beta_ptr;
+	job.alpha_ptr = job.beta_ptr = NULL;
 	const size_t first = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
 	const size_t stride = (size_t)gridDim.x * blockDim.x;
 	for (size_t col = blockIdx.y; col < job.n; col += gridDim.y)
 		for (size_t row = first; row < job.m; row += stride)
 			cblt_narrow_cell(&job, row, col);
+}
+
+static const void *
+narrow_kernel(enum cblt_narrow_input input)
+{
+	switch (input) {
+	case CBLT_INPUT_FP4:
+		return ((const void *)narrow_matmul<CBLT_INPUT_FP4>);
+	case CBLT_INPUT_F16:
+		return ((const void *)narrow_matmul<CBLT_INPUT_F16>);
+	case CBLT_INPUT_BF16:
+		return ((const void *)narrow_matmul<CBLT_INPUT_BF16>);
+	default:
+		return ((const void *)narrow_matmul<CBLT_INPUT_FP8>);
+	}
 }
 
 static dim3
@@ -57,9 +82,7 @@ extern "C" cublasStatus_t
 cblt_narrow_device_waves(const struct cblt_narrow_job *job, float *waves)
 {
 	const dim3 grid = narrow_grid(job);
-	const void *kernel = job->input == CBLT_INPUT_FP4 ?
-	    (const void *)narrow_matmul<CBLT_INPUT_FP4> :
-	    (const void *)narrow_matmul<CBLT_INPUT_FP8>;
+	const void *kernel = narrow_kernel(job->input);
 	int device, processors, resident;
 	cudaError_t error = cudaGetDevice(&device);
 
@@ -82,10 +105,20 @@ cblt_narrow_device(const struct cblt_narrow_job *job, cudaStream_t stream)
 {
 	const dim3 grid = narrow_grid(job);
 
-	if (job->input == CBLT_INPUT_FP4)
+	switch (job->input) {
+	case CBLT_INPUT_FP4:
 		narrow_matmul<CBLT_INPUT_FP4><<<grid, CBLT_NARROW_THREADS, 0, stream>>>(*job);
-	else
+		break;
+	case CBLT_INPUT_F16:
+		narrow_matmul<CBLT_INPUT_F16><<<grid, CBLT_NARROW_THREADS, 0, stream>>>(*job);
+		break;
+	case CBLT_INPUT_BF16:
+		narrow_matmul<CBLT_INPUT_BF16><<<grid, CBLT_NARROW_THREADS, 0, stream>>>(*job);
+		break;
+	default:
 		narrow_matmul<CBLT_INPUT_FP8><<<grid, CBLT_NARROW_THREADS, 0, stream>>>(*job);
+		break;
+	}
 	const cudaError_t error = cudaGetLastError();
 	if (error == cudaSuccess)
 		return (CUBLAS_STATUS_SUCCESS);

@@ -56,11 +56,20 @@ test_chan_ctl_fail(void)
 	int fd;
 
 	up();
-	/* the controls of a create: the class list, the work submit token
-	 * and the schedule */
+	/* the controls of a create: the class list, the architecture, the work
+	 * submit token and the schedule */
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
-	M.fail_ctl_n = sess_nctl(fd) + 2;	/* the token */
+	M.fail_ctl_n = sess_nctl(fd) + 2;	/* the architecture */
+	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "MC_GET_ARCH_INFO") != NULL);
+	CHECK_EQ(live_in_session(fd), 2);
+	nvrm_client_close(cl);
+
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	M.fail_ctl_n = sess_nctl(fd) + 3;	/* the token */
 	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
 	CHECK(ch == NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "WORK_SUBMIT_TOKEN") != NULL);
@@ -69,7 +78,7 @@ test_chan_ctl_fail(void)
 
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
-	M.fail_ctl_n = sess_nctl(fd) + 3;	/* the schedule */
+	M.fail_ctl_n = sess_nctl(fd) + 4;	/* the schedule */
 	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
 	CHECK(ch == NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "GPFIFO_SCHEDULE") != NULL);

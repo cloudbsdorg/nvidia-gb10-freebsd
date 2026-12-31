@@ -207,7 +207,7 @@ test_close_with_channel(void)
 static void
 test_va_placed(void)
 {
-	nvrm_va_params p = { 0, 0, 0x1000, 0, 0 };
+	nvrm_va_params p = { .bytes = 0x1000 };
 	nvrm_client *cl;
 	uint64_t va;
 	unsigned live;

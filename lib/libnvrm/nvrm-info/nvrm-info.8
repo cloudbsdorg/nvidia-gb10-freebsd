@@ -134,10 +134,20 @@ They are not necessarily CUDA numbers.
 .Li compute_capability_major
 and
 .Li compute_capability_minor
-are derived only from the architecture and implementation table.
-With no table row they are unavailable with reason
-.Li family_unknown ;
-an alias or a raw RM code is never presented as a compute capability.
+come from the row of the chip in the architecture and implementation table.
+A chip with no row takes the capability of the row of its architecture that
+answers the same raw RM code (source
+.Li sm_version ,
+and
+.Li compute_capability_row
+names the implementation of that row); a code no row of the architecture
+answers leaves them unavailable with reason
+.Li sm_version_unknown .
+The code is only the key to a row: it is never presented as a compute
+capability, and a chip with a row keeps it when its card answers another code
+(then
+.Li sm_version_agrees
+is 0).
 Thus a GB206 can report RM SM 10.4 and compute capability 12.0, while GB20B has
 compute capability 12.1.
 .Ss Operating-system values

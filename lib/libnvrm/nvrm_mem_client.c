@@ -16,6 +16,61 @@
 
 #include "nvrm_mem_priv.h"
 
+/* The class the device reports for an engine: 0 when it reports none. */
+static uint32_t
+class_of(const nvrm_u64 *f)
+{
+	return (NVRM_HAVE(*f) ? (uint32_t)f->value : 0);
+}
+
+/* The bytes of the low window: what NVRM_VA_WINDOW_* name, in whole
+ * NVRM_VA_WINDOW_ALIGN. */
+static uint64_t
+window_part(uint64_t count, uint64_t each, uint64_t granule)
+{
+	return (count * ((each + granule - 1) & ~(granule - 1)));
+}
+
+/* Every reservation of the window takes whole granules (see window_span in
+ * nvrm_mem_va.c), so each part is counted in granules. */
+static uint64_t
+low_window_bytes(uint64_t granule)
+{
+	return (window_part(NVRM_VA_WINDOW_CHANNELS,
+	    NVRM_CHAN_BYTES(NVRM_CHAN_ENTRIES_DEFAULT), granule) +
+	    window_part(NVRM_VA_WINDOW_COMPUTE_QUEUES, NVRM_VA_WINDOW_AREA_BYTES,
+	    granule) +
+	    window_part(NVRM_VA_WINDOW_SEM_POOLS,
+	    (uint64_t)NVRM_SEM_SLOTS_MAX * NVRM_SEM_SLOT_BYTES, granule));
+}
+
+/*
+ * Keep the window just below 2^40 (or the end of a space that ends lower),
+ * taken out of the general allocator.  A space too small to spare it has none:
+ * the reservations with a limit are then served by the general allocator as
+ * they were.  An allocation that fails refuses the open.
+ */
+static int
+low_window_open(nvrm_client *cl)
+{
+	uint64_t top = cl->va_end < NVRM_VA_NARROW_END ? cl->va_end :
+	    NVRM_VA_NARROW_END;
+	uint64_t bytes = low_window_bytes(cl->va_granule);
+
+	if (top < cl->va_base + 2 * bytes)
+		return (NVRM_OK);
+	cl->low_end = top;
+	cl->low_base = top - bytes;
+	if (nvrm_va_take(cl->va, cl->low_base, bytes) != NVRM_OK)
+		return (NVRM_E_NOMEM);
+	cl->low = nvrm_va_new(cl->low_base, cl->low_end);
+	if (cl->low == NULL) {
+		(void)nvrm_va_free(cl->va, cl->low_base, bytes);
+		return (NVRM_E_NOMEM);
+	}
+	return (NVRM_OK);
+}
+
 int (*nvrm_capmode_hook)(void);
 void (*nvrm_mem_adopt_hook)(void);
 
@@ -190,6 +245,52 @@ free_pools(nvrm_client *cl)
 /* The clients that are alive: the calls that make an object on a client
  * (the OS event, the semaphore pool) refuse a client that was closed. */
 static nvrm_live_set live_clients = NVRM_LIVE_SET_INIT;
+
+/* The error lock is recursive: the channel calls hold it across the memory
+ * calls they make, and those take it again. */
+static void
+client_locks_init(nvrm_client *cl)
+{
+	pthread_mutexattr_t attr;
+
+	(void)pthread_mutexattr_init(&attr);
+	(void)pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	(void)pthread_mutex_init(&cl->errlock, &attr);
+	(void)pthread_rwlock_init(&cl->chanlist, NULL);
+	(void)pthread_mutexattr_destroy(&attr);
+}
+
+/* A fork child has one thread: a lock another thread of the parent held at
+ * the fork would never be released there, and every call on the client takes
+ * it.  The parent's handler before the fork holds the set's lock, so that no
+ * thread is inside an open or a close of a client at the fork (the list is
+ * whole in the child); the child makes the locks of every live client new
+ * and releases the set's lock; the parent releases its own.  The locks of a
+ * channel, an event, a semaphore pool, a compute queue and a managed session
+ * are not renewed: no path of a fork child takes them (it destroys and
+ * closes through the client's locks only); a path that does must renew them
+ * here. */
+void
+nvrm_clients_fork_prepare(void)
+{
+	(void)pthread_mutex_lock(&live_clients.lock);
+}
+
+void
+nvrm_clients_fork_parent(void)
+{
+	(void)pthread_mutex_unlock(&live_clients.lock);
+}
+
+void
+nvrm_clients_fork_child(void)
+{
+	nvrm_live *it;
+
+	for (it = live_clients.head; it != NULL; it = it->next)
+		client_locks_init((nvrm_client *)it);
+	(void)pthread_mutex_unlock(&live_clients.lock);
+}
 _Static_assert(offsetof(nvrm_client, live) == 0,
     "the live link is the first member: the pointer of the client is the link");
 
@@ -203,6 +304,7 @@ static void
 client_free(nvrm_client *cl)
 {
 	(void)pthread_mutex_destroy(&cl->errlock);
+	(void)pthread_rwlock_destroy(&cl->chanlist);
 	free(cl);
 }
 
@@ -213,7 +315,7 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	const nvrm_device_info *info;
 	const nvrm_mem_ops *mops;
 	nvrm_open_cfg cfg;
-	nvrm_vainfo vi;
+	nvrm_vainfo vi = { 0 };
 	nvrm_client *cl;
 	int rc;
 
@@ -233,14 +335,7 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 		return (NVRM_E_NOMEM);
 	}
 	nvrm_owner_set(&cl->owner);
-	/* The error lock is recursive: the channel calls hold it across the
-	 * memory calls they make, and those take it again. */
-	pthread_mutexattr_t attr;
-
-	(void)pthread_mutexattr_init(&attr);
-	(void)pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-	(void)pthread_mutex_init(&cl->errlock, &attr);
-	(void)pthread_mutexattr_destroy(&attr);
+	client_locks_init(cl);
 	info = &dev->info;
 	cl->ops = dev->ctx->ops;
 	cl->mops = mops;
@@ -249,6 +344,8 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	cl->page_sizes = info->page_sizes;
 	cl->max_warps_per_mp = limit32(&info->max_warps_per_mp);
 	cl->max_blocks_per_mp = limit32(&info->max_blocks_per_mp);
+	cl->tpc_count = limit32(&info->tpc_count);
+	cl->mp_per_tpc = limit32(&info->mp_per_tpc);
 	cl->host = mops->host();
 	cl->allow_map = cfg.allow_map;
 	rc = mops->client_open(dev->ctx->be, dev->gpu, &cfg, &cl->bc, &vi, err,
@@ -268,6 +365,16 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	}
 	cl->va_base = vi.base;
 	cl->va_end = vi.end;
+	cl->va_granule = vi.granule;	/* a power of two: the backend says it */
+	cl->va_class[NVRM_VA_CLASS_HOST] = class_of(&info->cls_gpfifo);
+	cl->va_class[NVRM_VA_CLASS_COMPUTE] = class_of(&info->cls_compute);
+	cl->va_class[NVRM_VA_CLASS_COPY] = class_of(&info->cls_copy);
+	rc = low_window_open(cl);
+	if (rc != NVRM_OK) {
+		set_err(err, errlen, "out of memory");
+		nvrm_client_close(cl);
+		return (rc);
+	}
 	rc = pool_fill(cl, NVRM_DESC_MAP, cfg.map_slots);
 	if (rc == NVRM_OK)
 		rc = pool_fill(cl, NVRM_DESC_MAP_CTL, cfg.map_slots);
@@ -303,10 +410,13 @@ nvrm_client_close(nvrm_client *cl)
 	/* The managed session first: its descriptors and registrations go
 	 * before the channels and the RM handles they name. */
 	nvrm_managed_client_release(cl);
-	/* The message belongs to the client: the releases below write it. */
-	lock_err(cl);
+	/* The channels go with no lock of the client held: a destroy waits for
+	 * the walkers that hold a channel, and a walker takes the message lock
+	 * in the status call it makes (each destroy takes the lock for itself). */
 	while (cl->channels != NULL)
 		nvrm_chan_destroy(cl->channels);
+	/* The message belongs to the client: the releases below write it. */
+	lock_err(cl);
 	nvrm_chan_release_held(cl);
 	/* The pools hold memory and an event of the client: they go
 	 * before the events and the memory are freed. */
@@ -333,6 +443,7 @@ nvrm_client_close(nvrm_client *cl)
 		free(r);
 	}
 	free_pools(cl);
+	nvrm_va_destroy(cl->low);
 	nvrm_va_destroy(cl->va);
 	(void)nvrm_live_del(&live_clients, cl);
 	cl->mops->client_close(cl->bc);
@@ -433,6 +544,15 @@ nvrm_client_stats_get(nvrm_client *cl, nvrm_client_stats *st)
 }
 
 int
+nvrm_client_va_limit(nvrm_client *cl, enum nvrm_va_use use, uint64_t *limit)
+{
+	if (cl == NULL || limit == NULL)
+		return (NVRM_E_INVAL);
+	*limit = nvrm_va_limit_of_use(cl->va_class, use);
+	return (NVRM_OK);
+}
+
+int
 nvrm_vaspace_info_get(nvrm_client *cl, nvrm_vaspace_info *info)
 {
 	if (!size_ok(info->size, sizeof(*info)))
@@ -444,7 +564,8 @@ nvrm_vaspace_info_get(nvrm_client *cl, nvrm_vaspace_info *info)
 	info->size = sizeof(*info);
 	info->base = cl->va_base;
 	info->end = cl->va_end;
-	info->free_bytes = nvrm_va_free_bytes(cl->va);
+	info->free_bytes = nvrm_va_free_bytes(cl->va) +
+	    (cl->low != NULL ? nvrm_va_free_bytes(cl->low) : 0);
 	unlock_client(cl);
 	return (NVRM_OK);
 }

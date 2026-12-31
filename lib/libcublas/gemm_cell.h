@@ -98,14 +98,50 @@ CB_DEFINE_COMPLEX_GEMM(c32, cuComplex, float, __builtin_fmaf, cb_load_c32)
 CB_DEFINE_COMPLEX_GEMM(c64, cuDoubleComplex, double, __builtin_fma, cb_load_c64)
 #undef CB_DEFINE_COMPLEX_GEMM
 
+/* The product of one real cell, the single place where the order of the sum is fixed: the products in ascending p, one fused
+ * multiply-add each, in single precision, whatever the element types (32F, 16F, 16BF), the width, the cut or the caller (cublasGemmEx,
+ * cublasLtMatmul): the same cell has the same bits. */
+static inline CB_HD float
+cb_gemm_dot_real(const struct cb_dims *d, const void *A, const void *B, int i, int j)
+{
+	float acc = 0.0f;
+
+	for (int p = 0; p < d->k; p++) {
+		float x = cb_load(A, d->adt, cb_op_index(i, p, d->lda, d->ta));
+		float y = cb_load(B, d->bdt, cb_op_index(p, j, d->ldb, d->tb));
+
+		acc = __builtin_fmaf(x, y, acc);
+	}
+	return (acc);
+}
+
+/* The matrices of one real cell: C is read and D is written (the same buffer, or two). */
+struct cb_operands {
+	const void *a, *b, *c;
+	void *d;
+};
+
+/* One real cell: D = alpha * (A B) + beta * C, with C read at cat and D written at dat; the type of C and D is d->cdt. */
+static inline CB_HD void
+cb_gemm_cell_real(const struct cb_dims *d, const struct cb_operands *m, int i, int j, long long cat, long long dat)
+{
+	const float alpha = (float)d->alpha.real, beta = (float)d->beta.real;
+	float acc = 0.0f, out;
+
+	if (alpha != 0.0f)
+		acc = cb_gemm_dot_real(d, m->a, m->b, i, j);
+	out = alpha * acc;
+	if (beta != 0.0f)
+		out += beta * cb_load(m->c, d->cdt, cat);
+	cb_store(m->d, d->cdt, dat, out);
+}
+
 /* One element of C, in the validated precision. */
 static inline CB_HD void
 cb_gemm_cell(const struct cb_dims *d, const void *A, const void *B, void *C,
     int i, int j)
 {
 	long long at = cb_op_index(i, j, d->ldc, CUBLAS_OP_N);
-	float alpha, beta;
-	float acc = 0.0f, out;
 
 	if (d->adt == CB_C32 || d->adt == CB_C8I) {
 		cb_gemm_cell_c32(d, A, B, (cuComplex *)C, i, j, at);
@@ -125,19 +161,9 @@ cb_gemm_cell(const struct cb_dims *d, const void *A, const void *B, void *C,
 		    (int32_t *)C, i, j, at);
 		return;
 	}
-	alpha = (float)d->alpha.real;
-	beta = (float)d->beta.real;
-	if (alpha != 0.0f)
-		for (int p = 0; p < d->k; p++) {
-			float x = cb_load(A, d->adt, cb_op_index(i, p, d->lda, d->ta));
-			float y = cb_load(B, d->bdt, cb_op_index(p, j, d->ldb, d->tb));
+	struct cb_operands m = { A, B, C, C };
 
-			acc = __builtin_fmaf(x, y, acc);
-		}
-	out = alpha * acc;
-	if (beta != 0.0f)
-		out += beta * cb_load(C, d->cdt, at);
-	cb_store(C, d->cdt, at, out);
+	cb_gemm_cell_real(d, &m, i, j, at, at);
 }
 
-#endif /* CB_GEMM_CELL_H_ */
+#endif

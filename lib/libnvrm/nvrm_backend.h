@@ -193,6 +193,11 @@ void	nvrm_registry_builtin(void);	/* the two built-in providers */
 unsigned nvrm_registry_count(void);	/* tests: providers registered */
 /* Fake backend: what its memory model needs from a GPU of its own. */
 uint64_t nvrm_fake_gpu_vram_kb(const nvrm_gpu *g);
+uint64_t nvrm_fake_gpu_system_bytes(const nvrm_gpu *g);
+unsigned nvrm_fake_gpu_va_bits(const nvrm_gpu *g);
+uint64_t nvrm_fake_gpu_va_granule(const nvrm_gpu *g);
+uint64_t nvrm_fake_gpu_va_big_page(const nvrm_gpu *g);
+uint64_t nvrm_fake_va_granule_now(uint64_t device_granule);
 uint32_t nvrm_fake_gpu_id(const nvrm_gpu *g);
 /* Test seam: runs between the two built-in registrations. */
 extern void (*nvrm_registry_pause_hook)(void);
@@ -227,7 +232,7 @@ extern const nvrm_decorator nvrm_decorator_table[];
 /* Core steps, split so the tests drive each one (nvrm.c). */
 void	nvrm_info_init(nvrm_device_info *info);
 const nvrm_family *nvrm_family_match(const nvrm_family *table, unsigned n,
-	    const uint64_t *classes, uint32_t nclasses);
+	    uint64_t architecture, uint64_t implementation);
 void	nvrm_apply_family(nvrm_device_info *info, const nvrm_family *table,
 	    unsigned n);
 void	nvrm_apply_decorators(nvrm_device_info *info,

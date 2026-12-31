@@ -65,26 +65,216 @@ test_chipset_and_capability(void)
 	}
 }
 
+/*
+ * The compute capability of a chip with no row of its own comes from the row of
+ * its architecture that answers the same SM version the RM reports: the number
+ * is the key to a row, never a value.  Rows that share an SM version have one
+ * capability; a version no row of the architecture answers leaves the
+ * capability unavailable and says so.
+ */
+static const nvrm_device_info *
+enum_identity(nvrm_ctx **ctx, uint64_t arch, uint64_t impl, uint64_t sm)
+{
+	reset_env();
+	nvrm_fake_inject_value(NVRM_P_ARCHITECTURE, arch);
+	nvrm_fake_inject_value(NVRM_P_IMPLEMENTATION, impl);
+	nvrm_fake_inject_value(NVRM_P_SM_VERSION, sm);
+	*ctx = must_enum("discrete");
+	return (info_of(*ctx, 0));
+}
+
+static void
+test_capability_by_sm_version(void)
+{
+	enum { AMPERE = NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GA100,
+	    BLACKWELL = NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GB200,
+	    UNLISTED = 0x7e, SM_8_06 = 0x806, SM_8_02 = 0x802,
+	    SM_12_00 = 0xc00, SM_UNKNOWN = 0x999 };
+	const nvrm_device_info *i;
+	nvrm_ctx *ctx;
+
+	/* an unlisted implementation of Ampere that answers 8.6 is 8.6 */
+	i = enum_identity(&ctx, AMPERE, UNLISTED, SM_8_06);
+	CHECK(NVRM_HAVE(i->compute_capability_major));
+	CHECK_EQ(i->compute_capability_major.value, 8);
+	CHECK_EQ(i->compute_capability_minor.value, 6);
+	CHECK_EQ(i->compute_capability_major.source, NVRM_S_SM_VERSION);
+	CHECK_EQ(i->compute_capability_row.value,
+	    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GA102);
+	CHECK_EQ(i->sm_version_agrees.value, 1);
+	CHECK_EQ(i->sm_version_agrees.source, NVRM_S_SM_VERSION);
+	nvrm_close(ctx);
+	/* the whole code is the key: a code with a bit above 32 that ends as
+	 * 8.6 is not the code of any row */
+	i = enum_identity(&ctx, AMPERE, UNLISTED,
+	    SM_8_06 | (UINT64_C(1) << 32));
+	CHECK(!NVRM_HAVE(i->compute_capability_major));
+	CHECK_EQ(i->compute_capability_major.reason, NVRM_R_SM_VERSION_UNKNOWN);
+	nvrm_close(ctx);
+	/* one that answers 8.2 is 8.0, as GA100 is: the number itself is not
+	 * the capability (8.2 would be) */
+	i = enum_identity(&ctx, AMPERE, UNLISTED, SM_8_02);
+	CHECK_EQ(i->compute_capability_major.value, 8);
+	CHECK_EQ(i->compute_capability_minor.value, 0);
+	CHECK_EQ(i->compute_capability_row.value,
+	    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GA100);
+	nvrm_close(ctx);
+	/* a version no row of the architecture answers: refused by name */
+	i = enum_identity(&ctx, AMPERE, UNLISTED, SM_UNKNOWN);
+	CHECK(!NVRM_HAVE(i->compute_capability_major));
+	CHECK_EQ(i->compute_capability_major.reason, NVRM_R_SM_VERSION_UNKNOWN);
+	CHECK_EQ(i->compute_capability_minor.reason, NVRM_R_SM_VERSION_UNKNOWN);
+	CHECK_EQ(i->rm_sm_version.value, SM_UNKNOWN);
+	nvrm_close(ctx);
+	/* a version that is a row of another architecture only */
+	i = enum_identity(&ctx, AMPERE, UNLISTED, SM_12_00);
+	CHECK(!NVRM_HAVE(i->compute_capability_major));
+	CHECK_EQ(i->compute_capability_major.reason, NVRM_R_SM_VERSION_UNKNOWN);
+	nvrm_close(ctx);
+	/* the same version in its own architecture is found */
+	i = enum_identity(&ctx, BLACKWELL, UNLISTED, SM_12_00);
+	CHECK_EQ(i->compute_capability_major.value, 12);
+	CHECK_EQ(i->compute_capability_minor.value, 0);
+	nvrm_close(ctx);
+	/* an unknown architecture has no row to look in */
+	i = enum_identity(&ctx, 0x123, UNLISTED, SM_8_06);
+	CHECK(!NVRM_HAVE(i->compute_capability_major));
+	nvrm_close(ctx);
+	/* no implementation: the chip may have a row of its own, the code
+	 * alone does not say */
+	reset_env();
+	nvrm_fake_inject_value(NVRM_P_ARCHITECTURE, AMPERE);
+	nvrm_fake_inject_value(NVRM_P_SM_VERSION, SM_8_06);
+	nvrm_fake_inject(NVRM_P_IMPLEMENTATION, NVRM_R_NO_CONTROL);
+	ctx = must_enum("discrete");
+	i = info_of(ctx, 0);
+	CHECK(!NVRM_HAVE(i->compute_capability_major));
+	CHECK_EQ(i->compute_capability_major.reason, NVRM_R_INPUT_MISSING);
+	CHECK_EQ(i->compute_capability_row.reason, NVRM_R_INPUT_MISSING);
+	nvrm_close(ctx);
+	/* no SM version: the pair is no row */
+	i = enum_identity(&ctx, AMPERE, UNLISTED, 0);
+	CHECK(!NVRM_HAVE(i->compute_capability_major));
+	nvrm_close(ctx);
+}
+
+/* A chip with a row keeps it whatever the card answers, and says when the
+ * answer is another version than the row's.  0xa04 is what an RTX 5060 Ti
+ * (GB206) answered in the test boot 20261122T095018Z, recorded in
+ * tests/data/nvrm-info-boot-20261122T095018Z/nvrm-info.json (raw 2564): read
+ * from a card; 0x806 is the answer of another architecture. */
+static void
+test_row_kept_when_sm_differs(void)
+{
+	enum { GB206 = NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GB206,
+	    BLACKWELL = NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GB200 };
+	const nvrm_device_info *i;
+	nvrm_ctx *ctx;
+
+	i = enum_identity(&ctx, BLACKWELL, GB206, 0xa04);
+	CHECK_EQ(i->compute_capability_major.value, 12);
+	CHECK_EQ(i->compute_capability_major.source, NVRM_S_DERIVED);
+	CHECK_EQ(i->compute_capability_row.value, GB206);
+	CHECK_EQ(i->sm_version_agrees.value, 1);
+	nvrm_close(ctx);
+	i = enum_identity(&ctx, BLACKWELL, GB206, 0x806);
+	CHECK_EQ(i->compute_capability_major.value, 12);
+	CHECK_EQ(i->compute_capability_minor.value, 0);
+	CHECK_EQ(i->compute_capability_major.source, NVRM_S_DERIVED);
+	CHECK_EQ(i->sm_version_agrees.value, 0);
+	nvrm_close(ctx);
+}
+
+/* Every row has the SM version its chip answers, and the rows that share one
+ * have the same capability: a row found by the version cannot disagree with
+ * another that answers it. */
+static void
+test_sm_version_rows_agree(void)
+{
+	const nvrm_chip *const *list;
+	unsigned c, i, d, e, n;
+
+	list = nvrm_chip_list(&n);
+	for (c = 0; c < n; c++)
+		for (i = 0; i < list[c]->ncompute; i++) {
+			const nvrm_compute_row *a = &list[c]->compute[i];
+
+			CHECK(a->rm_sm != 0);
+			for (d = 0; d < n; d++)
+				for (e = 0; e < list[d]->ncompute; e++) {
+					const nvrm_compute_row *b =
+					    &list[d]->compute[e];
+
+					if (a->architecture != b->architecture ||
+					    a->rm_sm != b->rm_sm)
+						continue;
+					CHECK_EQ(a->major, b->major);
+					CHECK_EQ(a->minor, b->minor);
+				}
+		}
+}
+
+/* Each row's SM version says where it is from: a real card's answer (with the
+ * test boot that recorded it) or the RM header's value, which no card has
+ * confirmed.  Two rows are measured today, GA106 and GB206; the header is
+ * not proof of what a card answers (GB206 answered 10_04, the header lists
+ * 12_00 for the GB20x chips). */
+static void
+test_sm_version_provenance(void)
+{
+	const nvrm_chip *const *list;
+	unsigned c, i, n, measured = 0;
+
+	list = nvrm_chip_list(&n);
+	for (c = 0; c < n; c++)
+		for (i = 0; i < list[c]->ncompute; i++) {
+			const nvrm_compute_row *r = &list[c]->compute[i];
+
+			if (r->sm_run == NULL)
+				continue;
+			measured++;
+			CHECK(strstr(r->sm_run, "test boot") != NULL);
+			/* each run says which card answered, and the code */
+			if (r->architecture ==
+			    NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GA100) {
+				CHECK_EQ(r->implementation,
+				    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GA106);
+				CHECK(strstr(r->sm_run, "GA106M") != NULL);
+				CHECK_EQ(r->rm_sm, 0x806);
+			} else {
+				CHECK_EQ(r->implementation,
+				    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GB206);
+				CHECK(strstr(r->sm_run, "RTX 5060 Ti") != NULL);
+				CHECK_EQ(r->rm_sm, 0xa04);
+			}
+		}
+	CHECK_EQ(measured, 2);
+}
+
 static void
 test_family_match(void)
 {
+	static const uint64_t named[] = { 5, UINT64_MAX };
 	static const nvrm_family tab[] = {
-		{ .name = "new", .cls_gpfifo = 10, .cls_compute = 20 },
-		{ .name = "old", .cls_gpfifo = 1, .cls_compute = 2 },
+		{ .name = "named", .architecture = 7, .impls = named },
+		{ .name = "default", .architecture = 7 },
+		{ .name = "other", .architecture = 8 },
+		{ .name = "second-default", .architecture = 7 },
 	};
-	uint64_t both_old[] = { 2, 1 }, only_gpfifo[] = { 10 };
-	uint64_t only_compute[] = { 20 }, all[] = { 1, 2, 10, 20 };
 
-	CHECK(nvrm_family_match(tab, 2, both_old, 2) == &tab[1]);
-	CHECK(nvrm_family_match(tab, 2, only_gpfifo, 1) == NULL);
-	CHECK(nvrm_family_match(tab, 2, only_compute, 1) == NULL);
-	CHECK(nvrm_family_match(tab, 2, all, 4) == &tab[0]);	/* newest first */
-	CHECK(nvrm_family_match(tab, 2, all, 0) == NULL);
-	CHECK(nvrm_family_match(tab, 0, all, 4) == NULL);
+	/* the row that names the implementation, else the default row of the
+	 * architecture (the first, when there are two); nothing else decides */
+	CHECK(nvrm_family_match(tab, 4, 7, 5) == &tab[0]);
+	CHECK(nvrm_family_match(tab, 4, 7, 6) == &tab[1]);
+	CHECK(nvrm_family_match(tab, 4, 8, 0) == &tab[2]);
+	CHECK(nvrm_family_match(tab, 4, 9, 0) == NULL);
+	CHECK(nvrm_family_match(tab, 4, 0, 0) == NULL);	/* no architecture */
+	CHECK(nvrm_family_match(tab, 0, 7, 5) == NULL);
 	/* a row with every page-size slot used: the scan ends on the count */
 	{
 		static const nvrm_family wide[] = {
-			{ .name = "wide", .cls_gpfifo = 1, .cls_compute = 2,
+			{ .name = "wide", .architecture = 1,
+			    .cls_gpfifo = 1, .cls_compute = 2,
 			    .sm_smem_sizes = { 1, 2, 3, 4, 5, 6, 7, 8 },
 			    .page_sizes = { 1, 2, 3, 4, 5, 6, 7, 8 } },
 		};
@@ -95,6 +285,10 @@ test_family_match(void)
 		info.classes.count = 2;
 		info.classes.value[0] = 1;
 		info.classes.value[1] = 2;
+		info.architecture.reason = NVRM_R_NONE;
+		info.architecture.value = 1;
+		info.implementation.reason = NVRM_R_NONE;
+		info.implementation.value = 0;
 		info.max_page_size.reason = NVRM_R_NONE;
 		info.max_page_size.value = 6;
 		nvrm_apply_family(&info, wide, 1);
@@ -104,25 +298,30 @@ test_family_match(void)
 		info.max_page_size.value = 100;
 		nvrm_apply_family(&info, wide, 1);
 		CHECK_EQ(info.page_sizes.count, 8);
+		/* no architecture, no family: the input is missing */
+		info.architecture.reason = NVRM_R_NOT_QUERIED;
+		nvrm_apply_family(&info, wide, 1);
+		CHECK_EQ(info.family.reason, NVRM_R_INPUT_MISSING);
 	}
-	/* the production table: every row is reachable by its own key pair
-	 * (a duplicated row would be shadowed by first-match-wins) */
+	/* the production table: every row is reachable by its own
+	 * architecture and implementation (a duplicated row would be shadowed),
+	 * and an architecture has one default row */
 	CHECK(fam_count() >= 7);
 	{
 		unsigned a, b;
 
 		for (a = 0; a < fam_count(); a++) {
-			uint64_t key[2];
+			uint64_t impl = fam_table()[a].impls != NULL ?
+			    fam_table()[a].impls[0] : 0x7e;
 
-			key[0] = fam_table()[a].cls_gpfifo;
-			key[1] = fam_table()[a].cls_compute;
-			CHECK(nvrm_family_match(fam_table(),
-			    fam_count(), key, 2) == &fam_table()[a]);
+			CHECK(nvrm_family_match(fam_table(), fam_count(),
+			    fam_table()[a].architecture, impl) ==
+			    &fam_table()[a]);
 			for (b = a + 1; b < fam_count(); b++)
-				CHECK(fam_table()[a].cls_gpfifo !=
-				    fam_table()[b].cls_gpfifo ||
-				    fam_table()[a].cls_compute !=
-				    fam_table()[b].cls_compute);
+				CHECK(fam_table()[a].architecture !=
+				    fam_table()[b].architecture ||
+				    fam_table()[a].impls != NULL ||
+				    fam_table()[b].impls != NULL);
 		}
 	}
 }
@@ -279,8 +478,10 @@ test_abi_1_0_layout(void)
 	/* NVRM_2.3 appended the capabilities the library derives */
 	CHECK_EQ(offsetof(nvrm_device_info, lib_caps),
 	    offsetof(nvrm_device_info, vram_free) + sizeof(nvrm_u64));
+	CHECK_EQ(offsetof(nvrm_device_info, compute_capability_row),
+	    offsetof(nvrm_device_info, lib_caps) + NVRM_NLIBCAPS * sizeof(nvrm_u64));
 	CHECK_EQ(sizeof(nvrm_device_info), offsetof(nvrm_device_info,
-	    lib_caps) + NVRM_NLIBCAPS * sizeof(nvrm_u64));
+	    sm_version_agrees) + sizeof(nvrm_u64));
 }
 
 static void

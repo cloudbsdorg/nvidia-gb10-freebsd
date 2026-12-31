@@ -120,6 +120,9 @@ typedef struct cuda_allocation {
 	 * no provider object and no device address, and cuMemHostUnregister
 	 * ends it. */
 	int registered, sync_memops;
+	/* The flags cuMemHostAlloc was given (CU_MEMHOSTALLOC_*), what
+	 * cuMemHostGetFlags reports; 0 for the rest. */
+	unsigned host_flags;
 	/* Calls using the allocation now (a copy, a fill): the free waits for
 	 * them, so the memory a call reads is never freed under it. */
 	unsigned busy;
@@ -328,6 +331,8 @@ void cuda_registry_free_allocation(cuda_allocation *entry);
 
 /* The reason of the last failure of the calling thread.  A failure that
  * names no reason leaves the reason of the thread as it was. */
+/* The most bytes of the reason of a failure that the library keeps for cudaNativeFailureReason(). */
+#define CUDA_REASON_MAX 512
 void cuda_reason_set(const char *text);
 void cuda_reason_clear(void);
 

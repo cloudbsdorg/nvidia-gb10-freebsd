@@ -27,7 +27,9 @@
 /* A second made-up chip, registered after the first: its classes for the compute
  * slot are another, and the device that lists both gets this one's (the newest
  * chip is asked first). */
+#define FX2_CLS_GPFIFO		0xf16f
 #define FX2_CLS_COMPUTE		0xf1c0
+#define FX2_CLS_COPY		0xf1b5
 #define FX2_CLS_USERMODE	0xf161
 #define FX2_ARCH		0xf10
 
@@ -45,5 +47,7 @@ extern const nvrm_chip fixture_chip_empty_group;
 /* A chip that declares more family rows than a count can hold: refused. */
 extern const nvrm_chip fixture_chip_huge_count;
 #define FX_MANY_ROWS		NVRM_CHIP_FAMILIES_MAX
+/* Fill the rows of fixture_chip_many_rows and fixture_chip_huge_count. */
+void fixture_chip_many_rows_build(void);
 
 #endif /* _CHIP_FIXTURE_H_ */

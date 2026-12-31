@@ -55,7 +55,8 @@ check_nvrm_open_failures(void)
 		{ NVRM_E_NOMEM, CUDA_ERROR_OUT_OF_MEMORY },
 		{ NVRM_E_INVAL, CUDA_ERROR_INVALID_VALUE },
 		{ NVRM_E_NOTSUP, CUDA_ERROR_NOT_SUPPORTED },
-		{ NVRM_E_IO, CUDA_ERROR_LAUNCH_FAILED },
+		{ NVRM_E_IO, CUDA_ERROR_OPERATING_SYSTEM },
+		{ NVRM_E_RM, CUDA_ERROR_OUT_OF_MEMORY },
 		{ NVRM_E_TIMEOUT, CUDA_ERROR_LAUNCH_TIMEOUT }
 	};
 	size_t i;
@@ -64,8 +65,14 @@ check_nvrm_open_failures(void)
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		script.fail_open = cases[i].status;
 		nv_load_fails(cases[i].want);
-		CHECK(strstr(cudaNativeFailureReason(),
-		    "refused the compute call") != NULL);
+		/* a refusal of resources while the queue is made is no failed
+		 * launch: the reason says what the RM refused (libnvrm's
+		 * sentence, or the plain one when it gave none) */
+		CHECK(cudaNativeFailureReason() != NULL &&
+		    *cudaNativeFailureReason() != '\0');
+		if (cases[i].status != NVRM_E_RM && cases[i].status != NVRM_E_IO)
+			CHECK(strstr(cudaNativeFailureReason(),
+			    "refused the compute call") != NULL);
 	}
 	script.fail_open = 0;
 }

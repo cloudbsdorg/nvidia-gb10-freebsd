@@ -242,6 +242,18 @@ expect_rc "the conversion test builds" "$?" 0
 "$W/bin/convert_test" >"$W/convert.out" 2>&1
 expect_rc "the half and bfloat16 conversions equal the compiler's, every pattern and every tie" "$?" 0
 tail -1 "$W/convert.out"
+# The scalars of the narrow cell (the code of the device kernels) on the host: four inputs, by value and by pointer, alpha and beta of zero.
+cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$SDKINC" -o "$W/bin/lt_scalars_test" "$T/lt_scalars_test.c" -lm \
+    >"$W/build-lt-scalars.log" 2>&1
+expect_rc "the narrow scalars test builds" "$?" 0
+"$W/bin/lt_scalars_test" >"$W/lt-scalars.out" 2>&1
+expect_rc "alpha and beta of the narrow cell, by value and by pointer, with a zero alpha or beta" "$?" 0
+tail -1 "$W/lt-scalars.out"
+# The cross block of the two Makefiles: nothing changes without CROSS_TARGET, a target and a sysroot reach the C, the CUDA host side and the
+# link, and a target without a sysroot is refused.
+sh "$SRC/tests/libcublas_cross_test.sh" >"$W/cross.out" 2>&1
+expect_rc "the cross block of the Makefiles (CROSS_TARGET and SYSROOT reach the compiler and the linker; without them nothing changes)" "$?" 0
+tail -1 "$W/cross.out"
 cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$SDKINC" \
     -o "$W/bin/plan_test" "$T/plan_test.c" >"$W/build-plan.log" 2>&1
 expect_rc "the batch plan test builds" "$?" 0
@@ -464,12 +476,36 @@ FXEOF
 	CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
 	export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 	mkdir -p "$O/dev"
-	(cd "$L" && MAKEOBJDIR="$O/dev" LT_OBJ="$O/lt" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" make -j "$JOBS") \
+	# the plain mode is asked for by name: the default of the Makefile is the scalar mode
+	(cd "$L" && MAKEOBJDIR="$O/dev" LT_OBJ="$O/lt" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" CB_SCALAR_PTX=no make -j "$JOBS") \
 	    >"$W/build-dev.log" 2>&1
 	rc=$?
 	expect_rc "libcublas builds with the device backend" "$rc" 0
 	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-dev.log"
-	if [ "$rc" -eq 0 ]; then
+	dev_rc=$rc
+	# The build that the test boot kit asks for is the scalar mode (CB_SCALAR_PTX=yes: device/scalar_ptx.py lowers every kernel before it
+	# is assembled).  This suite once built the plain mode only, and a tree whose scalar build stopped at one kernel (a guard of the
+	# lowering that refused cublas_matinv.cu) was green while it had no libcublas.so.  The scalar build is a plain make, with no -k, of
+	# both libraries, and every device object of the Makefile has to be there.
+	mkdir -p "$O/ltscalar" "$O/devscalar"
+	(cd "$L/lt" && MAKEOBJDIR="$O/ltscalar" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" \
+	    CB_SCALAR_PTX=yes make -j "$JOBS") >"$W/build-lt-scalar.log" 2>&1
+	rc=$?
+	expect_rc "libcublasLt builds in the scalar mode of the test boot kit" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-lt-scalar.log"
+	(cd "$L" && MAKEOBJDIR="$O/devscalar" LT_OBJ="$O/ltscalar" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" \
+	    CB_SCALAR_PTX=yes make -j "$JOBS") >"$W/build-dev-scalar.log" 2>&1
+	rc=$?
+	expect_rc "libcublas builds in the scalar mode of the test boot kit, with no -k" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-dev-scalar.log"
+	missing=
+	_device_objs=$(cd "$L" && make -V OBJS CUDA_NATIVE_SDK="$W/sdk" CB_SCALAR_PTX=yes SDKINC="$SDKINC")
+	for _o in $_device_objs; do
+		[ -f "$O/devscalar/$_o" ] || missing="$missing $_o"
+	done
+	[ -n "$_device_objs" ] && [ -z "$missing" ] && [ -f "$O/devscalar/libcublas.so.13" ]
+	expect_rc "every device object of the Makefile is in the scalar build, and the library is made (missing:$missing)" "$?" 0
+	if [ "$dev_rc" -eq 0 ]; then
 		DEVLIB=$O/dev/libcublas.so.13
 		readelf -d "$DEVLIB" 2>/dev/null | grep -q 'NEEDED.*libcudart.so.13'
 		expect_rc "the device library needs the runtime" "$?" 0

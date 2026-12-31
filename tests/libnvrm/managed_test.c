@@ -52,6 +52,8 @@
 
 #include "managed_test/managed_test_gate_cases.h"
 
+#include "managed_test/managed_test_lock_cases.h"
+
 #define MANAGED_TESTS(X, N)						\
 	X("open", test_no_transport)					\
 	X("open", test_open_order)					\
@@ -107,7 +109,12 @@
 	X("followup", test_uuid_holds_client)				\
 	X("followup", test_drain_gates_submits)				\
 	X("followup", test_queued_submit_refused)			\
-	X("followup", test_holds_are_counted)
+	X("followup", test_holds_are_counted)				\
+	X("lock", test_snap_lock_order)					\
+	X("lock", test_pin_holds_destroy)				\
+	X("lock", test_pin_self_destroy)				\
+	X("lock", test_close_waits_for_walker)			\
+	X("lock", test_pin_nomem)
 
 T_TABLE(tests, MANAGED_TESTS);
 

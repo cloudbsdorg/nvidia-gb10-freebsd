@@ -44,15 +44,16 @@ enum role {
 	R_MAJOR, R_MINOR, R_CALL_LIMIT, R_GLOBAL_CACHE, R_TYPE, R_GROUP,
 	R_PROGRAM_LO, R_PROGRAM_HI, R_GRID0, R_GRID1, R_GRID2, R_THREADS0,
 	R_THREADS1, R_THREADS2, R_REGISTERS, R_BARRIERS, R_SHARED, R_MIN_SM,
-	R_MAX_SM, R_TARGET_SM, R_CB_LO, R_CB_HI, R_CB_SIZE, R_CB_VALID,
-	R_COUNT
+	R_MAX_SM, R_TARGET_SM, R_CB_LO, R_CB_HI, R_CB_SIZE, R_CB_VALID, R_LOCAL_LOW,
+	R_LOCAL_HIGH, R_COUNT
 };
 
 static const char *const role_names[R_COUNT] = {
 	"major", "minor", "call_limit", "global_cache", "type", "group",
 	"program_lo", "program_hi", "grid0", "grid1", "grid2", "threads0",
 	"threads1", "threads2", "registers", "barriers", "shared", "min_sm",
-	"max_sm", "target_sm", "cb_lo", "cb_hi", "cb_size", "cb_valid"
+	"max_sm", "target_sm", "cb_lo", "cb_hi", "cb_size", "cb_valid",
+	"local_low", "local_high"
 };
 
 struct layout_rec {
@@ -86,7 +87,7 @@ role_field(const nvrm_qmd_layout *l, int role)
 		&l->grid[0], &l->grid[1], &l->grid[2], &l->threads[0],
 		&l->threads[1], &l->threads[2], &l->registers, &l->barriers,
 		&l->shared, &l->min_sm, &l->max_sm, &l->target_sm, &l->cb_lo,
-		&l->cb_hi, &l->cb_size, &l->cb_valid
+		&l->cb_hi, &l->cb_size, &l->cb_valid, &l->local_low, &l->local_high
 	};
 
 	return (table[role]);
@@ -120,6 +121,8 @@ role_shift(const nvrm_qmd_layout *l, int role)
 		return (l->program_shift);
 	case R_SHARED:
 		return (l->shared_shift);
+	case R_LOCAL_LOW: case R_LOCAL_HIGH:
+		return (l->local_shift);
 	case R_CB_LO: case R_CB_HI:
 		return (l->cb_shift);
 	case R_CB_SIZE:

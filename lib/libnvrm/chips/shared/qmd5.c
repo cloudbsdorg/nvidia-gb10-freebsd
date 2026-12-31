@@ -13,8 +13,8 @@
  * WAIT_FOR_IDLE).  The values are those of the MIT-licensed class headers
  * (clc3c0.h, clc6c0.h, clcec0.h) and of the QMDV05_00 layout (nvrm_qmd.h).  A
  * Volta-and-later class has no program region to set (the QMD carries the
- * program's address); local memory is not set up here (a kernel that needs
- * it is refused by the core).
+ * program's address).  The local memory sizes are SHIFTED4 here (clcdc0qmd.h
+ * QMDV05_00: LOW MW(1199:1184), HIGH MW(1215:1200)).
  */
 #include "qmd_layout.h"
 
@@ -36,6 +36,8 @@ static const nvrm_qmd_layout grid5 = {
 	.min_sm = NVRM_QMD_F_MIN_SM_CONFIG,
 	.max_sm = NVRM_QMD_F_MAX_SM_CONFIG,
 	.target_sm = NVRM_QMD_F_TARGET_SM_CONFIG,
+	.local_low = NVRM_QMD_F_LOCAL_LOW,
+	.local_high = NVRM_QMD_F_LOCAL_HIGH,
 	.cb_lo = NVRM_QMD_CBUF_ADDR_LOWER(0),
 	.cb_hi = NVRM_QMD_CBUF_ADDR_UPPER(0),
 	.cb_size = NVRM_QMD_CBUF_SIZE(0),
@@ -44,6 +46,7 @@ static const nvrm_qmd_layout grid5 = {
 	.shared_shift = NVRM_QMD_SHARED_SHIFT,
 	.cb_shift = NVRM_QMD_CBUF_ADDR_SHIFT,
 	.valid_stride = 4,
+	.local_shift = NVRM_QMD_LOCAL_SHIFT,
 };
 
 static const uint32_t qmd5_classes[] = { NVRM_QMD_CLASS_A, NVRM_QMD_CLASS_B };
@@ -53,6 +56,7 @@ const nvrm_cs_class nvrm_cs_qmd5 = {
 	.classes = qmd5_classes,
 	.nclasses = nitems(qmd5_classes),
 	.qmd_major = NVRM_QMD_VERSION_MAJOR,
+	.lmem_max_sm = NVRM_LMEM_MAX_SM_COUNT,
 	.qmd_minor = NVRM_QMD_VERSION_MINOR,
 	.qmd_bytes = NVRM_QMD_BYTES,
 	.layout = &grid5,

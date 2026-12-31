@@ -11,6 +11,8 @@
 .Nm nvrm_vaspace_info_get ,
 .Nm nvrm_va_reserve ,
 .Nm nvrm_va_release ,
+.Nm nvrm_class_va_limit ,
+.Nm nvrm_client_va_limit ,
 .Nm nvrm_mem_alloc ,
 .Nm nvrm_mem_register_user ,
 .Nm nvrm_mem_free ,
@@ -46,6 +48,10 @@ libnvrm
 .Fn nvrm_va_reserve "nvrm_client *cl" "const nvrm_va_params *p" "uint64_t *va"
 .Ft int
 .Fn nvrm_va_release "nvrm_client *cl" "uint64_t va"
+.Ft int
+.Fn nvrm_class_va_limit "uint32_t cls" "enum nvrm_va_use use" "uint64_t *limit"
+.Ft int
+.Fn nvrm_client_va_limit "nvrm_client *cl" "enum nvrm_va_use use" "uint64_t *limit"
 .Ft int
 .Fn nvrm_mem_alloc "nvrm_client *cl" "const nvrm_mem_params *p" "nvrm_mem **memp"
 .Ft int
@@ -220,6 +226,55 @@ releases the reservation that starts at
 it is refused with
 .Dv NVRM_E_BUSY
 while anything is mapped in it.
+.Ss Address limits
+Some fields of the host, compute and copy classes hold fewer bits of address
+than the VA space: a GP entry, the address of a host semaphore on Turing,
+Ampere and Ada, the report semaphore and the QMD address of a launch hold 40
+bits.
+An address that does not fit is cut, and the semaphore is released at another
+place, a wait never ends or the engine reads another QMD.
+A caller that puts an address of its own into such a field reserves below the
+end of what the field holds:
+.Va limit
+of
+.Vt nvrm_va_params
+is that end (the reservation ends at or below it), 0 means anywhere.
+.Va limit
+is read only when
+.Va size
+is
+.Li sizeof(nvrm_va_params) :
+a caller that sets
+.Va limit
+and leaves
+.Va size
+at 0 gets no limit, and no error;
+a
+.Va size
+of 0, or the size of the structure of NVRM_2.4
+.Pq Dv NVRM_VA_PARAMS_SIZE_2_4 ,
+is the structure without it, so a caller built against NVRM_2.4 is served as
+it was.
+.Fn nvrm_class_va_limit
+says how wide the field is for the class
+.Fa cls
+and the use
+.Fa use
+.Pq Dv NVRM_VA_USE_PUSHBUFFER , NVRM_VA_USE_HOST_SEMAPHORE , NVRM_VA_USE_REPORT_SEMAPHORE , NVRM_VA_USE_QMD , NVRM_VA_USE_PROGRAM , NVRM_VA_USE_COPY :
+it returns in
+.Pf * Fa limit
+the end of the addresses the field holds (2 to the power of its bits), or
+.Dv NVRM_E_NOTSUP
+for a class or a use it has no row for.
+.Fn nvrm_client_va_limit
+does the same for the device of
+.Fa cl ,
+whose host, compute and copy classes it takes from the device, and the
+narrowest field it knows (2^40) when the device names none.
+The rows are read from the headers of the classes
+(host classes cl506f to clca6f, compute classes cla0c0 to clc7c0, copy
+classes); the headers of the compute classes after clc7c0 hold the class
+number only, and the narrow width is carried over for them.
 .Ss Memory objects
 .Fn nvrm_mem_alloc
 allocates
@@ -515,7 +570,7 @@ Allocate 1 MiB of video memory, give it a GPU address, and write it from the
 CPU:
 .Bd -literal -offset indent
 nvrm_open_opts o = { 0, NVRM_OPEN_ALLOW_MAP, 0, 0 };
-nvrm_va_params vp = { 0, 0, 1 << 20, 1 << 16, 0 };	/* 64 KiB aligned */
+nvrm_va_params vp = { .bytes = 1 << 20, .alignment = 1 << 16 };	/* 64 KiB aligned */
 nvrm_mem_params mp = { 0, NVRM_MEM_VRAM, 0, 0, 1 << 20, 0, 0 };
 nvrm_gpu_map_params gp = { 0 };
 nvrm_client *cl;
@@ -615,6 +670,15 @@ for the extended calls) and the structures behind it are frozen at the first pac
 before.
 .Sh HISTORY
 These calls first appeared with API minor 1 of the library.
+.Fn nvrm_class_va_limit
+and
+.Fn nvrm_client_va_limit ,
+and the member
+.Va limit
+of
+.Vt nvrm_va_params ,
+first appeared with API 2.5 (symbol version
+.Li NVRM_2.5 ) .
 .Fn nvrm_mem_map_cpu_at ,
 .Fn nvrm_mem_unmap_cpu_at ,
 .Fn nvrm_mem_overmap_cpu

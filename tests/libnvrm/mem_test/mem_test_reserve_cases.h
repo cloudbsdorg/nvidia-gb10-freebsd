@@ -11,10 +11,12 @@ test_reserve(void)
 	nvrm_client *cl;
 	nvrm_va_params p;
 	nvrm_vaspace_info vi = { sizeof(vi) };
-	uint64_t va, va2, free0;
+	uint64_t va, va2, free0, limit;
 	int n;
 
 	setup("discrete", NULL);
+	/* the addresses are the test's own, 4 KiB apart: a part whose granule is that */
+	nvrm_fake_inject_va_granule(4096);
 	cl = open_client(0, 0, 0);
 	nvrm_vaspace_info_get(cl, &vi);
 	free0 = vi.free_bytes;
@@ -36,6 +38,14 @@ test_reserve(void)
 	p = (nvrm_va_params){ 7, 0, 4096, 0, 0 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "nvrm_va_params.size must be 0 or sizeof(nvrm_va_params)") != NULL);
+	/* the structure of NVRM_2.4, without the limit, is served */
+	p = (nvrm_va_params){ .size = NVRM_VA_PARAMS_SIZE_2_4, .bytes = 4096 };
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
+	/* the limit of the client: an answer for a use, a refusal of no place to put it */
+	CHECK_EQ(nvrm_client_va_limit(cl, NVRM_VA_USE_PUSHBUFFER, &limit), NVRM_OK);
+	CHECK(limit != 0);
+	CHECK_EQ(nvrm_client_va_limit(cl, NVRM_VA_USE_PUSHBUFFER, NULL), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_client_va_limit(NULL, NVRM_VA_USE_PUSHBUFFER, &limit), NVRM_E_INVAL);
 	p = (nvrm_va_params){ 0, 0x8, 4096, 0, 0 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
 	p = (nvrm_va_params){ 0, 0, 4096, 3, 0 };
@@ -48,8 +58,8 @@ test_reserve(void)
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
 	p = (nvrm_va_params){ 0, 0, 4096, 65536, 0x10000 + 4096 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_INVAL);
-	/* more than the whole space */
-	p = (nvrm_va_params){ 0, 0, 1ULL << 50, 0, 0 };
+	/* more than the whole space (57 bits on the discrete profile) */
+	p = (nvrm_va_params){ 0, 0, 1ULL << 58, 0, 0 };
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_RANGE);
 	/* releasing */
 	CHECK_EQ(nvrm_va_release(cl, 0x12345000), NVRM_E_INVAL);
@@ -163,8 +173,8 @@ test_alloc_discrete(void)
 	p = (nvrm_mem_params){ 0, NVRM_MEM_VRAM, 0, 0, UINT64_MAX - 100, 0, 2 * MiB };
 	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m), NVRM_E_INVAL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "too large") != NULL);
-	/* the card's video memory runs out (capped at 64 MiB in the fake) */
-	p = (nvrm_mem_params){ 0, NVRM_MEM_VRAM, 0, 0, 65 * MiB, 0, 0 };
+	/* the card's video memory runs out (the 16 GiB of the profile) */
+	p = (nvrm_mem_params){ 0, NVRM_MEM_VRAM, 0, 0, 17ULL * 1024 * MiB, 0, 0 };
 	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m), NVRM_E_NOMEM);
 	CHECK(strstr(nvrm_client_errmsg(cl), "video memory") != NULL);
 	p = (nvrm_mem_params){ 0, NVRM_MEM_SYSMEM, 0, 0, 300 * MiB, 0, 0 };

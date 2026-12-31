@@ -10,6 +10,8 @@
 #include "../nvrm_chip_ids.h"
 
 #include <class/cl902d.h>
+#include <class/cla140.h>
+#include <class/clc561.h>
 #include <class/clc56f.h>
 #include <class/clc7b5.h>
 #include <class/clc997.h>
@@ -25,13 +27,15 @@ static const nvrm_family ad10x_families[] = {
 		.cls_copy = AMPERE_DMA_COPY_B,
 		.cls_eng2d = FERMI_TWOD_A,
 		.cls_vdec = NVC9B0_VIDEO_DECODER,
+		.cls_i2m = KEPLER_INLINE_TO_MEMORY_B,
+		.cls_usermode = AMPERE_USERMODE_A,
 		SM_LIMITS_99K(48, 24),
 		.page_sizes = PAGE_SIZES_TO_2M,
 	},
 };
 
 static const nvrm_compute_row ad10x_compute[] = {
-	COMPUTE_ALL(AD100, 8, 9),	/* literal: compute capability */
+	COMPUTE_ALL(AD100, 8, 9, 8_09),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip ad10x_chipset[] = {

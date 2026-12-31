@@ -24,6 +24,11 @@ fail_calloc_at(int n)
 	calloc_fail_at = n;
 }
 
+#include <class/clc561.h>	/* AMPERE_USERMODE_A */
+
+/* the client of the scripted device (defined with the other objects below); the scripted RM compares a class with the one the library asks for */
+static nvrm_bclient bc;
+
 /* The scripted UVM node. */
 static struct {
 	int		open_fd[MAX_FD];	/* 1 while open */
@@ -245,7 +250,7 @@ r_ioctl(int fd, unsigned long cmd, void *arg)
 	if (cmd == IOC_RM_ALLOC) {
 		NVOS21_PARAMETERS *p = arg;
 
-		if (p->hClass == nvrm_rm_usermode_class()) {
+		if (p->hClass == nvrm_rm_usermode_class(&bc)) {
 			CHECK(R.live != 0);
 			CHECK_EQ(p->hObjectParent, R.live);
 			p->hObjectNew = H_USERMODE;
@@ -296,8 +301,9 @@ static const nvrm_rm_sys script_rm = {
 };
 
 static nvrm_backend be = { .fd = RM_FD, .client = H_CLIENT };
+/* the classes of the scripted device: the usermode class of a GA10x part, which the library asks for by the device's own list */
 static nvrm_bclient bc = { .s = &be, .device = H_DEVICE,
-    .vaspace = H_VASPACE };
+    .vaspace = H_VASPACE, .classes = { AMPERE_USERMODE_A }, .nclasses = 1 };
 static nvrm_bchan chn = { .c = &bc, .chan = H_CHANNEL };
 static nvrm_uvm_gpu gpu = { .bc = &bc, .uuid = { 1, 2, 3, 4, 5, 6, 7, 8, 9,
     10, 11, 12, 13, 14, 15, 16 } };
@@ -312,6 +318,13 @@ script_reset(void)
 	memset(&S, 0, sizeof(S));
 	memset(&R, 0, sizeof(R));
 	bc.subdevice = 0;
+	/* the device is a GA10x part: its row is the one the library resolves
+	 * at the first channel client, so the script is not asked for it */
+	CHECK(nvrm_chip_find(NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GA100,
+	    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GA102) != NULL);
+	bc.row = *nvrm_chip_find(NV2080_CTRL_MC_ARCH_INFO_ARCHITECTURE_GA100,
+	    NV2080_CTRL_MC_ARCH_INFO_IMPLEMENTATION_GA102);
+	bc.have_row = 1;
 	R.gid = "GPU-01020304-0506-0708-090a-0b0c0d0e0f10";
 	nvrm_uvm_set_sys(&script_uvm);
 	nvrm_rm_set_sys(&script_rm);

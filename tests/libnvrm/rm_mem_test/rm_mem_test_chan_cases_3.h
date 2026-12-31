@@ -82,9 +82,11 @@ static void test_extended_mem(void);
 
 #define RM_MEM_TESTS(X, N)						\
 	X("open", test_open) \
+	X("open-fail", test_va_granule) \
 	X("open-fail", test_open_failures) \
 	X("reserve", test_reserve) \
 	X("reserve", test_reserve_placed) \
+	X("reserve", test_reserve_below_limit) \
 	X("alloc", test_alloc) \
 	X("alloc-page", test_alloc_page_writeback) \
 	X("alloc-page-query", test_alloc_page_query) \
@@ -102,6 +104,8 @@ static void test_extended_mem(void);
 	X("chan", test_chan_token) \
 	X("chan", test_chan_wait) \
 	X("chan", test_chan_error) \
+	X("chan info32", test_chan_error_info32) \
+	X("chan poll", test_poll_schedule) \
 	X("chan", test_chan_class) \
 	X("chan", test_chan_class_long) \
 	X("chan", test_chan_class_over) \

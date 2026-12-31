@@ -280,6 +280,27 @@ test_wait_device_lost(void)
 	teardown(cl);
 }
 
+/* No memory to look at the client's channels: the wait cannot tell, and runs
+ * out its time as it would without the check. */
+static void
+test_wait_client_lost_nomem(void)
+{
+	nvrm_sem_pool *pool;
+	nvrm_sem_slot *slot;
+	nvrm_client *cl;
+
+	setup();
+	cl = open_client();
+	pool = make_pool(cl, 4);
+	CHECK_EQ(nvrm_sem_pool_alloc(pool, &slot), NVRM_OK);
+	calloc_fail_at = calloc_calls + 1;
+	CHECK_EQ(nvrm_sem_wait(pool, slot, 1, 50ULL * NSEC_PER_MSEC),
+	    NVRM_E_TIMEOUT);
+	calloc_fail_at = 0;
+	nvrm_sem_pool_destroy(pool);
+	teardown(cl);
+}
+
 static void
 test_wait_any(void)
 {

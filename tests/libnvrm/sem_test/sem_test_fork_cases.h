@@ -278,6 +278,8 @@ test_client_lists_threads(void)
 
 #define LIST(X, N)						\
 	X("pool", test_pool_arguments)			\
+	X("pool", test_pool_equal_fields)		\
+	X("pool", test_event_lost)			\
 	X("pool", test_pool_slots)			\
 	X("pool", test_pool_values)			\
 	X("pool", test_pool_client_close)		\
@@ -286,6 +288,7 @@ test_client_lists_threads(void)
 	X("wait", test_wait_woken)			\
 	X("wait", test_wait_stale_wake)			\
 	X("wait", test_wait_device_lost)		\
+	X("wait", test_wait_client_lost_nomem)	\
 	X("wait", test_wait_any)			\
 	X("wait", test_wait_failures)			\
 	X("wait", test_wait_without_spin)		\

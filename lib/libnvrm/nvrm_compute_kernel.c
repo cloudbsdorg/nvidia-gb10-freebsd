@@ -49,11 +49,10 @@ check_kernel_params(nvrm_compute *c, uint32_t kind,
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
 		    "shared_bytes %u is above %u",
 		    p->shared_bytes, NVRM_COMPUTE_MAX_SMEM));
-	if (p->local_bytes != 0)
-		return (nvrm_compute_cfail(c, NVRM_E_NOTSUP,
-		    "local_bytes %u: the library "
-		    "does not set up the local memory area yet",
-		    p->local_bytes));
+	if (p->local_bytes > NVRM_COMPUTE_MAX_LMEM)
+		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
+		    "local_bytes %u is above %u", p->local_bytes,
+		    NVRM_COMPUTE_MAX_LMEM));
 	if (p->param_bytes > NVRM_COMPUTE_PARAM_MAX)
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
 		    "param_bytes %u is above %u",
@@ -79,7 +78,7 @@ int
 nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
     const nvrm_compute_kernel_params *p, nvrm_compute_kernel **kp)
 {
-	nvrm_va_params vp = { 0, 0, 0, 0, 0 };
+	nvrm_va_params vp = { 0 };
 	nvrm_mem_params mp = { 0, kind, 0, 0, 0, 0, 0, 0, 0 };
 	nvrm_gpu_map_params gp = { 0 };
 	nvrm_compute_kernel *k;
@@ -106,6 +105,7 @@ nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	    "");
 	k->gprs = p->gprs;
 	k->shared_bytes = p->shared_bytes;
+	k->local_bytes = p->local_bytes;
 	k->param_bytes = p->param_bytes;
 	/* the constant data follows the code and its padding, at the alignment
 	 * of a constant buffer; its size is padded to the buffer unit with
@@ -127,7 +127,9 @@ nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	vp.alignment = align;
 	mp.bytes = bytes;
 	/* one chain: a step runs only when the ones before it succeeded */
-	rc = nvrm_va_reserve(c->cl, &vp, &k->va);
+	/* the program address of the QMD is checked against 2^49 (VA_BITS): the
+	 * code goes below it, wherever the RM places the rest */
+	rc = nvrm_va_reserve_below(c->cl, &vp, 1ULL << VA_BITS, &k->va);
 	if (rc == NVRM_OK && nvrm_compute_in_windows(c->row, k->va, bytes)) {
 		rc = NVRM_E_RANGE;
 		snprintf(why, sizeof(why), "the code's address 0x%jx is inside "

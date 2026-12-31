@@ -40,6 +40,16 @@ void
 nvrm_fake_mem_va_place(uint64_t addr)
 {
 	nvrm_fake_mem_st.va_place_at = addr;
+	nvrm_fake_mem_st.va_place_fixed = 0;
+}
+
+/* As nvrm_fake_mem_va_place, and the fake places a request for a fixed
+ * address there too: an RM that does not keep the address it was asked for. */
+void
+nvrm_fake_mem_va_place_fixed(uint64_t addr)
+{
+	nvrm_fake_mem_st.va_place_at = addr;
+	nvrm_fake_mem_st.va_place_fixed = addr != 0;
 }
 
 /* 1 when this call of the operation is to fail. */
@@ -62,8 +72,10 @@ nvrm_fake_mem_stats_get(nvrm_fake_mem_stats *st)
 	memset(st, 0, sizeof(*st));
 	st->clients = nvrm_fake_mem_st.live_clients;
 	st->objects = nvrm_fake_mem_st.live_objects;
+	nvrm_fake_mem_lock();
 	st->reservations = nvrm_fake_mem_st.live_res;
 	st->gpu_maps = nvrm_fake_mem_st.live_maps;
+	nvrm_fake_mem_unlock();
 	st->traps = nvrm_fake_mem_st.n_traps;
 	st->checked = nvrm_fake_mem_st.n_checked;
 	for (d = nvrm_fake_mem_st.devs; d != NULL; d = d->next) {

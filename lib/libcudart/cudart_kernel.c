@@ -10,10 +10,12 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 
 #include <cuda.h>
 
+#include "cnfatbin.h"
 #include "cudart_internal.h"
 #include "cudart_register_internal.h"
 
@@ -41,6 +43,22 @@ cudart_kernel_lookup(const void *host_stub)
 	return (found ? buffer : NULL);
 }
 
+/* The refusal when no member of the fat binary fits the device: the device, the members, why the PTX it holds does not fit, and the way out;
+ * the advice at the end is never the part that is cut. */
+static cudaError_t
+no_image_for(const struct cudart_fatbin *fatbin, unsigned sm, const struct cnfatbin_candidate *list, size_t count)
+{
+	char notes[256], head[96], tail[640], text[CUDART_REASON_BYTES];
+	size_t n_notes = cnfatbin_ptx_notes(list, count, sm, notes, sizeof(notes));
+
+	snprintf(head, sizeof(head), "the fat binary of the kernel has no image for the device (sm_%u): it holds [", sm);
+	snprintf(tail, sizeof(tail), "]%s%s; the driver loads the cubin compiled for the device or PTX of its capability or of an older "
+	    "one, and never an image of another generation; compile with --cuda-gpu-arch=sm_%u or --cuda-include-ptx=sm_%u (or your "
+	    "arch, or PTX of an older capability)", n_notes != 0 ? "; " : "", notes, sm, sm);
+	cnfatbin_fit_reason(text, sizeof(text), head, fatbin->summary[0] != '\0' ? fatbin->summary : "no members", tail);
+	return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
+}
+
 /*
  * The image of a fat binary the driver loads on a device: the cuda-native
  * cubin compiled for the architecture of the device, else the PTX member,
@@ -61,29 +79,32 @@ image_for_device(const struct cudart_fatbin *fatbin, int device,
 	    CUDA_SUCCESS;
 
 	sm = known ? (unsigned)(major * 10 + minor) : 0;
-	for (i = 0; i < fatbin->cubin_count; i++)
-		if (fatbin->cubins[i].sm == sm && sm != 0) {
-			*image = fatbin->cubins[i].data;
+	/* The one rule of cnfatbin_select, which libcuda asks too: the cubin of
+	 * the device, else PTX of its capability or an older one (a container
+	 * that does not say what its PTX is for, sm 0, leaves the choice to the
+	 * driver); a device whose capability is not known takes no cubin and
+	 * any PTX. */
+	{
+		struct cnfatbin_candidate list[CUDART_MAX_CUBINS + CUDART_MAX_PTX];
+		size_t n = 0, chosen;
+
+		for (i = 0; i < fatbin->cubin_count; i++)
+			list[n++] = (struct cnfatbin_candidate){ 1, fatbin->cubins[i].sm, 0 };
+		for (i = 0; i < fatbin->ptx_count; i++)
+			list[n++] = (struct cnfatbin_candidate){ 0, fatbin->ptx[i].sm, fatbin->ptx[i].suffix };
+		chosen = cnfatbin_select(list, n, known ? sm : UINT_MAX);
+		if (chosen != CNFATBIN_NO_CANDIDATE) {
+			*image = chosen < fatbin->cubin_count ? fatbin->cubins[chosen].data :
+			    fatbin->ptx[chosen - fatbin->cubin_count].data;
 			return (cudaSuccess);
 		}
-	if (fatbin->ptx != NULL) {
-		*image = fatbin->ptx;
-		return (cudaSuccess);
+		if (!known) {
+			snprintf(text, sizeof(text), "the compute capability of the device could not be read, so no cubin of the fat binary "
+			    "can be chosen, and it holds no PTX [%s]", fatbin->summary[0] != '\0' ? fatbin->summary : "no members");
+			return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
+		}
+		return (no_image_for(fatbin, sm, list, n));
 	}
-	if (!known) {
-		snprintf(text, sizeof(text), "the compute capability of the "
-		    "device could not be read, so no cubin of the fat binary "
-		    "can be chosen, and it holds no PTX [%s]",
-		    fatbin->summary[0] != '\0' ? fatbin->summary : "no members");
-		return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
-	}
-	snprintf(text, sizeof(text), "the fat binary of the kernel has no "
-	    "image for the device (sm_%u): it holds [%s], and the driver loads "
-	    "the cubin compiled for the device or PTX; compile with "
-	    "--cuda-gpu-arch=sm_%u or --cuda-include-ptx=sm_%u (or your arch)",
-	    sm, fatbin->summary[0] != '\0' ? fatbin->summary : "no members",
-	    sm, sm);
-	return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
 }
 
 cudaError_t

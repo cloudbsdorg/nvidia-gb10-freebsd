@@ -86,7 +86,10 @@ test_property_failures(void)
 	K.fail_ctl_status = NV_ERR_GENERIC;
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK(!NVRM_HAVE(info0(ctx)->classes));
-	CHECK(!NVRM_HAVE(info0(ctx)->family));
+	/* the family is the device's own (its architecture and implementation),
+	 * and with no class list none of its classes is known to be there */
+	CHECK(NVRM_HAVE(info0(ctx)->family));
+	CHECK(!NVRM_HAVE(info0(ctx)->cls_gpfifo));
 	nvrm_close(ctx);
 
 	/* the PCI id layout is not the assumed one: the subsystem ids are

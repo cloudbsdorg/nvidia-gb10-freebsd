@@ -233,7 +233,7 @@ cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/extras_pointer_cas
     "$T/pci_device_test.c" "$T/choose_test.c" "$T/device_order_test.c" \
     "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/memcpy3d_test.c" \
     "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" \
-    "$T/host_alias_test.c" "$T/symbol_test.cc" "$T/channel_desc_test.c" |
+    "$T/host_alias_test.c" "$T/host_flags_test.c" "$T/symbol_test.cc" "$T/channel_desc_test.c" |
     grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
@@ -380,7 +380,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test device_order_test driver_entry_test malloc_pitch_test memcpy3d_test host_alias_test mem_info_test host_alias_copy_test host_alias_mixed_test pointer_kinds_test free_race_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test device_order_test driver_entry_test malloc_pitch_test memcpy3d_test host_alias_test host_flags_test mem_info_test host_alias_copy_test host_alias_mixed_test pointer_kinds_test free_race_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -458,6 +458,9 @@ run_case "Runtime host allocation checks flags, pins memory and preserves output
 run_case "pinned host aliases preserve offsets and validate the allocating context" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$W/bin/host_alias_test"
+run_case "the flags of pinned host memory: each, every combination, the refusals, the device pointer, the copies" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/host_flags_test"
 run_case "every copy that names the device address of pinned host memory" \
     env CUDA_NATIVE_BACKEND=fake "$W/bin/host_alias_copy_test"
 run_case "pinned memory made by the driver, and volume copies, through the runtime" \
@@ -581,9 +584,9 @@ python3 -I - "$MO/cudart_register.c" <<'PY'
 import sys
 path = sys.argv[1]
 text = open(path).read()
-old = "(const char *)wrapper->data + info.ptx_offset,"
+old = "(const char *)data + ref->offset,"
 assert old in text, "the registration does not copy from the PTX offset"
-open(path, "w").write(text.replace(old, "(const char *)wrapper->data,", 1))
+open(path, "w").write(text.replace(old, "(const char *)data,", 1))
 PY
 # shellcheck disable=SC2086
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \

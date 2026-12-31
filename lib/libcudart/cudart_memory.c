@@ -181,9 +181,16 @@ allocation_holds(const void *pointer)
 static CUresult
 host_device_address(CUdeviceptr *alias, void *host)
 {
-	if (cudart_driver_api.cuMemHostGetDevicePointer == NULL)
+	CUpointer_attribute list[1] = { CU_POINTER_ATTRIBUTE_DEVICE_POINTER };
+	void *data[1] = { alias };
+
+	/* what the driver gives any pinned memory, mapped or not: the
+	 * attribute of the pointer, not cuMemHostGetDevicePointer, which
+	 * answers only for memory made with the DEVICEMAP flag */
+	if (cudart_driver_api.cuPointerGetAttributes == NULL)
 		return (CUDA_ERROR_NOT_SUPPORTED);
-	return (cudart_driver_api.cuMemHostGetDevicePointer(alias, host, 0));
+	return (cuPointerGetAttributes(1, list, data,
+	    (CUdeviceptr)(uintptr_t)host));
 }
 
 /*
@@ -416,9 +423,6 @@ cudaHostAlloc(void **ptr, size_t size, unsigned int flags)
 	if ((flags & ~known_flags) != 0)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "unknown host allocation flags"));
-	if ((flags & (cudaHostAllocPortable | cudaHostAllocWriteCombined)) != 0)
-		return (cudart_fail(cudaErrorNotSupported,
-		    "portable and write-combined host allocations are unsupported"));
 	ready = cudart_driver_ready();
 	if (ready != cudaSuccess)
 		return (ready);
@@ -429,8 +433,9 @@ cudaHostAlloc(void **ptr, size_t size, unsigned int flags)
 		*ptr = NULL;
 		return (cudaSuccess);
 	}
-	/* Native host allocations already have a device mapping. */
-	result = cuMemHostAlloc(&memory, size, 0);
+	/* The flags of the runtime are the flags of the driver, bit for bit
+	 * (portable 1, mapped 2, write-combined 4). */
+	result = cuMemHostAlloc(&memory, size, flags);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver could not allocate pinned host memory"));

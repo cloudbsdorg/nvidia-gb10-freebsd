@@ -6,16 +6,23 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 : "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
 mode=${1:-host}
+# fake-<chip>: the one library of the default build on the simulated card of that chip (ga106 is sm_86, ad102 sm_89, gb206 sm_120,
+# gb10 sm_121); fake-<chip>-no-image: the library as it was before it carried more than one capability (an sm_120 cubin and the PTX
+# of sm_120), which a card of an older generation must refuse by name.
+profile=
 case "$mode" in
 host) sdk= ;;
 fake|fake-arch-mismatch|device) sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the native SDK} ;;
-*) printf 'usage: %s [host|fake|fake-arch-mismatch|device]\n' "$0" >&2; exit 2 ;;
+fake-ga106|fake-ad102|fake-gb206|fake-gb10|fake-ga106-no-image|fake-ad102-no-image)
+    sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the native SDK}
+    profile=${mode#fake-}; profile=${profile%-no-image} ;;
+*) printf 'usage: %s [host|fake|fake-arch-mismatch|fake-<chip>|fake-<chip>-no-image|device]\n' "$0" >&2; exit 2 ;;
 esac
 work=$(mktemp -d "$TMPDIR/cublas-lt-transform.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-if [ "$mode" = fake ] || [ "$mode" = fake-arch-mismatch ]; then
+if [ "$mode" != host ] && [ "$mode" != device ]; then
     mkdir "$work/compiler"
     cat > "$work/compiler/nvptx-compile" <<'COMPILER'
 #!/bin/sh
@@ -37,6 +44,9 @@ if [ "$mode" = fake-arch-mismatch ]; then
     set -- "CUDAFLAGS=-x cuda --cuda-path=$sdk --cuda-gpu-arch=sm_120 -O2 -Wno-unknown-cuda-version -Wall -Wextra -Werror -I$inc"
 else
     set --
+    case "$mode" in
+    *-no-image) set -- CUDA_CUBIN_SMS=120 CUDA_PTX_SM=120 ;;
+    esac
 fi
 env MAKEOBJDIR="$work" make -C "$root/lib/libcublas/lt" -j4 all \
     CUDA_NATIVE_SDK="$sdk" "$@"
@@ -62,6 +72,23 @@ if [ "$mode" = device ]; then
     LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
         CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND=nvrm "$work/lt_transform"
     printf 'ok   cuBLASLt matrix transform arithmetic on the device\n'
+elif [ -n "$profile" ] && [ "${mode%-no-image}" != "$mode" ]; then
+    LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
+        CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND=fake \
+        CUDA_NATIVE_FAKE_PROFILE="$profile" "$work/lt_transform" arch-mismatch
+    printf 'ok   cuBLASLt matrix transform: a library of one capability is refused by the %s card\n' "$profile"
+elif [ -n "$profile" ]; then
+    LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
+        CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND=fake \
+        CUDA_NATIVE_FAKE_PROFILE="$profile" CUDA_NATIVE_STUB_TRACE="$work/transform.trace" "$work/lt_transform" fake
+    expected_launches=3
+    awk -v expected="$expected_launches" '
+        /"event":"launch"/ && /"status":0/ { successful++ }
+        END {
+            printf "Matrix transform on the %s card: %d accepted launches (expected %d)\n",
+                "'"$profile"'", successful, expected;
+            exit !(successful == expected);
+        }' "$work/transform.trace"
 elif [ "$mode" = fake-arch-mismatch ]; then
     LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
         CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND=fake \

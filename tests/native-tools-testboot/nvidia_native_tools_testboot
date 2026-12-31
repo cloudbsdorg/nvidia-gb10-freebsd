@@ -536,7 +536,7 @@ cuda_launch_missing()
 # cuda_launch_eval <probe exit status> <guard_trace line> <its status> <guard_env_delta line> <its status>: the
 # verdict of the cuda-native-launch row from what the run left in $OUT (cuda-native-launch.out is the probe's whole
 # output).  A pass needs every one of: the probe exited 0; it printed no FAIL line and no NOTRUN line; it printed
-# the PASS line of the check of the data for both kernels (saxpy and revblock): a launch that was accepted and a
+# the PASS line of the check of the data for the three kernels (saxpy, revblock and privarr): a launch that was accepted and a
 # result that was not checked is not a pass; the trace shows that the compiler ran (the nvptx-compile of the stage),
 # every file that ran was a FreeBSD-branded ELF and nothing called kldload; and no module appeared.  Anything else
 # is a fail whose detail says which of these it was.
@@ -554,7 +554,7 @@ cuda_launch_eval()
 	esac
 	[ "$_cf" = 0 ] || _why="$_why $_cf FAIL line(s): $(grep '^FAIL' "$_po" | head -3 | tr '\n' ';')"
 	[ "$_cn" = 0 ] || _why="$_why $_cn step(s) not run: $(grep '^NOTRUN' "$_po" | head -2 | tr '\n' ';')"
-	for _k in saxpy revblock; do
+	for _k in saxpy revblock privarr; do
 		grep -q "^PASS $_k verify: " "$_po" 2> /dev/null || _why="$_why no PASS line for the check of the data of $_k;"
 	done
 	[ "$3" = 0 ] || _why="$_why exec check: ${2#* };"
@@ -563,7 +563,7 @@ cuda_launch_eval()
 		_why="$_why the trace shows no exec of nvptx-compile: the compiler of the stage did not run;"
 	fi
 	if [ -z "$_why" ] && [ "$_cp" -gt 0 ]; then
-		row cuda-native-launch pass "$_cp steps passed, 0 failed, 0 not run: $(grep -E '^PASS (saxpy|revblock) (launch|verify): ' "$_po" | sed 's/^PASS //' | head -4 | tr '\n' ';') compiler: $(grep -m1 '^PASS saxpy compile: ' "$_po" | cut -c1-160)"
+		row cuda-native-launch pass "$_cp steps passed, 0 failed, 0 not run: $(grep -E '^PASS (saxpy|revblock|privarr) (launch|verify): ' "$_po" | sed 's/^PASS //' | head -6 | tr '\n' ';') compiler: $(grep -m1 '^PASS saxpy compile: ' "$_po" | cut -c1-160)"
 		return 0
 	fi
 	[ "$_cp" -gt 0 ] || _why="$_why no PASS line at all (cuda-native-launch.out);"
@@ -1099,7 +1099,7 @@ run_body()
 				row firmware-loaded fail "nvidia_gsp_ga10x_fw is not loaded: nothing else is loaded"; ok=0; break
 			fi
 		done
-		dmesg > "$OUT/dmesg-loaded.txt" 2>&1
+		guard_boot_dmesg > "$OUT/dmesg-loaded.txt" 2>&1
 		if [ "$ok" = 1 ]; then row load pass "the GSP firmware, nvidia.ko and nvidia-modeset.ko are loaded, no Linux layer"; else row load fail "a module did not load: see the rows above"; fi
 		env_snapshot env-loaded nvidia.ko nvidia-modeset.ko || ok=0
 	fi
@@ -1141,7 +1141,7 @@ run_body()
 			row gpu-node fail "no usable NVIDIA GPU node: status $(gdj status), $(gdj detail); see gpu-detect.json"
 			ok=0
 		fi
-		dmesg > "$OUT/dmesg-root-open.txt" 2>&1
+		guard_boot_dmesg > "$OUT/dmesg-root-open.txt" 2>&1
 	fi
 
 	if [ "$ok" = 1 ]; then
@@ -1193,7 +1193,7 @@ run_body()
 		# this one is after everything, so the reason a refusal gives is
 		# in the file even when the RM printed it after the probe ended.
 		if [ -d "$OUT/nvrm-info" ]; then
-			dmesg | grep -iE 'nvrm|nvidia' > "$OUT/nvrm-info/dmesg-nvrm-final.txt" 2>&1
+			guard_boot_dmesg | grep -iE 'nvrm|nvidia' > "$OUT/nvrm-info/dmesg-nvrm-final.txt" 2>&1
 			if [ -s "$OUT/nvrm-info/dmesg-nvrm-final.txt" ]; then
 				cat "$OUT/nvrm-info/dmesg-nvrm-final.txt" > "$OUT/nvrm-info/dmesg-nvrm.txt"
 			fi
@@ -1259,7 +1259,7 @@ run_body()
 		env_snapshot env-after || :
 		row env-after-delta not-available "no env-loaded listing to compare with: nothing was loaded"
 	fi
-	dmesg > "$OUT/dmesg-after.txt" 2>&1	# check-be: env-after-delta (the line after its row)
+	guard_boot_dmesg > "$OUT/dmesg-after.txt" 2>&1	# check-be: env-after-delta (the line after its row)
 	# the MT7925 rows: after every native row and its env-after check are recorded, Wi-Fi (LinuxKPI) last
 	[ "$nvidia_native_tools_testboot_bt" != YES ] || bt_row || :	# check-be: bt-row
 	[ "$nvidia_native_tools_testboot_wifi" != YES ] || wifi_row || :	# check-be: wifi-row
@@ -1391,7 +1391,7 @@ bt_row()
 	_hw=$(bt_hung bt-mt7925.usb-before.txt)
 	[ -z "$_hw" ] || { row bt-mt7925 fail "$_hw (bt-mt7925.usb-before.txt): nothing is loaded, nothing would be proven"; return 1; }
 	[ -n "$_ugb" ] || { row bt-mt7925 fail "no ugen device of $_bid before the load (bt-mt7925.usb-before.txt): nothing is loaded, nothing would be proven"; return 1; }
-	dmesg > "$OUT/bt-mt7925.dmesg-before.txt" 2>&1
+	guard_boot_dmesg > "$OUT/bt-mt7925.dmesg-before.txt" 2>&1
 	DRV_WHY=; drv_snapshot bt-mt7925 "$OUT/bt-mt7925.kldstat-before" || { row bt-mt7925 fail "$DRV_WHY"; return 1; }
 	DRV_WHY=; DRV_UNWHY=
 	for _k in $_bko; do
@@ -1402,7 +1402,7 @@ bt_row()
 		sleep "$nvidia_native_tools_testboot_settle"
 		# the dmesg delta is taken after the last step (usbconfig), so a line that step provokes is in it
 		_uga=$(bt_ugen bt-mt7925.usb-after.txt)
-		dmesg > "$OUT/bt-mt7925.dmesg-after.txt" 2>&1
+		guard_boot_dmesg > "$OUT/bt-mt7925.dmesg-after.txt" 2>&1
 		diff "$OUT/bt-mt7925.dmesg-before.txt" "$OUT/bt-mt7925.dmesg-after.txt" | sed -n 's/^> //p' > "$OUT/bt-mt7925.dmesg-new.txt"
 		_att=$(grep -E "$GUARD_BT_ATTACH_RE" "$OUT/bt-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
 		_rst=$(grep -E "$GUARD_BT_RESET_RE" "$OUT/bt-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
@@ -1496,14 +1496,14 @@ wifi_row()
 	done
 	[ -z "$_wnl" ] || { row wifi-mt7925 fail "already loaded before the row:$_wnl: the row loads them itself and unloads what it loaded, so nothing is loaded"; return 1; }
 	_devb=$(sysctl -n net.wlan.devices 2> /dev/null)
-	dmesg > "$OUT/wifi-mt7925.dmesg-before.txt" 2>&1
+	guard_boot_dmesg > "$OUT/wifi-mt7925.dmesg-before.txt" 2>&1
 	DRV_WHY=; drv_snapshot wifi-mt7925 "$OUT/wifi-mt7925.kldstat-before" || { row wifi-mt7925 fail "$DRV_WHY"; return 1; }
 	DRV_WHY=; DRV_UNWHY=; _dev=; _scan=; _made=0
 	for _k in $GUARD_WIFI_LKPI $GUARD_WIFI_KOS; do
 		case $_k in *.ko) _ka=$_wd/$_k ;; *) _ka=$_k ;; esac
 		drv_load wifi-mt7925 "$_ka" || break
 	done
-	dmesg > "$OUT/wifi-mt7925.dmesg-loaded.txt" 2>&1
+	guard_boot_dmesg > "$OUT/wifi-mt7925.dmesg-loaded.txt" 2>&1
 	diff "$OUT/wifi-mt7925.dmesg-before.txt" "$OUT/wifi-mt7925.dmesg-loaded.txt" | sed -n 's/^> //p' > "$OUT/wifi-mt7925.dmesg-new.txt"
 	if [ -z "$DRV_WHY" ]; then
 		for _d in $(sysctl -n net.wlan.devices 2> /dev/null); do
@@ -1528,7 +1528,7 @@ wifi_row()
 			_made=1		# the create failed or was stopped at the deadline after it made the interface: it is destroyed below
 		fi
 		# the firmware is loaded by the scan at the latest: the verdict rests on the dmesg after the last step
-		dmesg > "$OUT/wifi-mt7925.dmesg-final.txt" 2>&1
+		guard_boot_dmesg > "$OUT/wifi-mt7925.dmesg-final.txt" 2>&1
 		diff "$OUT/wifi-mt7925.dmesg-before.txt" "$OUT/wifi-mt7925.dmesg-final.txt" | sed -n 's/^> //p' > "$OUT/wifi-mt7925.dmesg-new.txt"
 		_fwe=$(grep -iE "$GUARD_FW_ERR_RE" "$OUT/wifi-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
 		[ -z "$_fwe" ] || [ -n "$DRV_WHY" ] || DRV_WHY="$_dev attached but a firmware error appeared by the end of the scan: $_fwe"
@@ -1787,7 +1787,7 @@ uvm_rows()
 		uvm_rows_all not-run "not reached: nvidia-uvm.ko was refused (ko-native-nvidia-uvm)"
 		return 1
 	fi
-	dmesg > "$OUT/dmesg-uvm-before.txt" 2>&1
+	guard_boot_dmesg > "$OUT/dmesg-uvm-before.txt" 2>&1
 	running load-nvidia-uvm "kldload nvidia-uvm.ko: a panic from here leaves this row last"
 	if ! kldload "$_ud/nvidia-uvm.ko" > "$OUT/kldload-nvidia-uvm.txt" 2>&1; then
 		row load-nvidia-uvm fail "kldload nvidia-uvm.ko failed: $(cat "$OUT/kldload-nvidia-uvm.txt")"
@@ -1812,7 +1812,7 @@ uvm_rows()
 		uvm_rows_all not-run "not reached: no /dev/nvidia-uvm"
 	fi
 	# leftovers: no thread stuck in the ownership wait, no new kernel message that says the module broke
-	dmesg > "$OUT/dmesg-uvm-after.txt" 2>&1
+	guard_boot_dmesg > "$OUT/dmesg-uvm-after.txt" 2>&1
 	diff "$OUT/dmesg-uvm-before.txt" "$OUT/dmesg-uvm-after.txt" | sed -n 's/^> //p' > "$OUT/dmesg-uvm-new.txt"
 	_lw=
 	ps -axo pid,wchan,comm 2> /dev/null | grep -q '[n]vcobusy' && _lw="$_lw a thread sleeps in nvcobusy;"

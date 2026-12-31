@@ -36,7 +36,9 @@ nvrm_fake_client_open(nvrm_backend *be, nvrm_gpu *g, const nvrm_open_cfg *cfg,
 	}
 	nvrm_fake_mem_st.live_clients++;
 	va->base = FAKE_VA_BASE;
-	va->end = FAKE_VA_END;
+	va->end = c->dev->va_end;
+	va->granule = nvrm_fake_va_granule_now(c->dev->va_granule);
+	c->high_next = c->dev->va_end;
 	*bcp = c;
 	return (NVRM_OK);
 }
@@ -57,6 +59,7 @@ nvrm_fake_client_close(nvrm_bclient *c)
 			nvrm_fake_mem_obj_unref(m->o);
 	/* What refused releases left behind goes with the client, as with the
 	 * RM, where freeing the client frees everything in it. */
+	nvrm_fake_mem_lock();
 	while ((g = c->maps) != NULL) {
 		c->maps = g->next;
 		nvrm_fake_mem_st.live_maps--;
@@ -67,6 +70,7 @@ nvrm_fake_client_close(nvrm_bclient *c)
 		nvrm_fake_mem_st.live_res--;
 		free(r);
 	}
+	nvrm_fake_mem_unlock();
 	while ((m = c->held) != NULL) {
 		c->held = m->held_next;
 		free(m);

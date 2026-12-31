@@ -230,6 +230,78 @@ test_chan_error(void)
 	down("chan error");
 }
 
+/* The polling schedule of the RM backend's wait: a spin first, then sleeps of 50 us held for 2 ms of sleeping, then doubling up to 1 ms, from the spin again when the
+ * client made progress; the sleeps of a second of waiting add up to about a thousand, not twenty thousand. */
+static void
+test_poll_schedule(void)
+{
+	nvrm_bclient c;
+	uint64_t after[] = { 100000, 200000, 400000, 800000, 1000000, 1000000, 1000000 };
+	uint64_t total = 0;
+	unsigned i, n = 0;
+
+	memset(&c, 0, sizeof(c));
+	c.progress = 7;
+	/* the spin, then the first length held for 2 ms of sleeping (40 sleeps), then the doubling up to the ceiling */
+	CHECK_EQ(nvrm_rm_poll_step(&c, 7), 0);
+	for (i = 0; i < NVRM_RM_POLL_HOLD_NS / NVRM_RM_POLL_FIRST_NS; i++)
+		CHECK_EQ(nvrm_rm_poll_step(&c, 7), NVRM_RM_POLL_FIRST_NS);
+	for (i = 0; i < sizeof(after) / sizeof(after[0]); i++)
+		CHECK_EQ(nvrm_rm_poll_step(&c, 7), after[i]);
+	/* progress: the schedule starts again from the spin */
+	c.progress = 8;
+	CHECK_EQ(nvrm_rm_poll_step(&c, 8), 0);
+	CHECK_EQ(nvrm_rm_poll_step(&c, 8), NVRM_RM_POLL_FIRST_NS);
+	/* a client that never waited and a progress count of 0: no step was taken before, the first look is a sleep of the first length */
+	memset(&c, 0, sizeof(c));
+	CHECK_EQ(nvrm_rm_poll_step(&c, 0), NVRM_RM_POLL_FIRST_NS);
+	/* a second of waiting with no progress: the number of wakeups */
+	memset(&c, 0, sizeof(c));
+	while (total < 1000000000ULL) {
+		total += nvrm_rm_poll_step(&c, 1);
+		n++;
+	}
+	CHECK(n < 1100);
+	CHECK(n > 900);
+	/* the wait itself: a slice shorter than the spin and than the first sleep bounds both (the caller's deadline stays the caller's) */
+	memset(&c, 0, sizeof(c));
+	CHECK_EQ(nvrm_rm_chan_ops.wait(&c, 1000, 5), 0);	/* the spin, cut to the slice */
+	CHECK_EQ(nvrm_rm_chan_ops.wait(&c, 1000, 5), 0);	/* the first sleep, cut to the slice */
+	CHECK_EQ(nvrm_rm_chan_ops.wait(&c, NVRM_RM_POLL_CEILING_NS, 5), 0);	/* a slice that holds the step */
+	CHECK_EQ(nvrm_rm_chan_ops.wait(&c, NVRM_RM_SPIN_NS * 2, 6), 0);	/* progress: the spin whole */
+	down("poll schedule");
+}
+
+/* The RM posts every notification with the status word IN_PROGRESS | VALUE 0xFFFF and puts the error itself in info32: a page
+ * fault (Xid 31) read as 65535 on the GA106M.  The channel's error is the info32. */
+static void
+test_chan_error_info32(void)
+{
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_gp_entry e[1] = { { 0x1000, 4, 0 } };
+	nvrm_submit_opts so = { 0, 0, 0 };
+	nvrm_submit_result sr = { 0 };
+	nvrm_chan_status st = { 0 };
+	volatile NvNotification *notif;
+
+	up();
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	ch = make_chan(cl, NVRM_ENG_COMPUTE);
+	notif = map_page(M.chan_notif, 4096);
+	CHECK(notif != NULL);
+	CHECK_EQ(nvrm_chan_submit(ch, e, 1, &so, &sr), NVRM_OK);
+	notif->info32 = 31;
+	notif->status = 0xFFFF;
+	CHECK_EQ(nvrm_chan_wait(ch, 1, 1000000), NVRM_E_LOST);
+	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
+	CHECK_EQ(st.state, NVRM_CHAN_DEAD);
+	CHECK_EQ(st.error, 31);
+	nvrm_chan_destroy(ch);
+	nvrm_client_close(cl);
+	down("chan error info32");
+}
+
 static void
 test_chan_class(void)
 {
@@ -239,21 +311,50 @@ test_chan_class(void)
 	int fd, i;
 
 	up();
-	/* the device lists no class of ours */
+	/* the device lists none of the classes its chip requires: refused by
+	 * name, naming the class and the chip, before any channel object */
 	M.nclasses = 1;
 	M.classes[0] = 0x2080;
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
 	CHECK(ch == NULL);
-	CHECK(strstr(nvrm_client_errmsg(cl), "class for gpfifo not in the "
-	    "class list") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not list class 0xca6f") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "gb20x") != NULL);
+	nvrm_client_close(cl);
+
+	/* the usermode class is listed and the channel's class is not */
+	M.nclasses = 2;
+	M.classes[0] = 0x2080;
+	M.classes[1] = CLS_USERMODE;
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not list class 0xca6f") != NULL);
 	CHECK_EQ(live_in_session(fd), 2);
 	nvrm_client_close(cl);
 
-	/* the channel's class is there, the 3D engine's is not */
-	M.nclasses = 1;
+	/* the classes of another generation do not make a channel: the first
+	 * kind of GPFIFO class is not the class of this device */
+	M.nclasses = 4;
+	M.classes[0] = CLS_GPFIFO_A;
+	M.classes[1] = CLS_COMPUTE_A;
+	M.classes[2] = CLS_COPY;
+	M.classes[3] = CLS_USERMODE;
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not list class 0xca6f") != NULL);
+	nvrm_client_close(cl);
+
+	/* the classes the chip requires are there, the 3D engine's is not */
+	M.nclasses = 4;
 	M.classes[0] = CLS_GPFIFO_B;
+	M.classes[1] = CLS_COMPUTE_B;
+	M.classes[2] = CLS_COPY;
+	M.classes[3] = CLS_USERMODE;
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
 	p.engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE;
@@ -264,20 +365,6 @@ test_chan_class(void)
 	CHECK_EQ(live_in_session(fd), 2);
 	nvrm_client_close(cl);
 
-	/* the second candidate of the channel's class is used when the
-	 * first is not listed */
-	M.nclasses = 2;
-	M.classes[0] = CLS_GPFIFO_A;
-	M.classes[1] = CLS_COMPUTE_B;
-	cl = client(NVRM_OPEN_ALLOW_MAP);
-	fd = M.session_fd;
-	p.engines = NVRM_ENG_COMPUTE;
-	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
-	CHECK_EQ(M.chan_cls, CLS_GPFIFO_A);
-	nvrm_chan_destroy(ch);
-	CHECK_EQ(live_in_session(fd), 4);
-	nvrm_client_close(cl);
-
 	/* a device with more classes than the library keeps */
 	M.nclasses = CLS_MAX;
 	/* Time: O(the classes of the device).  Space: O(1). */
@@ -285,8 +372,11 @@ test_chan_class(void)
 		M.classes[i] = 0x2080;
 	M.classes[0] = CLS_GPFIFO_B;
 	M.classes[1] = CLS_COMPUTE_B;
+	M.classes[2] = CLS_COPY;
+	M.classes[3] = CLS_USERMODE;
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
+	p.engines = NVRM_ENG_COMPUTE;
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
 	CHECK_EQ(M.chan_cls, CLS_GPFIFO_B);
 	nvrm_chan_destroy(ch);
@@ -311,7 +401,7 @@ test_chan_class_long(void)
 	fd = M.session_fd;
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
 	CHECK(ch != NULL);
-	/* the first of the two candidates the device lists */
+	/* the class of the device's own chip, though it lists the other kind too */
 	CHECK_EQ(M.chan_cls, CLS_GPFIFO_B);
 	nvrm_chan_destroy(ch);
 	CHECK_EQ(live_in_session(fd), 4);

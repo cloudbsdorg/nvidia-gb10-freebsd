@@ -67,6 +67,14 @@ _Static_assert(SLOT_BYTES % NVRM_CS_QMD_ALIGN == 0,
 
 /* The addresses the QMD and the launch methods can name. */
 #define VA_BITS		49
+/* SEND_PCAS_A holds the address of the QMD shifted right by 8 in 32 bits
+ * (QMD_ADDRESS_SHIFTED8, 31:0 in the headers of the compute classes cla0c0,
+ * cla1c0, clb0c0, clb1c0, clc0c0, clc1c0, clc3c0, clc5c0, clc6c0 and clc7c0;
+ * the headers of the later classes, clc9c0, clcbc0, clcdc0 and clcec0, hold
+ * the class number only, so 32 bits is carried over for them until a source
+ * says more): the launch area, where the QMD lives, must lie below 2^40, or
+ * the address is cut and the engine reads another place. */
+#define QMD_VA_BITS	40
 
 /* The most the hardware options allow (the numbers NAK's QMD code uses). */
 #define MAX_GPRS	255
@@ -102,5 +110,11 @@ int	nvrm_compute_cfail(nvrm_compute *c, int rc, const char *fmt, ...);
 int	nvrm_compute_cpass_locked(nvrm_compute *c, int rc);
 int	nvrm_compute_cpass(nvrm_compute *c, int rc);
 void	nvrm_compute_kernel_release(nvrm_compute_kernel *k);
+/* The local memory area of a queue (nvrm_compute_lmem.c). */
+/* The wait for the queue to go idle before the area grows lasts the timeout of
+ * the launch that asks (as nvrm_chan_wait takes it). */
+int	nvrm_compute_lmem_ensure(nvrm_compute *c, uint32_t per_thread,
+	    uint64_t timeout_ns);
+void	nvrm_compute_lmem_free(nvrm_compute *c);
 
 #endif

@@ -265,6 +265,7 @@ test_reserve_release_oom(nvrm_client *cl, uint64_t va2)
 	/* a release whose free-list node cannot be had: the RM side is
 	 * released, and the addresses are lost to the allocator for good (never
 	 * handed out twice), which the message says */
+	nvrm_fake_inject_va_granule(4096);	/* blocks 4 KiB apart: a part whose granule is that */
 	q = (nvrm_va_params){ 0, 0, 4096, 0, va2 + 1 * MiB };
 	CHECK_EQ(nvrm_va_reserve(cl, &q, &ra), NVRM_OK);
 	q.fixed = va2 + 1 * MiB + 4096;
@@ -281,4 +282,5 @@ test_reserve_release_oom(nvrm_client *cl, uint64_t va2)
 	CHECK_EQ(nvrm_va_reserve(cl, &q, &rb), NVRM_E_RANGE);
 	CHECK_EQ(nvrm_va_release(cl, ra), NVRM_OK);
 	CHECK_EQ(nvrm_va_release(cl, rc2), NVRM_OK);
+	nvrm_fake_inject_va_granule(0);
 }

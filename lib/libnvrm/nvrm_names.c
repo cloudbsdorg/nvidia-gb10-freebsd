@@ -97,6 +97,9 @@ static const struct cn_name_entry names[NVRM_E__COUNT + NVRM_R__COUNT] = {
 	    "the provider has no sample of this value yet"),
 	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_NO_CONTROL, "no_control",
 	    "the provider has no control that reports this value"),
+	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_SM_VERSION_UNKNOWN,
+	    "sm_version_unknown",
+	    "the SM version the RM answers is one of no chip of the architecture"),
 };
 
 const char *
@@ -150,6 +153,7 @@ static const char *const source_names[NVRM_S__COUNT] = {
 	[NVRM_S_DERIVED] = "derived",
 	[NVRM_S_FAMILY] = "family",
 	[NVRM_S_BOARD] = "board",
+	[NVRM_S_SM_VERSION] = "sm_version",
 };
 
 const char *

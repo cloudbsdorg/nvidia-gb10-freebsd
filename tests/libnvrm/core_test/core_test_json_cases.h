@@ -79,7 +79,7 @@ test_json_versions_and_errors(nvrm_ctx *ctx)
 	CHECK_EQ(nvrm_json_schema(fp), 0);
 	fflush(fp);
 	CHECK(strstr(buf, "urn:cloudbsd:nvrm:schema:nvrm-info/2") != NULL);
-	CHECK(strstr(buf, "major version 2, minor 9") != NULL);
+	CHECK(strstr(buf, "major version 2, minor 10") != NULL);
 	CHECK(strstr(buf, "\"version\": {") != NULL);
 	CHECK(strstr(buf, "\"versions\": {") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\": { \"$ref\": "
@@ -174,6 +174,7 @@ test_boot_select(void)
 	X("registry", test_registry) \
 	X("enumerate", test_enumerate) \
 	X("model", test_model_discrete) \
+	X("model", test_page_sizes_are_rm_sizes) \
 	X("model", test_model_unified) \
 	X("model", test_model_altra) \
 	X("model", test_model_unknown_and_sparse) \
@@ -185,6 +186,10 @@ test_boot_select(void)
 	X("model", test_family_names) \
 	X("model", test_chipset_and_capability) \
 	X("model", test_family_match) \
+	X("model", test_capability_by_sm_version) \
+	X("model", test_row_kept_when_sm_differs) \
+	X("model", test_sm_version_rows_agree) \
+	X("model", test_sm_version_provenance) \
 	X("decorators", test_decorators) \
 	X("abi", test_abi_1_0_layout) \
 	X("names", test_names_and_fields) \
@@ -194,6 +199,7 @@ test_boot_select(void)
 	X("cap", test_cap_helper) \
 	X("cap", test_library_capabilities) \
 	X("fake", test_fake_direct) \
+	X("fake", test_fake_open_refusals) \
 	X("version", test_public_versions) \
 	X("json", test_field_schema) \
 	X("json", test_json)

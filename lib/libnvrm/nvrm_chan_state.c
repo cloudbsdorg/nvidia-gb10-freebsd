@@ -6,6 +6,7 @@
  *   progress refresh and the dead state.
  */
 
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -29,7 +30,10 @@ uint64_t nvrm_chan_wait_default_ns = NVRM_CHAN_WAIT_DEFAULT_NS;
  * call, because the memory calls they make write the message).  Lock order:
  * a channel's lock, then the client's errlock, and never the reverse:
  * create, destroy and nvrm_client_close() hold the errlock and take no
- * channel's lock (see the lock order in nvrm_internal.h).
+ * channel's lock (see the lock order in nvrm_internal.h).  A walk of the
+ * client's channel list that calls channel calls (the status of each) holds
+ * no lock of the client meanwhile: it holds the channels with
+ * nvrm_chan_pin_all().
  */
 int
 nvrm_chan_fail_locked(nvrm_client *cl, int rc, const char *fmt, ...)
@@ -276,9 +280,58 @@ nvrm_chan_refresh_all(nvrm_chan *ch)
 
 	if (!nvrm_owner_is_me(&ch->cl->owner))
 		return;
+	(void)pthread_rwlock_rdlock(&ch->cl->chanlist);
 	for (it = ch->cl->channels; it != NULL; it = it->next)
 		refresh(it);
+	(void)pthread_rwlock_unlock(&ch->cl->chanlist);
 	sem_update(ch);
+}
+
+/* The channels this thread holds (a thread that holds a channel and destroys
+ * one would wait for itself: nvrm_chan_destroy refuses it). */
+static __thread unsigned pins_here;
+
+unsigned
+nvrm_chan_pins_here(void)
+{
+	return (pins_here);
+}
+
+int
+nvrm_chan_pin_all(nvrm_client *cl, nvrm_chan ***vp, unsigned *np)
+{
+	nvrm_chan **v;
+	nvrm_chan *it;
+	unsigned n = 0;
+
+	*vp = NULL;
+	*np = 0;
+	(void)pthread_rwlock_rdlock(&cl->chanlist);
+	for (it = cl->channels; it != NULL; it = it->next)
+		n++;
+	v = NVRM_CALLOC(n + 1, sizeof(*v));
+	if (v != NULL)
+		for (it = cl->channels; it != NULL; it = it->next) {
+			__atomic_add_fetch(&it->pins, 1, __ATOMIC_ACQ_REL);
+			v[(*np)++] = it;
+		}
+	(void)pthread_rwlock_unlock(&cl->chanlist);
+	if (v == NULL)
+		return (NVRM_E_NOMEM);
+	pins_here += n;
+	*vp = v;
+	return (NVRM_OK);
+}
+
+void
+nvrm_chan_unpin_all(nvrm_chan **v, unsigned n)
+{
+	unsigned i;
+
+	for (i = 0; i < n; i++)
+		__atomic_sub_fetch(&v[i]->pins, 1, __ATOMIC_ACQ_REL);
+	pins_here -= n;
+	free(v);
 }
 
 int

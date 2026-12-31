@@ -54,6 +54,7 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaFreeHost "void *ptr"
 .Ft cudaError_t
 .Fn cudaHostGetDevicePointer "void **pDevice" "void *pHost" "unsigned int flags"
+.Fn cudaHostGetFlags "unsigned int *pFlags" "void *pHost"
 .Ft cudaError_t
 .Fn cudaMemcpy "void *dst" "const void *src" "size_t count" "cudaMemcpyKind kind"
 .Ft cudaError_t
@@ -670,18 +671,28 @@ or
 by the direction of the copy.
 .Fn cudaHostAlloc
 accepts
-.Dv cudaHostAllocDefault
+.Dv cudaHostAllocPortable ,
+.Dv cudaHostAllocMapped
 and
-.Dv cudaHostAllocMapped .
-The native allocator gives both a device mapping in the allocating context.
-Portable and write-combined allocations return
-.Dv cudaErrorNotSupported .
+.Dv cudaHostAllocWriteCombined
+alone or in any combination, and passes them to
+.Fn cuMemHostAlloc
+as they are (see
+.Xr libcuda 3
+for what each does, and for write-combined memory, which is taken and not mapped
+write-combined).
 Unknown flag bits return
 .Dv cudaErrorInvalidValue .
+.Fn cudaHostGetFlags
+returns the flags an allocation was made with.
 .Pp
 .Fn cudaHostGetDevicePointer
-accepts zero flags and returns the device alias of a pinned host pointer
-in the current context.
+accepts zero flags and returns the device alias of a pinned host pointer made
+with
+.Dv cudaHostAllocMapped
+in the current context (memory made without it returns
+.Dv cudaErrorInvalidValue ,
+as the documentation says it will).
 It also accepts an interior pointer within that allocation.
 The output is written on success.
 Lookup requires a driver with

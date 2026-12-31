@@ -26,6 +26,10 @@ static const nvrm_qmd_layout grid4 = {
 	.cb_hi = MW_FIELD(CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6, 1586, 1568),
 	.cb_size = MW_FIELD(CONSTANT_BUFFER_SIZE_SHIFTED4, 1599, 1587),
 	.cb_valid = MW_FIELD(CONSTANT_BUFFER_VALID, 416, 416),
+	/* clcbc0qmd.h QMDV04_00: SHADER_LOCAL_MEMORY_LOW_SIZE MW(535:512),
+	 * _HIGH_SIZE MW(567:544) */
+	.local_low = MW_FIELD(SHADER_LOCAL_MEMORY_LOW_SIZE, 535, 512),
+	.local_high = MW_FIELD(SHADER_LOCAL_MEMORY_HIGH_SIZE, 567, 544),
 	.cb_shift = 6, .valid_stride = 4,
 };
 
@@ -35,6 +39,7 @@ const nvrm_cs_class nvrm_cs_gh100 = {
 	.name = "QMD 4.0",
 	.classes = classes, .nclasses = nitems(classes),
 	.qmd_major = 4, .qmd_minor = 0, .qmd_bytes = 384,
+	.lmem_max_sm = NVRM_LMEM_MAX_SM_COUNT,
 	.layout = &grid4,
 	.shared_window = NVRM_SHARED_WINDOW_BASE,
 	.local_window = NVRM_LOCAL_WINDOW_BASE,

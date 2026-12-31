@@ -399,15 +399,15 @@ returns the version answer to the RM query with source
 returns the RM version against which the library was built.
 .Fn nvrm_library_version
 returns the library API version, currently
-.Li 2.4.0 .
+.Li 2.6.0 .
 .Fn nvrm_symbol_version
 returns the library symbol version, currently the string
-.Li NVRM_2.4
-with integer parts 2 and 4.
+.Li NVRM_2.6
+with integer parts 2 and 6.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
-.Li 2.9
-with integer parts 2 and 9.
+.Li 2.10
+with integer parts 2 and 10.
 The built-for, library, symbol and schema versions have source
 .Li derived .
 The schema version is also the
@@ -723,6 +723,18 @@ The RM device instance accessor is
 .Li NVRM_2.4 ,
 API minor 2.4, as is the managed session of
 .Xr nvrm_managed 3 .
+The limit of a VA reservation and the address limits of the classes are
+.Li NVRM_2.5 ,
+API minor 2.5
+(see
+.Xr nvrm_mem 3 ) .
+The source of the compute capability, the members
+.Li compute_capability_row
+and
+.Li sm_version_agrees
+of the device information, is API minor 2.6
+(see
+.Xr nvrm 7 ) .
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_PROFILE"
 .It Ev NVRM_BACKEND
@@ -739,6 +751,8 @@ variable the fake backend lists no GPU.
 A test build has
 .Dq discrete
 .Pq the default ,
+.Dq ga106m
+(a discrete GPU of the GA10x family with 30 SMs, 15 TPCs and 48 warps per SM, the numbers of a measured card),
 .Dq unified ,
 .Dq untabled ,
 .Dq unknown ,
@@ -751,7 +765,18 @@ the inline-to-memory class),
 only aligned accesses of 1, 2, 4 and 8 bytes: the capability
 .Li os_device_wc_active
 is 1; run it as
-.Ql NVRM_FAKE_PROFILE=altra NVRM_FAKE_HOST=arm64 ) .
+.Ql NVRM_FAKE_PROFILE=altra NVRM_FAKE_HOST=arm64 ) ,
+and
+.Dq bare
+(a GPU whose class list holds only the host, compute and copy classes, and a
+class number below the channel family, so that channels ask for engines the
+GPU lacks),
+.Dq emptylist
+(a GPU whose class list is there and empty: the channel gets the generic
+classes), and
+.Dq tinyva
+(a GPU whose address space is 8 MiB, too small to spare the low window of
+a client).
 .It Ev NVRM_FAKE_FAIL
 Make a step of the fake backend fail:
 .Dq open ,
@@ -765,7 +790,11 @@ Make a step of the fake backend fail:
 .Dq nocopygraphics
 (a channel with the copy engine and a graphics engine is refused with
 .Dv NVRM_E_NOTSUP ,
-as the RM backend does today).
+as the RM backend does today),
+.Dq noevent
+(the work is done and the semaphore is written, and no event wakes a waiter:
+every wait ends by its slice, as on a card whose completion event never
+arrives).
 .El
 .Sh FILES
 .Bl -tag -width ".Pa /dev/nvidiactl"

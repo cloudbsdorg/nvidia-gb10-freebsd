@@ -26,9 +26,28 @@ atfork_child(void)
 }
 
 static void
+atfork_prepare(void)
+{
+	nvrm_clients_fork_prepare();
+}
+
+static void
+atfork_parent(void)
+{
+	nvrm_clients_fork_parent();
+}
+
+static void
+atfork_child_real(void)
+{
+	atfork_child();
+	nvrm_clients_fork_child();
+}
+
+static void
 register_atfork(void)
 {
-	pthread_atfork(NULL, NULL, atfork_child);
+	pthread_atfork(atfork_prepare, atfork_parent, atfork_child_real);
 }
 
 void
@@ -48,5 +67,10 @@ nvrm_owner_is_me(const nvrm_owner *o)
 void
 nvrm_owner_fork_seam(void)
 {
-	atfork_child();
+	/* what a fork does: the handlers before it, the parent's after it; and
+	 * the same for the child's side */
+	atfork_prepare();
+	atfork_parent();
+	atfork_prepare();
+	atfork_child_real();
 }

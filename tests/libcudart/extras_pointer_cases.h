@@ -101,11 +101,14 @@ host_alloc_mode(int argc, char **argv)
 	    cudaErrorInvalidValue);
 	FAILS(cudaHostAlloc(&pinned, sizeof(sample), UNKNOWN_FLAG),
 	    cudaErrorInvalidValue);
-	FAILS(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocPortable),
-	    cudaErrorNotSupported);
-	FAILS(cudaHostAlloc(&pinned, sizeof(sample),
-	    cudaHostAllocMapped | cudaHostAllocWriteCombined),
-	    cudaErrorNotSupported);
+	/* the three flags are taken in any combination (host_flags_test.c) */
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocPortable),
+	    cudaSuccess);
+	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(sample),
+	    cudaHostAllocMapped | cudaHostAllocWriteCombined), cudaSuccess);
+	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	pinned = &sample;
 	FAILS(cudaHostAlloc(&pinned, SIZE_MAX, cudaHostAllocDefault),
 	    cudaErrorMemoryAllocation);
 	CHECK_EQ(pinned, &sample);

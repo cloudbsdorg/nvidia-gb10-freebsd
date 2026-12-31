@@ -1474,3 +1474,12 @@ guard_wifi_stage()
 	printf '%s\n' "$_wn"
 	return 0
 }
+
+# guard_boot_dmesg: the kernel messages of THIS boot.  The kernel's message buffer keeps the text of the boots before it, so a count
+# or a judgment over all of it sees another boot's errors, and an offset taken at one time names other lines once the buffer has
+# turned over; the buffer is read from its last "---<<BOOT>>---" line on (the whole buffer when it has no such line).
+# Time: O(lines).  Space: O(lines).
+guard_boot_dmesg()
+{
+	dmesg | awk '/^---<<BOOT>>---/ { n = NR } { l[NR] = $0 } END { for (i = n; i <= NR; i++) if (i > 0) print l[i] }'
+}

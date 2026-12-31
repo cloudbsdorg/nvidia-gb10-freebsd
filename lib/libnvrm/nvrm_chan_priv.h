@@ -26,6 +26,15 @@ int	nvrm_chan_wait_turn(nvrm_chan *ch, uint64_t deadline);
 void	nvrm_chan_sleep_for_progress(nvrm_chan *ch, uint64_t gen,
 	    uint64_t deadline);
 void	nvrm_chan_refresh_all(nvrm_chan *ch);
+/* The channels of a client, held so that none is destroyed while the caller
+ * looks at it, and no lock of the client is held meanwhile: the caller may
+ * call the channel calls on each (a channel's lock comes before the client's
+ * message lock, so a walk may not hold that one).  _pin_all returns them in
+ * *vp (n of them; free with _unpin_all), or NVRM_E_NOMEM. */
+int	nvrm_chan_pin_all(nvrm_client *cl, nvrm_chan ***vp, unsigned *np);
+void	nvrm_chan_unpin_all(nvrm_chan **v, unsigned n);
+/* The number of channels the calling thread holds. */
+unsigned	nvrm_chan_pins_here(void);
 int	nvrm_chan_is_dead(nvrm_chan *ch);
 /* Refuse new submits and read the last point accepted (0 when the channel is
  * dead: nothing runs on it); each hold is given back with _unhold. */

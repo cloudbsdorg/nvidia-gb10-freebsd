@@ -117,6 +117,7 @@ release(nvrm_compute *c)
 		nvrm_chan_destroy(c->ch);
 		c->ch = NULL;
 	}
+	nvrm_compute_lmem_free(c);
 	if (c->mem != NULL) {
 		nvrm_mem_free(c->mem);
 		c->mem = NULL;
@@ -130,7 +131,7 @@ release(nvrm_compute *c)
 int
 nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 {
-	nvrm_va_params vp = { 0, 0, AREA_BYTES, 0, 0 };
+	nvrm_va_params vp = { .bytes = AREA_BYTES };
 	nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, AREA_BYTES, 0, 0, 0,
 	    0 };
 	nvrm_gpu_map_params gp = { 0 };
@@ -153,7 +154,10 @@ nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 		    "queue"));
 	c->cl = cl;
 	(void)pthread_mutex_init(&c->lock, NULL);
-	rc = nvrm_va_reserve(cl, &vp, &c->va);
+	/* the QMD address goes into a 40-bit field: ask for the area below it */
+	_Static_assert(AREA_BYTES <= NVRM_VA_WINDOW_AREA_BYTES,
+	    "the launch area must fit the share of the low window");
+	rc = nvrm_va_reserve_below(cl, &vp, 1ULL << QMD_VA_BITS, &c->va);
 	if (rc != NVRM_OK)
 		goto bad;
 	rc = nvrm_chan_create(cl, &chp, &c->ch);

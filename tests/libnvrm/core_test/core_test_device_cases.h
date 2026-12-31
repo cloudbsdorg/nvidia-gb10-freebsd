@@ -220,7 +220,7 @@ test_model_discrete(void)
 	CHECK_EQ(i->vram_free.value, 12ULL << 30);
 	CHECK_EQ(i->vram_used.value, 4ULL << 30);
 	CHECK(i->vram_used.source == NVRM_S_DERIVED);
-	CHECK_EQ(i->classes.count, 8);
+	CHECK_EQ(i->classes.count, 9);
 	CHECK_EQ(i->page_sizes.count, 4);	/* 4K 64K 2M 512M under cap */
 	CHECK_EQ(i->page_sizes.value[3], 512ULL << 20);
 	/* no NUMA node: unavailable with the reason, not a made-up -1 */
@@ -338,7 +338,9 @@ test_model_unknown_and_sparse(void)
 	CHECK(NVRM_HAVE(i->classes));
 	nvrm_close(ctx);
 
-	/* GB20C has no row either: the raw 0x0a04 cannot invent CC 12.0. */
+	/* GB20C has no row of its own: its card answers 0x0a04, which the GB206
+	 * row of the same architecture answers, so it takes that row's 12.0
+	 * (source sm_version); the code is the key, never the number. */
 	ctx = must_enum("untabled");
 	i = info_of(ctx, 0);
 	CHECK_EQ(i->architecture.value, 0x1b0);
@@ -346,10 +348,9 @@ test_model_unknown_and_sparse(void)
 	CHECK_EQ(i->sm_version_major.value, 10);
 	CHECK_EQ(i->sm_version_minor.value, 4);
 	CHECK_EQ(i->rm_sm_version.value, 0x0a04);
-	CHECK(!NVRM_HAVE(i->compute_capability_major));
-	CHECK_EQ(i->compute_capability_major.reason, NVRM_R_FAMILY_UNKNOWN);
-	CHECK(!NVRM_HAVE(i->compute_capability_minor));
-	CHECK_EQ(i->compute_capability_minor.reason, NVRM_R_FAMILY_UNKNOWN);
+	CHECK_EQ(i->compute_capability_major.value, 12);
+	CHECK_EQ(i->compute_capability_minor.value, 0);
+	CHECK_EQ(i->compute_capability_major.source, NVRM_S_SM_VERSION);
 	nvrm_close(ctx);
 
 	/* With no table row the reason is family_unknown whatever the raw code

@@ -12,6 +12,7 @@
 #include "nvrm_fake_chan_priv.h"
 
 #include "chips/shared/qmd_layout.h"
+#include "nvrm_cs.h"
 
 /* The fake runs a single program that needs CB0 and one parameter. */
 static int
@@ -38,6 +39,72 @@ qmd_ok(const nvrm_cs_class *row, const uint32_t *q, uint64_t prog)
 	    NVRM_QMD_CBUF_UNIT_BYTES);
 }
 
+/* NVRM_FAKE_FOREIGN_KERNELS=count lets a program that is not the fake's own
+ * be counted as launched, not computed, so that a program can be led further
+ * than its first kernel.  It is said once on stderr: a run with it is never
+ * a result of computing. */
+static int foreign_mode;	/* NVRM_FAKE_FOREIGN_KERNELS, read once at open */
+
+void
+nvrm_fake_foreign_read(void)
+{
+	const char *v = getenv("NVRM_FAKE_FOREIGN_KERNELS");
+
+	pthread_mutex_lock(&nvrm_fake_chan_lock);
+	foreign_mode = v != NULL && strcmp(v, "count") == 0;
+	pthread_mutex_unlock(&nvrm_fake_chan_lock);
+}
+
+int
+nvrm_fake_foreign_kernels(void)
+{
+	static int said;
+
+	if (!foreign_mode)
+		return (0);
+	if (!said) {
+		said = 1;
+		fprintf(stderr, "nvrm fake: NVRM_FAKE_FOREIGN_KERNELS=count: "
+		    "kernels that are not the fake's own are counted as "
+		    "launched and are NOT computed; this run is not a result "
+		    "of computing\n");
+	}
+	return (1);
+}
+
+/*
+ * The local memory a launch asks for (the QMD's low and high sizes), and what
+ * the card does without a place for it: the threads' local accesses go to
+ * the area the methods named, and an area that was never set, or is smaller
+ * than the device's resident threads need, is addressed where nothing is
+ * mapped.  The card faults the channel (the MMU fault); so does the fake.
+ * The area the device needs is the library's own arithmetic over the device's
+ * own warps, SMs and TPCs (nvrm_lmem_size_for), so a library that sizes the
+ * area wrongly is caught here and not only on a card.
+ */
+static int
+lmem_ok(nvrm_bchan *b, const nvrm_qmd_layout *l, const uint32_t *q)
+{
+	nvrm_lmem_size sz;
+	uint64_t per_thread, last;
+	uint8_t byte;
+
+	per_thread = (nvrm_qmd_get(q, l->local_low) +
+	    nvrm_qmd_get(q, l->local_high)) << l->local_shift;
+	if (per_thread == 0)
+		return (RUN_OK);
+	if (b->lmem_va == 0 ||
+	    !nvrm_fake_chan_lmem_size(b, (uint32_t)per_thread, &sz) ||
+	    b->lmem_tpc_bytes < sz.per_tpc) {
+		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_MMU);
+		return (RUN_BAD);
+	}
+	/* the last byte the resident threads of the last TPC address */
+	last = b->lmem_va + sz.total - 1;
+	return (nvrm_fake_chan_gpu_read(b, last, &byte, sizeof(byte)) == 0 ?
+	    RUN_OK : RUN_BAD);
+}
+
 /*
  * The compute launch: read the QMD, check it and run the one kernel the fake
  * knows.  A QMD the hardware would refuse faults the channel, with the
@@ -61,6 +128,8 @@ compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 	 * channel in gpu_read(). */
 	if (nvrm_fake_chan_gpu_read(b, b->pcas_qmd, q, row->qmd_bytes) != 0)
 		return (RUN_BAD);
+	if (lmem_ok(b, l, q) != RUN_OK)
+		return (RUN_BAD);
 	prog = (nvrm_qmd_get(q, l->program_lo) |
 	    (nvrm_qmd_get(q, l->program_hi) <<
 	    NVRM_WORD_BITS)) <<
@@ -79,8 +148,16 @@ compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 	}
 	if (memcmp(b->icache, nvrm_fake_store_const_code,
 	    sizeof(b->icache)) != 0) {
-		nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
-		return (RUN_BAD);
+		if (!nvrm_fake_foreign_kernels()) {
+			nvrm_fake_chan_raise_fault(b,
+			    NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+			return (RUN_BAD);
+		}
+		/* counted as launched, nothing computed */
+		b->counts.launches++;
+		b->counts.foreign_launches++;
+		nvrm_fake_chan_progress();
+		return (RUN_OK);
 	}
 	cb_addr = (nvrm_qmd_get(q, l->cb_lo) |
 	    (nvrm_qmd_get(q, l->cb_hi) <<
@@ -98,56 +175,74 @@ compute_launch(nvrm_bchan *b, const nvrm_cs_class *row)
 	return (RUN_OK);
 }
 
-/* A method the compute engine implements is refused while its class is not
- * bound on the subchannel (the hardware refuses any method of an unbound
- * subchannel; the fake knows the few it implements and ignores the others). */
 static int
-compute_bound(nvrm_bchan *b)
+is_lmem_method(unsigned off)
 {
-	if (b->bound[NVRM_SUBCH_COMPUTE] == b->granted[NVRM_SUBCH_COMPUTE])
-		return (RUN_OK);
-	nvrm_fake_chan_raise_fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
-	return (RUN_BAD);
+	return (off == NVRM_CMTHD_LOCAL_MEMORY_A ||
+	    off == NVRM_CMTHD_LOCAL_MEMORY_B ||
+	    (off >= NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_A &&
+	    off <= NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_C));
+}
+
+/* The methods that name the local memory area: its address and the bytes of
+ * it for each TPC, in two words each (the upper part first). */
+static void
+lmem_method(nvrm_bchan *b, unsigned off, uint32_t data)
+{
+	switch (off) {
+	case NVRM_CMTHD_LOCAL_MEMORY_A:
+		b->lmem_va = (b->lmem_va & NVRM_WORD_MASK) |
+		    ((uint64_t)data << NVRM_WORD_BITS);
+		break;
+	case NVRM_CMTHD_LOCAL_MEMORY_B:
+		b->lmem_va = (b->lmem_va & ~(uint64_t)NVRM_WORD_MASK) | data;
+		break;
+	case NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_A:
+		b->lmem_tpc_bytes = (b->lmem_tpc_bytes & NVRM_WORD_MASK) |
+		    ((uint64_t)data << NVRM_WORD_BITS);
+		break;
+	case NVRM_CMTHD_LOCAL_MEMORY_NON_THROTTLED_B:
+		b->lmem_tpc_bytes = (b->lmem_tpc_bytes &
+		    ~(uint64_t)NVRM_WORD_MASK) | data;
+		break;
+	default:	/* NON_THROTTLED_C: the SM count, not modelled */
+		break;
+	}
 }
 
 int
 nvrm_fake_chan_compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 {
 	const nvrm_cs_class *row = nvrm_cs_class_find(b->granted[NVRM_SUBCH_COMPUTE]);
-	int rc;
-
 	switch (off) {
 	case NVRM_CMTHD_SHARED_WINDOW_A:
 	case NVRM_CMTHD_SHARED_WINDOW_B:
-		rc = compute_bound(b);
 		b->shared_win = 1;
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_LOCAL_WINDOW_A:
 	case NVRM_CMTHD_LOCAL_WINDOW_B:
-		rc = compute_bound(b);
 		b->local_win = 1;
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_INVALIDATE_SHADER_CACHES:
-		rc = compute_bound(b);
 		if ((data & NVRM_INVALIDATE_SHADER_INSTRUCTION) != 0) {
 			b->icache_valid = 0;
 			b->counts.icache_invals++;
 		}
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_SEND_PCAS_A:
-		rc = compute_bound(b);
 		b->pcas_qmd = (uint64_t)data << NVRM_PCAS_QMD_SHIFT;
-		return (rc);
+		return (RUN_OK);
 	case NVRM_CMTHD_SEND_SIGNALING_PCAS_B:
 	case NVRM_CMTHD_SEND_SIGNALING_PCAS2_B:
-		rc = compute_bound(b);
-		if (rc == RUN_OK && off == row->signal_method && data == row->signal_data)
+		if (off == row->signal_method && data == row->signal_data)
 			return (compute_launch(b, row));
-		if (rc == RUN_OK)
-			b->counts.ignored++;
-		return (rc);
-	default:
 		b->counts.ignored++;
+		return (RUN_OK);
+	default:
+		if (is_lmem_method(off))
+			lmem_method(b, off, data);
+		else
+			b->counts.ignored++;
 		break;
 	}
 	return (RUN_OK);

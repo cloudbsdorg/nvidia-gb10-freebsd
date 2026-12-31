@@ -10,6 +10,8 @@
 #include "../nvrm_chip_ids.h"
 
 #include <class/cl902d.h>
+#include <class/cla140.h>
+#include <class/clc461.h>
 #include <class/clc46f.h>
 #include <class/clc597.h>
 #include <class/clc5b5.h>
@@ -23,13 +25,15 @@ static const nvrm_family tu10x_families[] = {
 		.cls_eng3d = TURING_A,
 		.cls_copy = TURING_DMA_COPY_A,
 		.cls_eng2d = FERMI_TWOD_A,
+		.cls_i2m = KEPLER_INLINE_TO_MEMORY_B,
+		.cls_usermode = TURING_USERMODE_A,
 		SM_LIMITS_64K,
 		.page_sizes = PAGE_SIZES_TO_2M,
 	},
 };
 
 static const nvrm_compute_row tu10x_compute[] = {
-	COMPUTE_ALL(TU100, 7, 5),	/* literal: compute capability */
+	COMPUTE_ALL(TU100, 7, 5, 7_05),	/* literal: compute capability */
 };
 
 static const nvrm_chipset_chip tu10x_chipset[] = {

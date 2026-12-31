@@ -19,6 +19,7 @@ static const nvrm_family fx_families[] = {
 		.cls_compute = FX_CLS_COMPUTE,
 		.cls_eng3d = FX_CLS_3D,
 		.cls_copy = FX_CLS_COPY,
+		.cls_usermode = FX_CLS_USERMODE,
 	},
 };
 
@@ -52,11 +53,6 @@ const nvrm_chip fixture_chip = {
 		.chips = fx_chipset,
 		.count = nitems(fx_chipset),
 	},
-	.chan_class = {
-		[NVRM_RM_CLS_COMPUTE] = FX_CLS_COMPUTE,
-		[NVRM_RM_CLS_GPFIFO] = FX_CLS_GPFIFO,
-	},
-	.usermode_class = FX_CLS_USERMODE,
 	.cs = &fx_cs,
 };
 
@@ -74,10 +70,23 @@ const nvrm_chip fixture_chip_empty = {
 	.dir = "fixture-empty",
 };
 
-static const nvrm_family fx_many[FX_MANY_ROWS] = {
-	[0] = { .name = "FXMANY", .cls_gpfifo = FX_CLS_GPFIFO,
-	    .cls_compute = FX_CLS_COMPUTE },
-};
+/* One row for each of the implementations 0 to 31: no row leaves a choice.
+ * Filled by fixture_chip_many_rows_build(). */
+static uint64_t fx_many_impls[FX_MANY_ROWS][2];
+static nvrm_family fx_many[FX_MANY_ROWS];
+
+void
+fixture_chip_many_rows_build(void)
+{
+	unsigned i;
+
+	for (i = 0; i < FX_MANY_ROWS; i++) {
+		fx_many_impls[i][0] = i;
+		fx_many_impls[i][1] = UINT64_MAX;
+		fx_many[i] = (nvrm_family){ .name = "FXMANY",
+		    .impls = fx_many_impls[i] };
+	}
+}
 
 const nvrm_chip fixture_chip_many_rows = {
 	.dir = "fixture-many-rows",
@@ -85,12 +94,29 @@ const nvrm_chip fixture_chip_many_rows = {
 	.nfamilies = nitems(fx_many),
 };
 
+static const nvrm_family fx2_families[] = {
+	{
+		.name = "FX11x",
+		.cls_gpfifo = FX2_CLS_GPFIFO,
+		.cls_compute = FX2_CLS_COMPUTE,
+		.cls_copy = FX2_CLS_COPY,
+		.cls_usermode = FX2_CLS_USERMODE,
+	},
+};
+
+static const nvrm_chipset_chip fx2_chipset[] = {
+	{ .implementation = FX_IMPL_PLAIN, .name = "FX110" },
+};
+
 const nvrm_chip fixture_chip_second = {
 	.dir = "fixture-second",
-	.chan_class = {
-		[NVRM_RM_CLS_COMPUTE] = FX2_CLS_COMPUTE,
+	.families = fx2_families,
+	.nfamilies = nitems(fx2_families),
+	.chipset = {
+		.architecture = FX2_ARCH,
+		.chips = fx2_chipset,
+		.count = nitems(fx2_chipset),
 	},
-	.usermode_class = FX2_CLS_USERMODE,
 };
 
 /* The group is empty (count 0): it names an architecture and no chip. */

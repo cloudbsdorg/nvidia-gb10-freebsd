@@ -146,6 +146,11 @@ ALLOW_FAKE_NOTE=
 [ -n "$BOOT_ALLOW_FAKE" ] || unset NVRM_BACKEND NVRM_FAKE_PROFILE NVRM_FAKE_FAIL BOOT_KLDSTAT BOOT_PCICONF BOOT_SYSCTL
 [ -z "$BOOT_ALLOW_FAKE" ] || ALLOW_FAKE_NOTE=1
 
+# the kernel messages of THIS boot: the buffer keeps the boots before it (see guard_boot_dmesg in the kit's guard.sh)
+boot_dmesg()
+{
+	dmesg | awk '/^---<<BOOT>>---/ { n = NR } { l[NR] = $0 } END { for (i = n; i <= NR; i++) if (i > 0) print l[i] }'
+}
 OUT=${1:?usage: BOOT_EXPECT_VRAM_BYTES=N BOOT_EXPECT_VRAM_RESERVE_MAX_BYTES=R BOOT_EXPECT_SM=M.m boot_nvrm_info.sh OUTDIR [NVRM_INFO [SCHEMA]]}
 INFO=${2:-nvrm-info}
 SCHEMA=${3:-}
@@ -206,7 +211,7 @@ info "linuxkpi modules loaded (not a Linux layer): $(awk '{print $5}' "$OUT/klds
 	$SYSCTL dev.nvidia
 } >"$OUT/sysctl.txt" 2>&1
 $PCICONF -lvb >"$OUT/pciconf.txt" 2>&1
-dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm-before.txt" 2>&1
+boot_dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm-before.txt" 2>&1
 
 # nvrm-info, every mode
 "$INFO" --json >"$OUT/nvrm-info.json" 2>"$OUT/nvrm-info.json.err"
@@ -348,6 +353,28 @@ elif [ "${BOOT_S1_ONLY:-}" = 1 ]; then
 	info "channel probe not run: BOOT_S1_ONLY=1 (a discovery-only kit)"
 else
 	fail "channel probe missing: $CPROBE is not an executable (set BOOT_CHAN_PROBE, or BOOT_S1_ONLY=1 for a discovery-only kit)"
+fi
+# The copy engine alone (chan_probe --copy): a channel with no compute engine, the class bound, copies of three
+# sizes through system and video memory, the launch words of NVK and of basalt.  Its own row, nvrm-s3-copy.
+if [ -z "$_chan_bad" ] && [ -x "$CPROBE" ] && [ -n "$_probe_deadline" ] && [ "${BOOT_S1_ONLY:-}" != 1 ]; then
+	timeout -k 5 "$_probe_deadline" "$CPROBE" --copy >"$OUT/chan_probe_copy.txt" 2>&1
+	rc=$?
+	grep -E '^(PASS|FAIL|INFO) ' "$OUT/chan_probe_copy.txt" >>"$R"
+	if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+		echo "FAIL chan_probe --copy: timed out after $_probe_deadline s" >>"$OUT/chan_probe_copy.txt"
+		fail "chan_probe --copy: timed out after $_probe_deadline s"
+	else
+		timeout -k 5 "$_probe_deadline" "$CPROBE" --copy --json >"$OUT/chan_probe_copy.json" 2>&1
+		jrc=$?
+		if [ $rc -eq 0 ] && [ $jrc -eq 0 ]; then
+			pass "chan_probe --copy: every copy channel step passed on every GPU"
+		else
+			[ $rc -eq 0 ] || fail "chan_probe --copy exited $rc ($OUT/chan_probe_copy.txt)"
+			[ $jrc -eq 0 ] || fail "chan_probe --copy --json exited $jrc ($OUT/chan_probe_copy.json)"
+		fi
+	fi
+else
+	info "copy channel probe not run: no channel probe, no deadline or a discovery-only kit"
 fi
 
 # the launch calls on the real driver
@@ -513,7 +540,7 @@ linux_check "after nvrm-info ran" "$OUT/kldstat-after.txt"
 # the kernel log of the whole run, the probes included: what the driver and
 # the RM said about the channel is in it (the reason a refusal gave is in
 # the lines the driver printed when it refused)
-dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm.txt" 2>&1
+boot_dmesg | grep -iE 'nvrm|nvidia' >"$OUT/dmesg-nvrm.txt" 2>&1
 
 # compare with the driver, GPU by GPU (boot_compare.py)
 python3 -I "$HERE/boot_compare.py" "$OUT" "$HERE/../.." >>"$R" 2>&1

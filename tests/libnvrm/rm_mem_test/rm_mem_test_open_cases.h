@@ -86,7 +86,7 @@ alloc(nvrm_client *cl, int kind, uint64_t bytes, uint64_t ps, nvrm_mem **m)
 static uint64_t
 reserve(nvrm_client *cl, uint64_t bytes, uint32_t flags)
 {
-	nvrm_va_params p = { 0, flags, bytes, 0, 0 };
+	nvrm_va_params p = { .flags = flags, .bytes = bytes };
 	uint64_t va = 0;
 
 	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
@@ -186,6 +186,45 @@ test_open(void)
 	CHECK_EQ(vi.free_bytes, 0x100000);
 	nvrm_client_close(cl);
 	down("open");
+}
+
+/*
+ * The alignment and the size unit of a fixed reservation are what the RM
+ * says (the larger of the big page size and the compression page size of
+ * the VA space: NV0080_CTRL_CMD_DMA_ADV_SCHED_GET_VA_CAPS, which the RM
+ * answers in gvaspaceApplyDefaultAlignment's terms); an RM that does not say,
+ * or says a number that is no power of two, gets 2 MiB.
+ */
+static void
+test_va_granule(void)
+{
+	static const struct {
+		NvU32	big, comp;
+		int	fail;
+		uint64_t want;
+	} cases[] = {
+		{ 0, 0, 0, 128 * 1024 },		/* 64 KiB and 128 KiB */
+		{ 64 * 1024, 64 * 1024, 0, 64 * 1024 },
+		{ 128 * 1024, 64 * 1024, 0, 128 * 1024 },
+		{ 64 * 1024, 2 * 1024 * 1024, 0, 2 * 1024 * 1024 },
+		{ 0, 0, 1, 2 * 1024 * 1024 },		/* the control fails */
+		{ 64 * 1024, 100000, 0, 2 * 1024 * 1024 },	/* no power of two */
+		{ 1024, 1024, 0, 2 * 1024 * 1024 },		/* below 4 KiB */
+	};
+	nvrm_client *cl;
+	unsigned i;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		up();
+		M.va_big = cases[i].big;
+		M.va_comp = cases[i].comp;
+		M.va_caps_fail = cases[i].fail;
+		cl = client(0);
+		CHECK_EQ(M.nva_caps, 1);
+		CHECK_EQ(cl->va_granule, cases[i].want);
+		nvrm_client_close(cl);
+		down("va granule");
+	}
 }
 
 static void
@@ -304,7 +343,7 @@ close_round(int refuse)
 static void
 test_reserve(void)
 {
-	nvrm_va_params p = { 0, 0, 2 * MiB, 0, 0 };
+	nvrm_va_params p = { .bytes = 2 * MiB };
 	nvrm_client *cl;
 	uint64_t va;
 	int kept;
