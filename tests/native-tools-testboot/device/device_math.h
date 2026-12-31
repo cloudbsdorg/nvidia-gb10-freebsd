@@ -13,7 +13,10 @@
 	const char *name = "unknown"; \
 	cuGetErrorName(err, &name); \
 	printf("%s: %s\n", #call, name); \
-	if (err != CUDA_SUCCESS) return (1); \
+	if (err != CUDA_SUCCESS) { \
+		printf("  reason: %s\n", cudaNativeFailureReason()); \
+		return (1); \
+	} \
 } while (0)
 
 /* Initialise the driver and load the probe kernel of that PTX text: 0 loaded, 1 failed. */
