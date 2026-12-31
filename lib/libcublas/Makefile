@@ -383,4 +383,23 @@ cublas_rankk.o cublas_rankk.pico: cublas_api_args.h
 
 cublas_ger.o cublas_ger.pico: cublas_api_args.h
 
+# A build for another machine than this one (a cross build): CROSS_TARGET names the triple, SYSROOT the files of the target's base
+# system (its /usr/include, /usr/lib and /lib), CROSS_LIBDIR the directory of the target's libcudart.so and libcuda.so.  The C, the
+# CUDA host side and the link then use that triple and sysroot, with lld; nothing changes when CROSS_TARGET is empty.
+# The Makefiles put their objects in the tree (MAKEOBJDIR is not read): run a cross build in a copy.  CROSS_LIBDIR must hold
+# libcudart.so and libcuda.so of the target.
+CROSS_TARGET?=
+SYSROOT?=
+CROSS_LIBDIR?=
+.if !empty(CROSS_TARGET)
+.if empty(SYSROOT)
+.error CROSS_TARGET needs SYSROOT, the files of the target base system
+.endif
+CFLAGS+=	--target=${CROSS_TARGET} --sysroot=${SYSROOT}
+LDFLAGS:=	--target=${CROSS_TARGET} --sysroot=${SYSROOT} -fuse-ld=lld ${CROSS_LIBDIR:D-L${CROSS_LIBDIR}} ${LDFLAGS}
+.if defined(CUDAFLAGS)
+CUDAFLAGS+=	--target=${CROSS_TARGET} --sysroot=${SYSROOT}
+.endif
+.endif
+
 .include <bsd.lib.mk>

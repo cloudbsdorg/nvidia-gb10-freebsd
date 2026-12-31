@@ -249,6 +249,11 @@ expect_rc "the narrow scalars test builds" "$?" 0
 "$W/bin/lt_scalars_test" >"$W/lt-scalars.out" 2>&1
 expect_rc "alpha and beta of the narrow cell, by value and by pointer, with a zero alpha or beta" "$?" 0
 tail -1 "$W/lt-scalars.out"
+# The cross block of the two Makefiles: nothing changes without CROSS_TARGET, a target and a sysroot reach the C, the CUDA host side and the
+# link, and a target without a sysroot is refused.
+sh "$SRC/tests/libcublas_cross_test.sh" >"$W/cross.out" 2>&1
+expect_rc "the cross block of the Makefiles (CROSS_TARGET and SYSROOT reach the compiler and the linker; without them nothing changes)" "$?" 0
+tail -1 "$W/cross.out"
 cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$SDKINC" \
     -o "$W/bin/plan_test" "$T/plan_test.c" >"$W/build-plan.log" 2>&1
 expect_rc "the batch plan test builds" "$?" 0
