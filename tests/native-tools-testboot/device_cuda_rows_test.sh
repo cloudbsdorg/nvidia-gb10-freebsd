@@ -26,8 +26,8 @@ awk '/^[[:space:]]+cuda_launch_row [|]/{launch=NR}
     /^[[:space:]]+device_cuda_rows [|][|] :/{rows=NR}
     END {exit !(launch && rows > launch)}' "$rc"
 . "$work/functions"
-row() { echo "$1 $2" >> "$OUT/status"; }
-running() { :; }
+row() { echo "$1 $2" >> "$OUT/status"; echo "$1 $2 ${3:-}" >> "$OUT/rowdetail.log"; }
+running() { echo "$2" >> "$OUT/running.log"; }
 hash_ok() { [ "$1" != device_bad_hash ]; }
 pt_refused() { return 1; }
 PT=1
@@ -261,4 +261,29 @@ device_cuda_rows
 grep -q "^ptx-0009	skipped	device_gen.out$" "$OUT/device-cuda-rows.tsv"
 grep -qx 'device-cuda-rows pass' "$OUT/status"
 echo 'ok a program that ends with 77 is a skipped row, not a failed one'
+# the pair the kit's own row writes for that program: a running line, then the table says skipped.  A program ends with 77 only after it ran,
+# so the log check of coverage_test.py (a run of this pair) must count the row as reached: it is the pair the first real run will carry
+grep -qx 'running device_gen for ptx-0009' "$OUT/running.log"
+grep -q "^ptx-0009	skipped	device_gen.out$" "$OUT/device-cuda-rows.tsv"
+echo 'ok the kit row writes a running line and a skipped result for a program that ends with 77: the pair that coverage_test.py must accept'
+# the run the kit just wrote (its table, the running lines, its last word) goes through the log check that coverage_test.py runs on every run
+rm -f "$OUT/running.log" "$OUT/rowdetail.log" "$OUT/status" "$OUT/device-cuda-rows.tsv"
+device_cuda_rows
+python3 - "$OUT" "$kit/device" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import device_runs
+out = sys.argv[1]
+rows = {}
+for line in open(out + "/device-cuda-rows.tsv").read().splitlines():
+    row, result, output = line.split("\t")
+    rows[row] = (result, output)
+log = open(out + "/running.log").read().splitlines()
+final = [line for line in open(out + "/rowdetail.log").read().splitlines() if line.startswith("device-cuda-rows pass ") or line.startswith("device-cuda-rows fail ")][-1]
+log.append(final.split(" ", 2)[2])
+assert any(result == "skipped" for result, _ in rows.values()), "no skipped row in the run of the kit"
+device_runs.check_log({"id": "kit-run", "rows": rows, "log": log, "incomplete": None})
+PY
+echo 'ok the run the kit wrote, with its skipped row, passes the log check of coverage_test.py'
+
 [ "$skipped" -eq 0 ] || exit 3

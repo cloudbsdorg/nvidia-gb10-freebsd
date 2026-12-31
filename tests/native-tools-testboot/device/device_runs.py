@@ -73,12 +73,15 @@ EXIT_LINE = re.compile(r"^exit (\d+)$")
 def kept_outputs(run_id, rows):
     """The output of every program a run names, as the kit wrote it, kept in runs/ID/NAME.  A row that passed has its output, and its last
     line is "exit 0"; a row that failed has its output too (what it printed is what is wanted), and says nothing more about the end;
-    a row with no output (left none, was running when the run ended, skipped, not reached) has no file to keep.  A run whose outputs are
+    a skipped row keeps the output the program wrote (it says by name why it was skipped) when it has one; a row with no output (was running
+    when the run ended, not reached) has no file to keep, and a pass, a failure or a timeout with no output is refused.  A run whose outputs are
     not kept names evidence nobody can read (the run of 2026-12-22 is marked reported for that reason, among others); the tool that adds a
     run (add_run.py) records a missing output as missing."""
     kept = {}
     for row_id, (result, output) in rows.items():
-        if output in kept or output == NO_OUTPUT or result not in (RESULT_PASS, RESULT_EXCLUDED, RESULT_FAIL, RESULT_TIMEOUT):
+        if output == NO_OUTPUT and result in (RESULT_PASS, RESULT_EXCLUDED, RESULT_FAIL, RESULT_TIMEOUT):
+            raise SystemExit(f"{run_id}: {row_id} is a {result} and names no output: a result with no output is evidence of nothing")
+        if output in kept or output == NO_OUTPUT or result not in (RESULT_PASS, RESULT_EXCLUDED, RESULT_FAIL, RESULT_TIMEOUT, RESULT_SKIPPED):
             continue
         path = RUNS / run_id / output
         if not path.is_file() or path.is_symlink():
@@ -216,6 +219,19 @@ def failure_history(runs):
                    for card, entry in cards.items() if entry["result"] != RESULT_PASS]
         if history:
             found[row_id] = history
+    return found
+
+
+def taken_back(tree, device_dir, runs):
+    """The rows that a run PROMOTED and a later failure on the same card takes back: the pass the failure took back was itself in the state
+    proven.  A row that no run promoted (its status came from the host checks) is never demoted by a failure, however often the tools run."""
+    manifest = manifest_lines(device_dir)
+    by_id = {run["id"]: run for run in runs}
+    found = set()
+    for row_id, history in failure_history(runs).items():
+        for _card, _failing, pass_id in history:
+            if pass_id and row_id in manifest and classify(tree, device_dir, manifest, row_id, by_id[pass_id])[0] == PROVEN:
+                found.add(row_id)
     return found
 
 
@@ -435,3 +451,46 @@ def readme_problem(text, counts):
     """What is wrong with the README, or None: it must hold the line of the counts of the states."""
     line = counts_line(counts)
     return None if line in text else f"README.md does not hold the counts of the checker: {line}"
+
+
+# ---- the log of a run backs its table (coverage_test.py runs it on every run; the test of the kit row runs it on the rows the kit wrote) ----
+
+LOG_RUNNING = re.compile(r"^running (\S+) for (\S+)$")
+LOG_FINAL = re.compile(r"^(\d+) of (\d+) failed")
+
+
+def log_entries(run):
+    """The lines of the log of a run before its end.  A run that ended with its kit row ends with "F of N failed", N the rows of the table
+    and F the rows that failed (failed, or left no output).  A run marked incomplete ends with the last row it reached and has no such
+    line."""
+    final = LOG_FINAL.match(run["log"][-1]) if run["log"] else None
+    results = [result for result, _output in run["rows"].values()]
+    failed = results.count(RESULT_FAIL) + results.count(RESULT_TIMEOUT)
+    absent = results.count(RESULT_MISSING)
+    if run["incomplete"] is not None:
+        if final is not None or not run["log"] or run["log"][-1].split()[-1] != run["incomplete"]:
+            raise SystemExit(f"{run['id']}: an incomplete run's log ends with the last row it reached, {run['incomplete']}: {run['log'][-1:]}")
+        return run["log"]
+    if final is None or int(final.group(2)) != len(run["rows"]) or not failed <= int(final.group(1)) <= failed + absent:
+        raise SystemExit(f"{run['id']}: the log does not end with 'F of {len(run['rows'])} failed' for the {failed} failed rows: "
+                 f"{run['log'][-1:] or 'empty'}")
+    return run["log"][:-1]
+
+
+def check_log(run):
+    """The log of a run backs its table: every "running PROGRAM for ROW" names a row of the table that was reached, with that program's
+    output, and every output of a passed row was run."""
+    logged = set()
+    reached = (RESULT_PASS, RESULT_EXCLUDED, RESULT_SKIPPED, *FAILED_RESULTS)
+    for entry in log_entries(run):
+        seen = LOG_RUNNING.match(entry)
+        if seen is None:
+            raise SystemExit(f"{run['id']}: a line of the log that is no run of a row: {entry}")
+        program, row_id = seen.groups()
+        result, output = run["rows"].get(row_id, (None, ""))
+        if result not in reached or (output != NO_OUTPUT and output.split("-")[0].removesuffix(".out") != program):
+            raise SystemExit(f"{run['id']}: the log runs {program} for {row_id}, the table says {result} {output}")
+        logged.add(output)
+    missing = sorted({out for res, out in run["rows"].values() if res == RESULT_PASS} - logged)
+    if missing:
+        raise SystemExit(f"{run['id']}: the table names outputs that the log never ran: {missing}")

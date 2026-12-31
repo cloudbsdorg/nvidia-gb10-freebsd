@@ -37,6 +37,7 @@ FULL_REVISION = re.compile(r"^commit\t[0-9a-f]{40}$")
 OPENMESA = re.compile(r"^openmesa\t([0-9a-f]{40})$")
 USAGE_ARGUMENTS = 7
 PASS, FAIL, TIMEOUT, MISSING, INTERRUPTED, NOT_REACHED = "pass", "fail", "timeout", "missing", "interrupted", "notreached"
+SKIPPED = "skipped"
 KNOWN = (PASS, FAIL, TIMEOUT, "skipped", MISSING, INTERRUPTED, NOT_REACHED)
 NO_OUTPUT = "-"
 
@@ -150,22 +151,45 @@ def settle(results, table, manifest, running, incomplete):
             result = INTERRUPTED if row_id == last else NOT_REACHED
         elif result in (PASS, FAIL, TIMEOUT) and not (results / output).is_file():
             result, output = MISSING, NO_OUTPUT
+        elif result == SKIPPED and output != NO_OUTPUT and not (results / output).is_file():
+            output = NO_OUTPUT
         settled[row_id] = (result, output)
     return settled
 
 
+def put_into_place(staging, runs, run_id, names):
+    """Move what was written beside the run into runs/: the files first, the directory of the outputs next; the line of runs.tsv, which
+    makes the run exist, comes after all of it."""
+    for name in names:
+        os.rename(staging / name, runs / name)
+    os.rename(staging / run_id, runs / run_id)
+
+
 def write_run(runs, results, run_id, settled, log, build, flags, fields):
-    out = runs / run_id
-    out.mkdir(parents=True)
-    for name in sorted({output for result, output in settled.values() if result in (PASS, FAIL, TIMEOUT)}):
-        shutil.copyfile(results / name, out / name)
-    (runs / f"{run_id}.tsv").write_text("".join(f"{row}\t{result}\t{output}\n" for row, (result, output) in settled.items()))
-    shutil.copyfile(build, runs / f"{run_id}.build")
-    if (results / "compiler-build.tsv").is_file():
-        shutil.copyfile(results / "compiler-build.tsv", runs / f"{run_id}.compiler")
-    (runs / f"{run_id}.log").write_text("\n".join(log) + "\n")
-    with (runs / "runs.tsv").open("a") as handle:
-        handle.write("\t".join(fields + ([flags] if flags else [])) + "\n")
+    """A run is written beside runs/ (.ID.new), then moved in, and only then is the line of runs.tsv added: a copy that fails leaves
+    nothing of the run behind, so that the next try is not blocked by a half-written directory."""
+    staging = runs / f".{run_id}.new"
+    shutil.rmtree(staging, ignore_errors=True)
+    names = [f"{run_id}.tsv", f"{run_id}.build", f"{run_id}.log"] + ([f"{run_id}.compiler"] if (results / "compiler-build.tsv").is_file() else [])
+    try:
+        (staging / run_id).mkdir(parents=True)
+        for name in sorted({output for result, output in settled.values() if result in (PASS, FAIL, TIMEOUT, SKIPPED) and output != NO_OUTPUT}):
+            shutil.copyfile(results / name, staging / run_id / name)
+        (staging / f"{run_id}.tsv").write_text("".join(f"{row}\t{result}\t{output}\n" for row, (result, output) in settled.items()))
+        shutil.copyfile(build, staging / f"{run_id}.build")
+        if (results / "compiler-build.tsv").is_file():
+            shutil.copyfile(results / "compiler-build.tsv", staging / f"{run_id}.compiler")
+        (staging / f"{run_id}.log").write_text("\n".join(log) + "\n")
+        put_into_place(staging, runs, run_id, names)
+        with (runs / "runs.tsv").open("a") as handle:
+            handle.write("\t".join(fields + ([flags] if flags else [])) + "\n")
+    except BaseException:
+        for name in names:
+            (runs / name).unlink(missing_ok=True)
+        shutil.rmtree(runs / run_id, ignore_errors=True)
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def main(argv, runs):

@@ -38,17 +38,19 @@ def dump_like(line, row):
     raise SystemExit("a line of the inventory is in no known json style")
 
 
-def record_item(row, text, state=None, detail=None):
+def record_item(row, text, state=None, detail=None, taken_back=False):
     """The row after the runs: its evidence, and its status when the state moves it.  A row in the state proven is promoted; a row
-    that a run had promoted (its evidence begins with a run sentence) and whose state is now failed goes back; every other state keeps
-    the status and says in the evidence why the run does not cover the row."""
+    that a run PROMOTED (the pass that a later failure on the same card takes back was itself proven) goes back; a row that no run
+    promoted keeps its status whatever the failures, and every other state keeps the status and says in the evidence why the run does
+    not cover the row.  The tool run twice changes nothing."""
     old = row.get("evidence")
     if text:
         row["evidence"] = device_runs.evidence_for(old, text, state, detail)
         if row["status"] == STATUS_UNPROVEN and state == device_runs.PROVEN:
             row["status"] = STATUS_PROVEN
-        elif row["status"] == STATUS_PROVEN and state == device_runs.FAILED and device_runs.SENTENCE.match(old or ""):
+        elif row["status"] == STATUS_PROVEN and state == device_runs.FAILED and taken_back:
             row["status"] = STATUS_UNPROVEN
+            row["min_sm_verified"] = False
     elif old and device_runs.SENTENCE.match(old):
         row["evidence"] = device_runs.host_part(old) or None
     return row
@@ -58,10 +60,11 @@ def run_state(tree):
     """(the sentences of the runs about each row, the state of each row, the failures of each row)."""
     runs = device_runs.read_runs()
     device_dir = Path(__file__).resolve().parent
-    return (device_runs.latest_sentences(runs), device_runs.proof_states(tree, device_dir, runs), device_runs.failure_history(runs))
+    return (device_runs.latest_sentences(runs), device_runs.proof_states(tree, device_dir, runs), device_runs.failure_history(runs),
+            device_runs.taken_back(tree, device_dir, runs))
 
 
-def record_rows(lines, rows, sentences, states):
+def record_rows(lines, rows, sentences, states, taken_back=frozenset()):
     """Write the evidence into the lines of the rows; the ids of the rows that moved to covered-tested, those that went back to
     covered-untested, and the number of rows changed."""
     proven, demoted, changed = set(), set(), 0
@@ -70,7 +73,7 @@ def record_rows(lines, rows, sentences, states):
             continue
         before = json.dumps(row, sort_keys=True)
         state, detail = states.get(row["id"], (None, None))
-        after = record_item(dict(row), sentences.get(row["id"]), state, detail)
+        after = record_item(dict(row), sentences.get(row["id"]), state, detail, row["id"] in taken_back)
         if json.dumps(after, sort_keys=True) == before:
             continue
         if after["status"] != row["status"]:
@@ -114,10 +117,10 @@ def report(changed, proven, demoted, states, failures):
 def main(path):
     here = Path(__file__).resolve()
     tree = Path(device_runs.vcs(here.parent, "rev-parse", "--show-toplevel") or here.parents[3])
-    sentences, states, failures = run_state(tree)
+    sentences, states, failures, taken_back = run_state(tree)
     lines = path.read_text().split("\n")
     rows = [json.loads(line) if line else None for line in lines]
-    proven, demoted, changed = record_rows(lines, rows, sentences, states)
+    proven, demoted, changed = record_rows(lines, rows, sentences, states, taken_back)
     leave_unproven_list(lines, rows, proven, demoted)
     path.write_text("\n".join(lines))
     report(changed, proven, demoted, states, failures)

@@ -11,7 +11,6 @@ of it that no run recorded yet is in `pending` and stays red (not run) until a r
 import importlib
 import json
 from pathlib import Path
-import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,45 +34,7 @@ pending = {
 
 runs = device_runs.read_runs()
 sentences = device_runs.latest_sentences(runs)
-RUNNING = re.compile(r"^running (\S+) for (\S+)$")
-FINAL = re.compile(r"^(\d+) of (\d+) failed")
-
-
-def log_entries(run):
-    """The lines of the log of a run before its end.  A run that ended with its kit row ends with "F of N failed", N the rows of the table
-    and F the rows that failed (failed, or left no output).  A run marked incomplete ends with the last row it reached and has no such
-    line."""
-    final = FINAL.match(run["log"][-1]) if run["log"] else None
-    results = [result for result, _output in run["rows"].values()]
-    failed = results.count(device_runs.RESULT_FAIL) + results.count(device_runs.RESULT_TIMEOUT)
-    absent = results.count(device_runs.RESULT_MISSING)
-    if run["incomplete"] is not None:
-        if final is not None or not run["log"] or run["log"][-1].split()[-1] != run["incomplete"]:
-            sys.exit(f"{run['id']}: an incomplete run's log ends with the last row it reached, {run['incomplete']}: {run['log'][-1:]}")
-        return run["log"]
-    if final is None or int(final.group(2)) != len(run["rows"]) or not failed <= int(final.group(1)) <= failed + absent:
-        sys.exit(f"{run['id']}: the log does not end with 'F of {len(run['rows'])} failed' for the {failed} failed rows: "
-                 f"{run['log'][-1:] or 'empty'}")
-    return run["log"][:-1]
-
-
-def check_log(run):
-    """The log of a run backs its table: every "running PROGRAM for ROW" names a row of the table that was reached, with that program's
-    output, and every output of a passed row was run."""
-    logged = set()
-    reached = (device_runs.RESULT_PASS, device_runs.RESULT_EXCLUDED, *device_runs.FAILED_RESULTS)
-    for entry in log_entries(run):
-        seen = RUNNING.match(entry)
-        if seen is None:
-            sys.exit(f"{run['id']}: a line of the log that is no run of a row: {entry}")
-        program, row_id = seen.groups()
-        result, output = run["rows"].get(row_id, (None, ""))
-        if result not in reached or (output != device_runs.NO_OUTPUT and output.split("-")[0].removesuffix(".out") != program):
-            sys.exit(f"{run['id']}: the log runs {program} for {row_id}, the table says {result} {output}")
-        logged.add(output)
-    missing = sorted({out for res, out in run["rows"].values() if res == device_runs.RESULT_PASS} - logged)
-    if missing:
-        sys.exit(f"{run['id']}: the table names outputs that the log never ran: {missing}")
+check_log = device_runs.check_log
 
 
 for run in runs:

@@ -131,6 +131,33 @@ class AddRunTest(unittest.TestCase):
         self.assertTrue((self.s.runs / RUN / "device_math-sub.out").is_file())
         self.assertEqual(run["log"][-1], "1 of 3 failed, see device-cuda-rows.tsv")
 
+    def test_a_skipped_row_keeps_the_output_that_names_why_and_is_a_row_the_run_ran(self):
+        self.s.write(results={"ptx-0001": "pass", "ptx-0002": "skipped", "ptx-0003": "skipped"})
+        run = self.added()
+        self.assertEqual(run["rows"]["ptx-0002"], ("skipped", "device_math-sub.out"))
+        self.assertTrue((self.s.runs / RUN / "device_math-sub.out").is_file())
+
+    def test_a_pass_that_names_no_output_is_refused_when_the_run_is_read(self):
+        self.s.write()
+        self.assertEqual(self.s.add().returncode, 0)
+        path = self.s.runs / f"{RUN}.tsv"
+        path.write_text(path.read_text().replace("\tdevice_math-add.out", "\t-", 1))
+        with self.assertRaises(SystemExit) as raised:
+            self.s.read()
+        self.assertIn("names no output", str(raised.exception))
+
+    def test_a_copy_that_fails_leaves_nothing_of_the_run_and_the_next_try_works(self):
+        self.s.write()
+        output = self.s.results / "device_math-sub.out"
+        output.chmod(0)
+        self.addCleanup(output.chmod, 0o644)
+        self.assertNotEqual(self.s.add().returncode, 0)
+        self.assertEqual(sorted(path.name for path in self.s.runs.iterdir()), ["runs.tsv"], "a failed run leaves nothing in runs/")
+        self.assertEqual((self.s.runs / "runs.tsv").read_text(), "")
+        output.chmod(0o644)
+        self.assertEqual(self.s.add().returncode, 0)
+        self.assertTrue((self.s.runs / RUN / "device_math-sub.out").is_file())
+
     def test_a_row_whose_output_is_not_there_is_recorded_as_missing_and_not_passed(self):
         self.s.write()
         (self.s.results / "device_math-add.out").unlink()

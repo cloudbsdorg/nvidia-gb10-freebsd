@@ -69,7 +69,8 @@ def inventory_path(tree):
 
 def new_inventory(tree):
     rows = [{"record": "header", "device_unproven_rows": [ONE, TWO]}]
-    rows += [{"record": "item", "id": row, "status": "covered-untested", "evidence": "Host side: a test of ours."} for row in (ONE, TWO)]
+    rows += [{"record": "item", "id": row, "status": "covered-untested", "min_sm_verified": True,
+             "evidence": "Host side: a test of ours."} for row in (ONE, TWO)]
     inventory_path(tree).write_text("\n".join(json.dumps(row) for row in rows))
 
 
@@ -115,7 +116,40 @@ def case_taken(tree, kit, expect):
     expect("FAILED" in evidence and "passed" in evidence and "was taken back" in evidence and "be-b" in evidence and "be-a" in evidence,
            "taken: its evidence names the failure, the pass it took back, and both runs")
     expect("failed in b after it passed in a on GB10" in out, "taken: the output names both runs")
+    expect(items[ONE]["min_sm_verified"] is False and items[TWO]["min_sm_verified"] is True,
+           "taken: the row that went back is no longer min_sm_verified (the checker refuses it for a row no run proves), the other keeps it")
     expect(items[TWO]["status"] == "covered-tested" and "FAILED" not in items[TWO]["evidence"], "taken: the row that passed again is kept")
+
+
+def inventory_text(tree):
+    return inventory_path(tree).read_text()
+
+
+def case_not_promoted(tree, kit, expect):
+    """A row whose status came from the host checks (no run promoted it) and which a run failed is never demoted, however often the tool runs;
+    and the tool run again changes nothing, here and after a promotion that a failure takes back."""
+    new_inventory(tree)
+    lines = [json.loads(line) for line in inventory_text(tree).split("\n")]
+    lines[1]["status"] = "covered-tested"
+    lines[0]["device_unproven_rows"] = [TWO]
+    inventory_path(tree).write_text("\n".join(json.dumps(row) for row in lines))
+    write_runs(tree, [spec(kit, results={ONE: "fail", TWO: "pass"})])
+    items, header, _ = record(tree)
+    after_first = inventory_text(tree)
+    expect(items[ONE]["status"] == "covered-tested", "not promoted: a row that no run promoted keeps its status after a failure")
+    items, header, _ = record(tree)
+    expect(items[ONE]["status"] == "covered-tested" and inventory_text(tree) == after_first,
+           "not promoted: the tool run again demotes nothing and changes nothing")
+
+
+def case_twice(tree, kit, expect):
+    new_inventory(tree)
+    write_runs(tree, [spec(kit), spec(kit, run_id="b", date="2026-12-21", results={ONE: "fail", TWO: "pass"})])
+    record(tree)
+    first = inventory_text(tree)
+    items, header, _ = record(tree)
+    expect(inventory_text(tree) == first and items[ONE]["status"] == "covered-untested" and items[TWO]["status"] == "covered-tested",
+           "twice: after a pass and a failure the tool run again changes nothing")
 
 
 def case_other_card(tree, kit, expect):
@@ -165,7 +199,7 @@ def main():
     scratch = tempfile.mkdtemp(prefix="record-run-failures.", dir=os.environ.get("TMPDIR"))
     try:
         tree, kit = base.make_tree(scratch, None)
-        for case in (case_failure, case_taken, case_other_card, case_again, case_incomplete, case_skipped):
+        for case in (case_failure, case_taken, case_not_promoted, case_twice, case_other_card, case_again, case_incomplete, case_skipped):
             case(tree, kit, expect)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

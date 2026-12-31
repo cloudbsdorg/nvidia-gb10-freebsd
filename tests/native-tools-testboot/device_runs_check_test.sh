@@ -63,6 +63,16 @@ fresh
 sed '1s/ for .*/ for no_such-0001/' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
 refuses 'the table says None' "a log that runs a row the table does not have is refused"
 
+# a row that the run skipped (its program ended with 77) is a row the log ran: the log check does not refuse the table for it
+fresh
+awk -F'\t' 'BEGIN { OFS = FS } NR == 1 { $2 = "skipped" } { print }' "$runs/$run.tsv" >"$work/tsv" && cp "$work/tsv" "$runs/$run.tsv"
+check
+if grep -q 'the log runs' "$work/out"; then
+	bad "a skipped row is refused by the log check: $(grep -m1 'the log runs' "$work/out" | cut -c1-140)"
+else
+	ok "a row the run skipped is a row the log ran: the log check does not refuse it"
+fi
+
 fresh
 sed '1s/^running [^ ]* /running device_other /' "$runs/$run.log" >"$work/log" && cp "$work/log" "$runs/$run.log"
 refuses 'the log runs device_other' "a log that runs another program than the table names is refused"
