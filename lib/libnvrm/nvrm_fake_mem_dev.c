@@ -94,6 +94,8 @@ nvrm_fake_mem_dev_get(const nvrm_gpu *g, int *rc_out, char *err, size_t errlen)
 	}
 	d->system_bytes = fake_system_bytes(g);
 	d->va_end = 1ULL << nvrm_fake_gpu_va_bits(g);
+	d->va_granule = nvrm_fake_gpu_va_granule(g);
+	d->va_big = nvrm_fake_gpu_va_big_page(g);
 	rc = ftruncate(d->fd, d->vram_bytes + d->system_bytes);
 	if (nvrm_fake_mem_injected(NVRM_FAKE_OP_APERTURE_SIZE))
 		rc = -1;

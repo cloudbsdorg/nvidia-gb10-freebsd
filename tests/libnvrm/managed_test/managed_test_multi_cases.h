@@ -88,6 +88,7 @@ test_three_gpus(void)
 	int rc;
 
 	setup(3);
+	nvrm_fake_inject_va_granule(4096);	/* the test's own addresses: a part whose granule is 4 KiB */
 	m = session(clients[0]);
 	CHECK_EQ(add_gpu(m, clients[0], NULL), NVRM_OK);
 	CHECK_EQ(add_gpu(m, clients[1], NULL), NVRM_OK);

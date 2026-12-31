@@ -333,6 +333,7 @@ setup(const char *profile, const char *host)
 	char err[200];
 
 	leaked_base = leaked();
+	nvrm_fake_inject_va_granule(0);	/* the granule of the profile, unless the test sets one */
 	setenv("NVRM_FAKE_PROFILE", profile, 1);
 	if (host != NULL)
 		setenv("NVRM_FAKE_HOST", host, 1);

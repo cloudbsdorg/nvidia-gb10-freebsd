@@ -457,6 +457,101 @@ test_limits_beyond_the_window(void)
 	close_profile(cl);
 }
 
+/*
+ * What the RM asks of a fixed reservation (virtual_mem.c, gpu_vaspace.c,
+ * eheap_old.c of open-gpu-kernel-modules): an address that is a multiple of
+ * 128 KiB (the larger of the big page size and the compression page size), a
+ * size raised to a multiple of 64 KiB, and all of that range free; the answer
+ * to any other is NV_ERR_INSUFFICIENT_RESOURCES (0x1a).  The fake does the
+ * same, and a client that makes a compute queue, a channel and a kernel (the
+ * reservations of a CUDA context and a module load) passes it: the cards
+ * refused a window address that was only 4 KiB aligned.
+ */
+static void
+test_rm_fixed_rules(void)
+{
+	nvrm_client *cl = open_profile("discrete");
+	nvrm_va_params v = { .size = sizeof(v), .bytes = 10 * 4096 };
+	nvrm_vaspace_info vi;
+	nvrm_compute *q = NULL;
+	nvrm_compute_kernel_params kp = { .size = sizeof(kp), .name = "k",
+	    .code = "code", .code_bytes = 4, .gprs = 8 };
+	nvrm_compute_kernel *k = NULL;
+	uint64_t base, va;
+
+	CHECK_EQ(nvrm_vaspace_info_get(cl, &vi), NVRM_OK);
+	base = (vi.base + 128 * 1024 * 1024) & ~(uint64_t)(128 * 1024 - 1);
+	/* a fixed address that is only 4 KiB aligned: refused as the RM does */
+	v.fixed = base + 4096;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RM);
+	CHECK(strstr(nvrm_client_errmsg(cl), "RM status 0x1a") != NULL);
+	/* aligned to 128 KiB: taken; a block 4 KiB after it, where the library
+	 * thinks there is room (it took 4 KiB) and the RM does not (it raised
+	 * the first to 128 KiB: gvaspaceApplyDefaultAlignment): refused by the RM,
+	 * which is what the cards did to the channel ring after the launch area;
+	 * the granule 4 KiB makes the second address a legal one for the part, and
+	 * the first block's raised size is what is in the way */
+	v.fixed = base + 16 * 128 * 1024;	/* one above, so that the next sees it is not in the way */
+	v.bytes = 4096;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	v.fixed = base;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	nvrm_fake_inject_va_granule(4096);
+	v.fixed = base + 4096;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RM);
+	CHECK(strstr(nvrm_client_errmsg(cl), "RM status 0x1a") != NULL);
+	nvrm_fake_inject_va_granule(0);
+	/* the next granule after it: taken */
+	v.fixed = base + 128 * 1024;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	/* the injection takes a power of two of at least 4 KiB (or 0) and nothing else */
+	CHECK_EQ(nvrm_fake_inject_va_granule(3), -1);
+	CHECK_EQ(nvrm_fake_inject_va_granule(2048), -1);
+	/* the size unit is the big page size (64 KiB), not the granule: a 64 KiB
+	 * block of a part whose granule is 4 KiB leaves the next 64 KiB free */
+	v.fixed = base + 32 * 128 * 1024;
+	v.bytes = 64 * 1024;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	nvrm_fake_inject_va_granule(4096);
+	v.fixed = base + 32 * 128 * 1024 + 64 * 1024;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	CHECK_EQ(nvrm_fake_inject_va_granule(0), 0);
+	/* a part whose granule is 2 MiB (a larger compression page): the same
+	 * address, a multiple of 128 KiB only, is refused */
+	nvrm_fake_inject_va_granule(2 * MIB);
+	v.fixed = base + 4 * 128 * 1024;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RM);
+	nvrm_fake_inject_va_granule(0);
+	/* a reservation of the window with an alignment above the granule keeps
+	 * its alignment */
+	v.fixed = 0;
+	v.alignment = 2 * MIB;
+	v.limit = TWO_TO(40);
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	CHECK_EQ(va % (2 * MIB), 0);
+	CHECK(va < TWO_TO(40) && va >= TWO_TO(40) - 256 * MIB);
+	close_profile(cl);
+	/* a part that said its granule: the GA106M card's is 64 KiB, so a fixed
+	 * address that is a multiple of 64 KiB and not of the simulated 128 KiB
+	 * is taken, and one that is only 4 KiB aligned is refused */
+	cl = open_profile("ga106m");
+	CHECK_EQ(nvrm_vaspace_info_get(cl, &vi), NVRM_OK);
+	base = (vi.base + 128 * 1024 * 1024 + 64 * 1024) & ~(uint64_t)(64 * 1024 - 1);
+	v = (nvrm_va_params){ .size = sizeof(v), .bytes = 4096 };
+	v.fixed = base + 4096;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_E_RM);
+	v.fixed = base;
+	CHECK_EQ(nvrm_va_reserve(cl, &v, &va), NVRM_OK);
+	close_profile(cl);
+	/* the reservations of a context and a module load */
+	cl = open_profile("discrete");
+	CHECK_EQ(nvrm_compute_open(cl, nvrm_device_get(ctx, 0), &q), NVRM_OK);
+	CHECK_EQ(nvrm_compute_kernel_create(q, &kp, &k), NVRM_OK);
+	CHECK_EQ(nvrm_compute_kernel_destroy(k), NVRM_OK);
+	CHECK_EQ(nvrm_compute_close(q), NVRM_OK);
+	close_profile(cl);
+}
+
 int
 main(void)
 {
@@ -473,5 +568,6 @@ main(void)
 	test_backend_outside_the_space();
 	test_backend_leaves_the_window_address();
 	test_limits_beyond_the_window();
+	test_rm_fixed_rules();
 	return (t_done("va_limit"));
 }

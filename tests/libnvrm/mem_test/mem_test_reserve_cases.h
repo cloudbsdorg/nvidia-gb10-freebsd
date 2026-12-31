@@ -15,6 +15,8 @@ test_reserve(void)
 	int n;
 
 	setup("discrete", NULL);
+	/* the addresses are the test's own, 4 KiB apart: a part whose granule is that */
+	nvrm_fake_inject_va_granule(4096);
 	cl = open_client(0, 0, 0);
 	nvrm_vaspace_info_get(cl, &vi);
 	free0 = vi.free_bytes;

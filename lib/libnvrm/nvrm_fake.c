@@ -32,6 +32,7 @@ uint32_t nvrm_fake_inject_engine = NVRM_ENGINE__COUNT;
 static int inject_zcull_fail;
 static int inject_atom_fail;
 static uint64_t inject_atom_size;
+static uint64_t inject_va_granule;
 
 void
 nvrm_fake_inject(int prop, int reason)
@@ -103,9 +104,29 @@ nvrm_fake_inject_atom_size(uint64_t bytes, int reason)
 	inject_atom_fail = reason;
 }
 
+/* The granule a fixed reservation is judged by now: the one a test set, else
+ * the one of the device. */
+uint64_t
+nvrm_fake_va_granule_now(uint64_t device_granule)
+{
+	return (inject_va_granule != 0 ? inject_va_granule : device_granule);
+}
+
+/* A granule is a power of two of at least 4 KiB (0 takes the injection
+ * back): anything else is refused and nothing changes. */
+int
+nvrm_fake_inject_va_granule(uint64_t granule)
+{
+	if (granule != 0 && (granule < 4096 || (granule & (granule - 1)) != 0))
+		return (-1);
+	inject_va_granule = granule;
+	return (0);
+}
+
 void
 nvrm_fake_inject_clear(void)
 {
+	inject_va_granule = 0;
 	nvrm_fake_inject_monitor_on = 0;
 	nvrm_fake_inject_monitor_bits = 0;
 	nvrm_fake_inject_engine = NVRM_ENGINE__COUNT;
@@ -415,6 +436,32 @@ unsigned
 nvrm_fake_gpu_va_bits(const nvrm_gpu *g)
 {
 	return (g->p->va_bits != 0 ? g->p->va_bits : 49);
+}
+
+/*
+ * What the RM asks of a fixed reservation on a part: the larger of the big
+ * page size and the compression page size of its VA space (gpu_vaspace.c
+ * gvaspaceApplyDefaultAlignment).  The numbers are simulated, not a
+ * measurement of a chip, except where a profile says that a card gave them:
+ * the big page size of the Pascal and later GMMU formats (64 KiB,
+ * gpu_vaspace.c bigPageSize) and a compression page size of 128 KiB.  A card
+ * reports them through NV0080_CTRL_CMD_DMA_ADV_SCHED_GET_VA_CAPS (the library
+ * reads it there).  A test may set the granule of a part.
+ */
+uint64_t
+nvrm_fake_gpu_va_big_page(const nvrm_gpu *g)
+{
+	return (g->p->va_big_page != 0 ? g->p->va_big_page : FAKE_VA_BIG_PAGE);
+}
+
+uint64_t
+nvrm_fake_gpu_va_granule(const nvrm_gpu *g)
+{
+	uint64_t big = nvrm_fake_gpu_va_big_page(g);
+	uint64_t comp = g->p->va_comp_page != 0 ? g->p->va_comp_page :
+	    FAKE_VA_COMP_PAGE;
+
+	return (big > comp ? big : comp);
 }
 
 uint64_t

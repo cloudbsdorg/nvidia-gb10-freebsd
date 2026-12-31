@@ -24,6 +24,7 @@ setup(unsigned gpus)
 	unsigned i;
 
 	setenv("NVRM_BACKEND", "fake", 1);
+	nvrm_fake_inject_va_granule(0);	/* the granule of the profile, unless the test sets one */
 	setenv("NVRM_FAKE_PROFILE", gpus > 2 ? "discrete,unified,gb100" :
 	    gpus > 1 ? "discrete,unified" : "discrete", 1);
 	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);

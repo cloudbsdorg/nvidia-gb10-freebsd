@@ -37,6 +37,7 @@ nvrm_fake_client_open(nvrm_backend *be, nvrm_gpu *g, const nvrm_open_cfg *cfg,
 	nvrm_fake_mem_st.live_clients++;
 	va->base = FAKE_VA_BASE;
 	va->end = c->dev->va_end;
+	va->granule = nvrm_fake_va_granule_now(c->dev->va_granule);
 	c->high_next = c->dev->va_end;
 	*bcp = c;
 	return (NVRM_OK);

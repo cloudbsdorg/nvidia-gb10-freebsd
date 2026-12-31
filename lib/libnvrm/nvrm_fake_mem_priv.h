@@ -91,6 +91,8 @@ typedef struct fake_dev {
 	uint64_t	vram_bytes;
 	uint64_t	system_bytes;
 	uint64_t	va_end;		/* the end of the GPU address space */
+	uint64_t	va_granule;	/* the alignment of a fixed reservation (the profile's) */
+	uint64_t	va_big;		/* the size unit of a fixed reservation (the profile's) */
 	nvrm_va		*region[2];	/* [0] video, [1] system; offsets */
 	fake_obj	*objs;
 	unsigned	nclients;
@@ -99,6 +101,7 @@ typedef struct fake_dev {
 typedef struct fake_res {
 	struct fake_res	*next;
 	uint64_t	va, bytes;
+	uint64_t	span;	/* what it takes of the space: bytes raised to the granule when fixed */
 	int		sparse;
 } fake_res;
 

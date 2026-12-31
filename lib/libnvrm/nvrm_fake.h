@@ -20,6 +20,7 @@ void	nvrm_fake_inject_classes(const uint32_t *list, unsigned n);
 void	nvrm_fake_inject_classes_fail(int reason);
 void	nvrm_fake_inject_zcull_fail(int reason);
 void	nvrm_fake_inject_atom_size(uint64_t bytes, int reason);
+int	nvrm_fake_inject_va_granule(uint64_t granule);
 void	nvrm_fake_inject_clear(void);
 int	nvrm_fake_fd(void);
 /* The names of the fake GPUs NVRM_FAKE_PROFILE accepts, in table order. */
