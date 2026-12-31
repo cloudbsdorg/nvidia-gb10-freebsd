@@ -200,6 +200,20 @@ struct cnfatbin_candidate {
  * image made for another generation is never chosen.  Time: O(count).
  * Space: O(1).
  */
+/*
+ * Why the PTX of a list is no image for a device, in words, one note for each PTX the rule passed by: a suffixed target is for that
+ * exact capability and for no other card, and any other PTX is for a newer capability than the device.  The notes are separated by
+ * "; ", written into out (cut at cap, always ended) and the number of bytes is returned; none when no PTX was passed by.
+ */
+size_t cnfatbin_ptx_notes(const struct cnfatbin_candidate *list, size_t count, unsigned int device_sm, char *out, size_t cap);
+
+/*
+ * head + middle + tail in out of cap bytes, so that the tail is never the part that is cut: the middle (a list that can be long) is
+ * shortened and ends in "..." when the three do not fit, and the head is cut only when the tail alone does not leave room.
+ * Returns the length written.
+ */
+size_t cnfatbin_fit_reason(char *out, size_t cap, const char *head, const char *middle, const char *tail);
+
 size_t cnfatbin_select(const struct cnfatbin_candidate *list, size_t count,
     unsigned int device_sm);
 

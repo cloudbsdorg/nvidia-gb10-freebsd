@@ -18,8 +18,8 @@
 #include "t.h"
 
 enum {
-	OLDEST_SM = 75, AMPERE_SM = 86, ADA_SM = 89, BLACKWELL_SM = 120, EMBEDDED_CAPACITY = 8192,
-	PTX_MAJOR = 7, PTX_MINOR = 8, MEMBERS_MAX = 4
+	OLDEST_SM = 75, AMPERE_SM = 86, ADA_SM = 89, BLACKWELL_SM = 120, EMBEDDED_CAPACITY = 32768,
+	PTX_MAJOR = 7, PTX_MINOR = 8, MEMBERS_MAX = 20, LONG_LIST = 14
 };
 
 static const uint8_t ptx_old[] = ".version 7.8\n.target sm_75\n.address_size 64\n.visible .entry kernel()\n{\n ret;\n}\n";
@@ -36,6 +36,20 @@ static void
 add_ptx(struct set *set, unsigned sm, const uint8_t *text, size_t length)
 {
 	set->in[set->n++] = (struct cnfatbin_input){ CNFATBIN_KIND_PTX, sm, 0, text, length };
+}
+
+static void
+add_ptx_suffixed(struct set *set, unsigned sm, char suffix, const uint8_t *text, size_t length)
+{
+	set->in[set->n++] = (struct cnfatbin_input){ CNFATBIN_KIND_PTX, sm, suffix, text, length };
+}
+
+static int
+ends_with(const char *text, const char *tail)
+{
+	size_t n = strlen(text), t = strlen(tail);
+
+	return (n >= t && strcmp(text + n - t, tail) == 0);
 }
 
 /* A cubin for the capability sm (a cubin the loader accepts for that device alone). */
@@ -152,6 +166,46 @@ check_documented_rule(void)
 	}
 }
 
+/* The refusal says why a PTX is no image, and its advice at the end is never cut (#3071 review): a suffixed target is for its exact
+ * capability and no other card, an older or equal capability of the device is the card's own, and a long list of members is shortened
+ * by the list and not by the advice. */
+static void
+reasons_in_words(int sm)
+{
+	static const char advice[] = "and never an image of another generation";
+	struct set set;
+	CUresult result;
+
+	/* PTX of sm_75a on a card that is not sm_75: for exactly that capability */
+	memset(&set, 0, sizeof(set));
+	add_ptx_suffixed(&set, OLDEST_SM, 'a', ptx_old, sizeof(ptx_old) - 1);
+	result = load(&set);
+	CHECK_EQ(result, sm == OLDEST_SM ? CUDA_SUCCESS : CUDA_ERROR_NO_BINARY_FOR_GPU);
+	if (sm != OLDEST_SM) {
+		CHECK(strstr(cudaNativeFailureReason(), "exactly that capability") != NULL);
+		CHECK(strstr(cudaNativeFailureReason(), "ptx sm_75a") != NULL);
+		CHECK(strstr(cudaNativeFailureReason(), "newer capability") == NULL);
+		CHECK(ends_with(cudaNativeFailureReason(), advice));
+	}
+	/* a newer PTX says so */
+	memset(&set, 0, sizeof(set));
+	add_ptx(&set, 130, ptx_new, sizeof(ptx_new) - 1);
+	CHECK_EQ(load(&set), CUDA_ERROR_NO_BINARY_FOR_GPU);
+	CHECK(strstr(cudaNativeFailureReason(), "is for a newer capability") != NULL);
+	CHECK(ends_with(cudaNativeFailureReason(), advice));
+	/* many members: the list is cut with "...", the advice stays */
+	memset(&set, 0, sizeof(set));
+	for (unsigned i = 0; i < LONG_LIST; i++)
+		add_cubin(&set, 30 + i * 2 == (unsigned)sm ? 31 : 30 + i * 2);
+	add_ptx_suffixed(&set, OLDEST_SM, 'a', ptx_old, sizeof(ptx_old) - 1);
+	add_ptx(&set, 130, ptx_new, sizeof(ptx_new) - 1);
+	CHECK_EQ(load(&set), CUDA_ERROR_NO_BINARY_FOR_GPU);
+	CHECK(strstr(cudaNativeFailureReason(), "...") != NULL);
+	CHECK(ends_with(cudaNativeFailureReason(), advice));
+	CHECK(strstr(cudaNativeFailureReason(), "exactly that capability") != NULL);
+	CHECK(strstr(cudaNativeFailureReason(), "is for a newer capability") != NULL);
+}
+
 int
 main(void)
 {
@@ -200,6 +254,7 @@ main(void)
 	add_cubin(&set, BLACKWELL_SM);
 	add_ptx(&set, AMPERE_SM, ptx_old, sizeof(ptx_old) - 1);
 	expect(&set, sm, 1, "cubins of sm_86, sm_89 and sm_120 with the PTX of sm_86");
+	reasons_in_words(sm);
 	CHECK_EQ(cuCtxDestroy(context), CUDA_SUCCESS);
 	return (t_done("native fat binary images of the generations"));
 }

@@ -141,3 +141,61 @@ cnfatbin_select(const struct cnfatbin_candidate *list, size_t count,
 	}
 	return (best);
 }
+
+size_t
+cnfatbin_ptx_notes(const struct cnfatbin_candidate *list, size_t count, unsigned int device_sm, char *out, size_t cap)
+{
+	size_t used = 0;
+
+	if (cap == 0)
+		return (0);
+	out[0] = '\0';
+	for (size_t i = 0; i < count && used + 1 < cap; i++) {
+		const char *why;
+		int n;
+
+		if (list[i].is_cubin || list[i].sm == 0)
+			continue;
+		if (list[i].suffix != 0 && list[i].sm != device_sm)
+			why = "is for exactly that capability and for no other card (a suffixed target)";
+		else if (list[i].sm > device_sm)
+			why = "is for a newer capability";
+		else
+			continue;
+		n = snprintf(out + used, cap - used, "%sptx sm_%u%.*s %s", used != 0 ? "; " : "", list[i].sm,
+		    list[i].suffix != 0 ? 1 : 0, &list[i].suffix, why);
+		if (n < 0)
+			break;
+		used = (size_t)n >= cap - used ? cap - 1 : used + (size_t)n;
+	}
+	return (used);
+}
+
+size_t
+cnfatbin_fit_reason(char *out, size_t cap, const char *head, const char *middle, const char *tail)
+{
+	static const char dots[] = "...";
+	size_t head_len = strlen(head), mid_len = strlen(middle), tail_len = strlen(tail), room;
+
+	if (cap == 0)
+		return (0);
+	if (tail_len >= cap) {
+		tail += tail_len - (cap - 1);
+		tail_len = cap - 1;
+	}
+	room = cap - 1 - tail_len;
+	if (head_len > room)
+		head_len = room;
+	room -= head_len;
+	if (mid_len > room) {
+		mid_len = room > sizeof(dots) - 1 ? room - (sizeof(dots) - 1) : 0;
+		memcpy(out + head_len, middle, mid_len);
+		memcpy(out + head_len + mid_len, dots, room - mid_len < sizeof(dots) - 1 ? room - mid_len : sizeof(dots) - 1);
+		mid_len = room;
+	} else
+		memcpy(out + head_len, middle, mid_len);
+	memcpy(out, head, head_len);
+	memcpy(out + head_len + mid_len, tail, tail_len);
+	out[head_len + mid_len + tail_len] = '\0';
+	return (head_len + mid_len + tail_len);
+}

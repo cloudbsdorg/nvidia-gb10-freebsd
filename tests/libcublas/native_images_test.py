@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
 """Check the SM images in each native cuBLAS library in a staged payload: a cubin for each capability the libraries are built for."""
-from collections import Counter
 from pathlib import Path
 import re
 import sys
@@ -17,18 +16,35 @@ limit = int(limit_text[1]) * int(limit_text[2]) if limit_text else 0
 print("local memory limit of the launch path:", limit, "bytes per thread" if limit_text else "(none: NVRM_COMPUTE_MAX_LMEM is not defined)")
 # the default of CUDA_CUBIN_SMS in lib/libcublas/Makefile and lib/libcublas/lt/Makefile
 targets = (75, 86, 120, 121)
+IMAGE = re.compile(rb"CUDA-NATIVE-CUBIN 2\narch=sm_(\d+)\n")
+ENTRY = re.compile(rb"entry (\S+) \d+ \d+ \d+ (\d+)\n")
+
+
+def images_of(data):
+    """The cubin images of a library by architecture: {sm: [(kernel name, local bytes), ...]}, each image read up to the next one."""
+    starts = [(int(m[1]), m.start()) for m in IMAGE.finditer(data)] + [(0, len(data))]
+    images = {}
+    for (sm, begin), (_, end) in zip(starts, starts[1:]):
+        images.setdefault(sm, []).extend((m[1], int(m[2])) for m in ENTRY.finditer(data[begin:end]))
+    return images
+
+
 for library in ("libcublas.so.13", "libcublasLt.so.13"):
     data = (payload / library).read_bytes()
-    names = Counter()
+    images = images_of(data)
     for sm in targets:
         assert f".target sm_{sm}".encode() in data
-    for name, local in re.findall(rb"entry (\S+) \d+ \d+ \d+ (\d+)\n", data):
-        names[name] += 1
-        print(library, name.decode(), "local bytes", int(local))
-        if int(local) > limit:
-            failed.append((name, local, "more local memory than the launch path gives (%d)" % limit))
-    assert names
-    assert all(n == len(targets) for n in names.values())
+        assert sm in images, f"{library} has no cubin image for sm_{sm}: it holds {sorted(images)}"
+    assert sorted(images) == sorted(targets), f"{library} holds images for {sorted(images)}, not exactly {sorted(targets)}"
+    # every architecture carries the same kernels, and each kernel once for each
+    expected = sorted(name for name, _ in images[targets[0]])
+    assert expected, f"{library} has no kernel"
+    for sm in targets:
+        assert sorted(name for name, _ in images[sm]) == expected, f"{library}: the kernels of sm_{sm} are not those of sm_{targets[0]}"
+        for name, local in images[sm]:
+            print(library, f"sm_{sm}", name.decode(), "local bytes", local)
+            if local > limit:
+                failed.append((sm, name, local, "more local memory than the launch path gives (%d)" % limit))
     # A parameter address selected with a global address cannot safely be
     # loaded by an unconditional ld.global in the scalar PTX path.
     for body in re.findall(rb"\.entry \w*trsm_kernel[^\0]*?\n}", data):

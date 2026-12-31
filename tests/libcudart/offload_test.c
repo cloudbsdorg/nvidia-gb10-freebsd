@@ -1308,7 +1308,7 @@ compiled_ptx_generation(void)
 	CHECK_EQ(launch_named("from_ptx"), cudaErrorNoKernelImageForDevice);
 	CHECK(reason_has("no image for the device (sm_120)"));
 	CHECK(reason_has("[ptx sm_130]"));
-	CHECK(reason_has("PTX is for a newer capability"));
+	CHECK(reason_has("ptx sm_130 is for a newer capability"));
 	CHECK(reason_has("never an image of another generation"));
 	m[0] = (struct member){ CNFATBIN_KIND_PTX, 75, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
 	n = container_of(m, 1);
@@ -1319,6 +1319,83 @@ compiled_ptx_generation(void)
 	n = container_of(m, 1);
 	CHECK(n > 0);
 	CHECK_EQ(launch_named("from_ptx"), cudaErrorNoKernelImageForDevice);
+}
+
+static int
+reason_ends_with(const char *tail)
+{
+	const char *reason = cudaNativeLastFailureReason();
+	size_t n = reason != NULL ? strlen(reason) : 0, t = strlen(tail);
+
+	return (n >= t && strcmp(reason + n - t, tail) == 0);
+}
+
+/* The container of the members, with the architecture of the first PTX member (sm_75) made unreadable (sm_7x): the image holds a PTX
+ * whose target cannot be parsed. */
+static int
+container_with_unreadable_target(const struct member *members, size_t count)
+{
+	size_t n = container_of(members, count), at;
+
+	for (at = 0; at + 5 <= n && memcmp(image + at, "sm_75", 5) != 0; at++)
+		;
+	if (n == 0 || at + 5 > n)
+		return (0);
+	image[at + 4] = 'x';
+	return (1);
+}
+
+/* The PTX members of a fat binary are all kept and the rule picks among them; one whose target cannot be read is left out, never taken
+ * for the PTX of every capability; and the refusal says why a PTX is none (a suffixed target is for exactly its capability), with its
+ * advice last even when the list of members is long (#3071 review). */
+static void
+compiled_ptx_members(void)
+{
+	static const char advice[] = "(or your arch, or PTX of an older capability)";
+	static const uint8_t stub[] = CNFATBIN_CUBIN_MAGIC "x";
+	struct member m[CUDART_MAX_CUBINS + 3];
+	unsigned i;
+
+	/* a newer PTX first and an older one after it, and the other way round: both launch */
+	m[0] = (struct member){ CNFATBIN_KIND_PTX, 130, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	m[1] = (struct member){ CNFATBIN_KIND_PTX, 75, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	CHECK(container_of(m, 2) > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaSuccess);
+	m[0].sm = 75;
+	m[1].sm = 130;
+	CHECK(container_of(m, 2) > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaSuccess);
+	/* the highest of those the device can take is the one that serves: 120 over 75, in either order */
+	m[0].sm = 75;
+	m[1].sm = 120;
+	CHECK(container_of(m, 2) > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaSuccess);
+	/* a PTX whose target cannot be read: alone it is refused, and beside an older one the older serves */
+	m[0] = (struct member){ CNFATBIN_KIND_PTX, 75, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	CHECK(container_with_unreadable_target(m, 1));
+	CHECK_EQ(launch_named("from_ptx"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("holds ["));
+	m[1] = (struct member){ CNFATBIN_KIND_PTX, 70, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	CHECK(container_with_unreadable_target(m, 2));
+	CHECK_EQ(launch_named("from_ptx"), cudaSuccess);
+	/* a suffixed target on another card: exact capability only, and not "newer" */
+	m[0] = (struct member){ CNFATBIN_KIND_PTX, 75, 'a', (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	CHECK(container_of(m, 1) > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("ptx sm_75a is for exactly that capability"));
+	CHECK(!reason_has("newer capability"));
+	CHECK(reason_ends_with(advice));
+	/* a long list of members: cut with "...", the advice stays, and the notes of both PTX are there */
+	for (i = 0; i < CUDART_MAX_CUBINS - 1; i++)
+		m[i] = (struct member){ CNFATBIN_KIND_CUBIN, 30 + i, 0, stub, sizeof(stub) - 1 };
+	m[i] = (struct member){ CNFATBIN_KIND_PTX, 75, 'a', (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	m[i + 1] = (struct member){ CNFATBIN_KIND_PTX, 130, 0, (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	CHECK(container_of(m, i + 2) > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("..."));
+	CHECK(reason_ends_with(advice));
+	CHECK(reason_has("exactly that capability"));
+	CHECK(reason_has("is for a newer capability"));
 }
 
 /* A cubin of the device that is damaged (its digest fails) is checked at the
@@ -1449,6 +1526,7 @@ compiled_mode(void)
 	compiled_other_chip();
 	compiled_no_image();
 	compiled_ptx_generation();
+	compiled_ptx_members();
 	compiled_damaged();
 	compiled_many();
 	return (t_done("compiled"));

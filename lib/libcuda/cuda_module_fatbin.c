@@ -48,13 +48,11 @@ load_cubin(CUmodule *module, const struct cnfatbin_container *container,
 	return (cuModuleLoadData(module, image));
 }
 
-/* The refusal when no member fits the device, with the members named: the card gets the cubin of its own capability, or PTX of its
- * capability or of an older one, and never an image made for another generation.  Time O(members).  Space O(1). */
 static CUresult
-no_image(const struct cnfatbin_container *container, unsigned device_sm)
+no_image(const struct cnfatbin_container *container, unsigned device_sm, const struct cnfatbin_candidate *list, size_t count)
 {
-	char holds[160] = "";
-	size_t used = 0;
+	char holds[CUDA_REASON_MAX] = "", notes[160], head[96], tail[CUDA_REASON_MAX];
+	size_t used = 0, n_notes;
 
 	for (size_t i = 0; i < container->entries_count && used < sizeof(holds); i++) {
 		const struct cnfatbin_member *m = &container->members[i];
@@ -68,11 +66,13 @@ no_image(const struct cnfatbin_container *container, unsigned device_sm)
 			break;
 		used += (size_t)n;
 	}
-	char text[256]; /* the size of the reason the library keeps */
+	char text[CUDA_REASON_MAX];
 
-	snprintf(text, sizeof(text), "the fat binary has no image for the device (sm_%u): it holds [%s]; a device loads the "
-	    "cubin of its own capability or PTX of its capability or of an older one, and never an image of another generation",
-	    device_sm, used != 0 ? holds : "no image");
+	n_notes = cnfatbin_ptx_notes(list, count, device_sm, notes, sizeof(notes));
+	snprintf(head, sizeof(head), "the fat binary has no image for the device (sm_%u): it holds [", device_sm);
+	snprintf(tail, sizeof(tail), "]%s%s; a device loads the cubin of its own capability or PTX of its capability or of an older "
+	    "one, and never an image of another generation", n_notes != 0 ? "; " : "", notes);
+	cnfatbin_fit_reason(text, sizeof(text), head, used != 0 ? holds : "no image", tail);
 	return (cuda_module_refuse(CUDA_ERROR_NO_BINARY_FOR_GPU, text));
 }
 
@@ -110,7 +110,7 @@ select_image(CUmodule *module, const struct cnfatbin_container *container,
 	}
 	chosen = cnfatbin_select(list, count, device_sm);
 	if (chosen == CNFATBIN_NO_CANDIDATE)
-		result = no_image(container, device_sm);
+		result = no_image(container, device_sm, list, count);
 	else {
 		const struct cnfatbin_member *m = &container->members[member[chosen]];
 

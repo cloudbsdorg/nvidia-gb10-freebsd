@@ -51,14 +51,17 @@ struct cudart_cubin {
 struct cudart_fatbin {
 	void *handle;
 	unsigned members;
-	/* The PTX member of the container, copied at the registration and
-	 * ended with a NUL: it is the module image the driver loads. */
-	char *ptx;
-	size_t ptx_length;
-	/* The capability the PTX is for (75 for sm_75) and its suffix; zero
-	 * when the container does not say. */
-	unsigned ptx_sm;
-	char ptx_suffix;
+	/* The PTX members of the container, copied at the registration and
+	 * each ended with a NUL: the module image the driver loads is one of
+	 * them.  Each says the capability it is for (75 for sm_75) and its
+	 * suffix; zero when the container does not say. */
+	struct cudart_ptx {
+		char *data;
+		size_t length;
+		unsigned sm;
+		char suffix;
+	} ptx[CUDART_MAX_PTX];
+	unsigned ptx_count;
 	/* The cubin members, and the line that names every member. */
 	struct cudart_cubin cubins[CUDART_MAX_CUBINS];
 	unsigned cubin_count;

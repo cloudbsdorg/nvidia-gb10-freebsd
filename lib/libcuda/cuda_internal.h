@@ -331,6 +331,8 @@ void cuda_registry_free_allocation(cuda_allocation *entry);
 
 /* The reason of the last failure of the calling thread.  A failure that
  * names no reason leaves the reason of the thread as it was. */
+/* The most bytes of the reason of a failure that the library keeps for cudaNativeFailureReason(). */
+#define CUDA_REASON_MAX 512
 void cuda_reason_set(const char *text);
 void cuda_reason_clear(void);
 

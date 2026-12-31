@@ -148,6 +148,31 @@ skip(struct cudart_container_info *info, uint64_t index, const char *what,
 			info->skip_reason[at] = '?';
 }
 
+/* Keep one PTX member: its capability is read from its target, and a target that cannot be read (or one more member than the runtime
+ * holds) leaves it out, so that it is never taken for a PTX of every capability.  The first kept is also in the fields of the first. */
+static int
+ptx_member_add(struct cudart_container_info *info, const struct cnfatbin_member *member)
+{
+	struct cudart_ptx_ref *ref;
+	unsigned sm = 0;
+	char suffix = 0;
+
+	if (cncubin_parse_arch(member->arch, &sm, &suffix) != 0 || info->ptx_count >= CUDART_MAX_PTX)
+		return (-1);
+	ref = &info->ptx[info->ptx_count++];
+	ref->offset = (size_t)member->image_offset;
+	ref->length = (size_t)member->image_size;
+	ref->sm = sm;
+	ref->suffix = suffix;
+	if (info->ptx_count == 1) {
+		info->ptx_offset = ref->offset;
+		info->ptx_length = ref->length;
+		info->ptx_sm = sm;
+		info->ptx_suffix = suffix;
+	}
+	return (0);
+}
+
 /*
  * The OffloadBinary container (LLVM's layout, version 2) that clang's CUDA
  * driver builds with this SDK's fatbinary: the reader of the SDK checks the
@@ -226,14 +251,8 @@ cudart_offload_scan(const void *data, size_t size,
 			    (unsigned)i);
 			return (-1);
 		}
-		info->ptx_offset = (size_t)member->image_offset;
-		info->ptx_length = (size_t)member->image_size;
-		if (cncubin_parse_arch(member->arch, &info->ptx_sm,
-		    &info->ptx_suffix) != 0) {
-			info->ptx_sm = 0;
-			info->ptx_suffix = 0;
-		}
-		break;
+		if (ptx_member_add(info, member) != 0)
+			skip(info, i, "is PTX the runtime cannot use:", member->arch, 0);
 	}
 	cnfatbin_close(&container);
 	return (0);
@@ -357,6 +376,36 @@ legacy_magic(const void *data)
  * is in: the members, and where the PTX image is.  The reason of a refusal
  * is written to reason.  Time: O(members).  Space: O(1).
  */
+static int
+read_offload(const void *data, size_t bound, struct cudart_container_info *out, char *reason, size_t reason_size)
+{
+	uint64_t claimed = 0;
+	/* The container names its own length, but a length is not a bound: the bytes the pointer names end where the object that holds
+	 * it ends. */
+	enum cnfatbin_error peek = cnfatbin_peek_size(data, bound, &claimed);
+
+	if (peek != CNFATBIN_OK) {
+		snprintf(reason, reason_size, "the OffloadBinary container is refused: %s", cnfatbin_strerror(peek));
+		return (-1);
+	}
+	if (claimed > bound) {
+		snprintf(reason, reason_size, "the OffloadBinary container claims more bytes than its object holds");
+		return (-1);
+	}
+	if (cudart_offload_scan(data, (size_t)claimed, out) != 0) {
+		snprintf(reason, reason_size, "%s", out->error);
+		return (-1);
+	}
+	if (collect_cubins(data, (size_t)claimed, out) != 0) {
+		snprintf(reason, reason_size, "the fat binary holds more than %d cuda-native cubins", CUDART_MAX_CUBINS);
+		return (-1);
+	}
+	if (out->ptx_count == 0 && out->cubin_count == 0)
+		fprintf(stderr, "libcudart: no PTX member for nvptx64-nvidia-cuda: %s; the fat binary needs PTX for that triple, within "
+		    "the size the runtime takes\n", out->skipped > 0 ? out->skip_reason : "the container holds none");
+	return (0);
+}
+
 int
 cudart_container_read(const void *data, struct cudart_container_info *out,
     char *reason, size_t reason_size)
@@ -374,65 +423,25 @@ cudart_container_read(const void *data, struct cudart_container_info *out,
 		    "cnfatbin_register_mapping()");
 		return (-1);
 	}
-	if (bound >= CNFATBIN_HEADER_SIZE &&
-	    cnfatbin_has_magic(data, bound)) {
-		struct cudart_container_info info;
-		uint64_t claimed = 0;
-
-		/* The container names its own length, but a length is not a
-		 * bound: the bytes the pointer names end where the object
-		 * that holds it ends. */
-		enum cnfatbin_error peek = cnfatbin_peek_size(data, bound,
-		    &claimed);
-
-		if (peek != CNFATBIN_OK) {
-			snprintf(reason, reason_size, "the OffloadBinary "
-			    "container is refused: %s", cnfatbin_strerror(peek));
-			return (-1);
-		}
-		if (claimed > bound) {
-			snprintf(reason, reason_size, "the OffloadBinary "
-			    "container claims more bytes than its object holds");
-			return (-1);
-		}
-		if (cudart_offload_scan(data, (size_t)claimed, &info) != 0) {
-			snprintf(reason, reason_size, "%s", info.error);
-			return (-1);
-		}
-		if (collect_cubins(data, (size_t)claimed, &info) != 0) {
-			snprintf(reason, reason_size, "the fat binary holds "
-			    "more than %d cuda-native cubins", CUDART_MAX_CUBINS);
-			return (-1);
-		}
-		if (info.ptx_length == 0 && info.cubin_count == 0)
-			fprintf(stderr, "libcudart: no PTX member for "
-			    "nvptx64-nvidia-cuda: %s; the fat binary needs "
-			    "PTX for that triple, within the size the "
-			    "runtime takes\n", info.skipped > 0 ?
-			    info.skip_reason : "the container holds none");
-		members = info.members;
-		ptx_offset = info.ptx_offset;
-		ptx_length = info.ptx_length;
-		out->cubin_count = info.cubin_count;
-		out->ptx_sm = info.ptx_sm;
-		out->ptx_suffix = info.ptx_suffix;
-		memcpy(out->cubins, info.cubins, sizeof(out->cubins));
-		memcpy(out->summary, info.summary, sizeof(out->summary));
-	} else if (bound < sizeof(CUDART_FATBIN_MAGIC) - 1 ||
-	    !legacy_magic(data)) {
+	if (bound >= CNFATBIN_HEADER_SIZE && cnfatbin_has_magic(data, bound))
+		return (read_offload(data, bound, out, reason, reason_size));
+	if (bound < sizeof(CUDART_FATBIN_MAGIC) - 1 || !legacy_magic(data)) {
 		snprintf(reason, reason_size, "%s", "the fat binary data is not "
 		    "a container of this SDK; rebuild it with fatbinary");
 		return (-1);
-	} else if (container_parse(data, bound, &members, &ptx_offset,
-	    &ptx_length) != 0 || ptx_offset > bound ||
+	}
+	if (container_parse(data, bound, &members, &ptx_offset, &ptx_length) != 0 || ptx_offset > bound ||
 	    ptx_length > bound - ptx_offset) {
-		snprintf(reason, reason_size, "%s",
-		    "the fat binary header does not end where it must");
+		snprintf(reason, reason_size, "%s", "the fat binary header does not end where it must");
 		return (-1);
 	}
-
 	out->members = members;
 	out->ptx_offset = ptx_offset;
 	out->ptx_length = ptx_length;
+	/* The old container does not say what its PTX is for: capability 0 (the driver decides). */
+	if (ptx_length > 0) {
+		out->ptx_count = 1;
+		out->ptx[0] = (struct cudart_ptx_ref){ ptx_offset, ptx_length, 0, 0 };
+	}
 	return (0);
 }

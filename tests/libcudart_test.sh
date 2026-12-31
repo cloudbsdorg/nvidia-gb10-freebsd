@@ -584,9 +584,9 @@ python3 -I - "$MO/cudart_register.c" <<'PY'
 import sys
 path = sys.argv[1]
 text = open(path).read()
-old = "(const char *)wrapper->data + info.ptx_offset,"
+old = "(const char *)data + ref->offset,"
 assert old in text, "the registration does not copy from the PTX offset"
-open(path, "w").write(text.replace(old, "(const char *)wrapper->data,", 1))
+open(path, "w").write(text.replace(old, "(const char *)data,", 1))
 PY
 # shellcheck disable=SC2086
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \
