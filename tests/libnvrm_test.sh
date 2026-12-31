@@ -1623,6 +1623,26 @@ if [ $rc -eq 101 ] && grep -q '^FAIL enumerate: no GPU' "$W/probe-nogpu.out"; th
 }
 part memory_probe
 
+va_probe() {
+# the VA reservations of a CUDA context and a module load, and variants of them: built against the library under test and run on the fake
+# software GPU, which refuses a fixed reservation as the RM does (an address that is not a multiple of 128 KiB, a range not free)
+cc -I"$L/include" -std=gnu11 -Wall -Wextra -Werror -o "$W/va_probe" "$T/va_probe.c" -L"$O/lib" -lnvrm -lthr >"$W/cc-va-probe.log" 2>&1
+rc=$?
+expect_rc "va_probe builds against libnvrm (-Werror)" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-va-probe.log"
+NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/va_probe" >"$W/va-probe.out" 2>&1
+rc=$?
+expect_rc "va_probe: the reservations of a context and a module load pass on two fake GPUs" $rc 0
+_pass=$(grep -c "^PASS gpu " "$W/va-probe.out"); _fail=$(grep -c "^FAIL " "$W/va-probe.out")
+[ "$_pass" -eq 36 ] && [ "$_fail" -eq 0 ]; rc=$?
+expect_rc "va_probe: all 18 steps of the nine sets are PASS on both fake GPUs (${_pass} PASS, ${_fail} FAIL)" $rc 0
+[ $rc -eq 0 ] || sed -n 1,40p "$W/va-probe.out"
+NVRM_BACKEND=fake NVRM_FAKE_FAIL=nogpu "$W/va_probe" >"$W/va-probe-nogpu.out" 2>&1
+rc=$?
+if [ $rc -eq 101 ] && grep -q '^FAIL enumerate: no GPU' "$W/va-probe-nogpu.out"; then ok "va_probe plant: no GPU is a FAIL (rc 101), never a pass"; else bad "va_probe plant: no GPU gave rc=$rc"; fi
+}
+part va_probe
+
 channel_probe_basic() {
 # the channel probe of the boot kit, built against the library under test and
 # run on the fake software GPU (on the test boot it runs on the driver).  The
