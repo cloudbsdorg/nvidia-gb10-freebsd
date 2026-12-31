@@ -23,7 +23,13 @@ CUDA_NATIVE_SDK?=
 .if !empty(CUDA_NATIVE_SDK)
 CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
 CB_MODE=	plain
-.if ${CB_SCALAR_PTX:Uno} == "yes"
+# The recipe of the stage is the scalar PTX.  CB_SCALAR_PTX=no builds the kernels as clang wrote them: kernels such as reduce_kernel make
+# the native compiler panic then, so that build is only for work on the compiler, and it says so.
+CB_SCALAR_PTX?=	yes
+.if ${CB_SCALAR_PTX} == "no"
+.info CB_SCALAR_PTX=no: this build is NOT the recipe of the stage (the kernels are not lowered to the scalar PTX)
+.endif
+.if ${CB_SCALAR_PTX} == "yes"
 CB_LOWER=	${.CURDIR}/../device/scalar_ptx.py
 CUDA_CXX:=	python3 ${CB_LOWER} ${CUDA_CXX}
 CB_MODE=	scalar

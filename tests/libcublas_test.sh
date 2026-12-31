@@ -242,6 +242,13 @@ expect_rc "the conversion test builds" "$?" 0
 "$W/bin/convert_test" >"$W/convert.out" 2>&1
 expect_rc "the half and bfloat16 conversions equal the compiler's, every pattern and every tie" "$?" 0
 tail -1 "$W/convert.out"
+# The scalars of the narrow cell (the code of the device kernels) on the host: four inputs, by value and by pointer, alpha and beta of zero.
+cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$SDKINC" -o "$W/bin/lt_scalars_test" "$T/lt_scalars_test.c" -lm \
+    >"$W/build-lt-scalars.log" 2>&1
+expect_rc "the narrow scalars test builds" "$?" 0
+"$W/bin/lt_scalars_test" >"$W/lt-scalars.out" 2>&1
+expect_rc "alpha and beta of the narrow cell, by value and by pointer, with a zero alpha or beta" "$?" 0
+tail -1 "$W/lt-scalars.out"
 cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$SDKINC" \
     -o "$W/bin/plan_test" "$T/plan_test.c" >"$W/build-plan.log" 2>&1
 expect_rc "the batch plan test builds" "$?" 0
@@ -464,7 +471,8 @@ FXEOF
 	CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
 	export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 	mkdir -p "$O/dev"
-	(cd "$L" && MAKEOBJDIR="$O/dev" LT_OBJ="$O/lt" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" make -j "$JOBS") \
+	# the plain mode is asked for by name: the default of the Makefile is the scalar mode
+	(cd "$L" && MAKEOBJDIR="$O/dev" LT_OBJ="$O/lt" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" CB_SCALAR_PTX=no make -j "$JOBS") \
 	    >"$W/build-dev.log" 2>&1
 	rc=$?
 	expect_rc "libcublas builds with the device backend" "$rc" 0

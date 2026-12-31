@@ -16,6 +16,16 @@ static __global__ void
 narrow_matmul(struct cblt_narrow_job job)
 {
 	job.input = Kind;
+	/*
+	 * POINTER_MODE_DEVICE: read the scalars here, once, and drop the pointers.  Read in the cell they became
+	 * "*(p != NULL ? p : &job.alpha)": a load through an address that is chosen between a pointer of the
+	 * launch and a field of the parameter, which the native compiler refuses (the address has no one space).
+	 */
+	if (job.alpha_ptr != NULL)
+		job.alpha = *job.alpha_ptr;
+	if (job.beta_ptr != NULL)
+		job.beta = *job.beta_ptr;
+	job.alpha_ptr = job.beta_ptr = NULL;
 	const size_t first = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
 	const size_t stride = (size_t)gridDim.x * blockDim.x;
 	for (size_t col = blockIdx.y; col < job.n; col += gridDim.y)
