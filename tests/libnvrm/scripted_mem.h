@@ -17,6 +17,8 @@
 #ifndef _SCRIPTED_MEM_H_
 #define _SCRIPTED_MEM_H_
 
+#include <ctrl/ctrl0080/ctrl0080dma.h>
+
 #include "scripted_mem/scripted_mem_sess.h"
 
 #include "scripted_mem/scripted_mem_m.h"

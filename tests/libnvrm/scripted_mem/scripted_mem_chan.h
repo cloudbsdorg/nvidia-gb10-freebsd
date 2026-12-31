@@ -264,6 +264,22 @@ m_control(int fd, NVOS54_PARAMETERS *p)
 			a->classList[i] = M.classes[i];
 		return (1);
 	}
+	case NV0080_CTRL_CMD_DMA_ADV_SCHED_GET_VA_CAPS: {
+		NV0080_CTRL_DMA_ADV_SCHED_GET_VA_CAPS_PARAMS *a =
+		    NvP64_VALUE(p->params);
+
+		if (p->paramsSize != sizeof(*a) ||
+		    p->hObject != S[sess_index(fd)].device)
+			bad("the VA caps are not asked of the device");
+		M.nva_caps++;
+		if (M.va_caps_fail) {
+			p->status = NV_ERR_GENERIC;
+			return (1);
+		}
+		a->bigPageSize = M.va_big != 0 ? M.va_big : 64 * 1024;
+		a->compressionPageSize = M.va_comp != 0 ? M.va_comp : 128 * 1024;
+		return (1);
+	}
 	case NV2080_CTRL_CMD_MC_GET_ARCH_INFO: {
 		NV2080_CTRL_MC_GET_ARCH_INFO_PARAMS *a = NvP64_VALUE(p->params);
 

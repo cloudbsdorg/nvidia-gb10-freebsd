@@ -82,6 +82,7 @@ static void test_extended_mem(void);
 
 #define RM_MEM_TESTS(X, N)						\
 	X("open", test_open) \
+	X("open-fail", test_va_granule) \
 	X("open-fail", test_open_failures) \
 	X("reserve", test_reserve) \
 	X("reserve", test_reserve_placed) \

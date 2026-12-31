@@ -58,6 +58,9 @@ static struct {
 	uint64_t	surf_size;
 	uint64_t	page_size;	/* the page size query answers, or NOVERRIDE */
 	int		no_page_query;	/* the RM has no page size query */
+	NvU32		va_big, va_comp;	/* the big page size and the compression page size it reports (0: 64 KiB, 128 KiB) */
+	int		va_caps_fail;	/* the VA caps control fails */
+	int		nva_caps;	/* the VA caps were asked */
 	int		npagesize;	/* the page size query was asked */
 	int		fail_map_open;	/* opening /dev/nvidiaN fails */
 	int		map_dev_null;	/* /dev/nvidiaN is a node that cannot be mapped */

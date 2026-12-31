@@ -126,6 +126,7 @@ struct nvrm_client {
 	nvrm_bclient	*bc;
 	nvrm_va		*va;
 	uint64_t	va_base, va_end;
+	uint64_t	va_granule;	/* nvrm_vainfo.granule, never 0 */
 	nvrm_va		*low;		/* the low window (NULL: none) */
 	uint64_t	low_base, low_end;
 	uint32_t	va_class[NVRM_VA_CLASSES];	/* host, compute, copy */

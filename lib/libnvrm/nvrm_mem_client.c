@@ -26,16 +26,22 @@ class_of(const nvrm_u64 *f)
 /* The bytes of the low window: what NVRM_VA_WINDOW_* name, in whole
  * NVRM_VA_WINDOW_ALIGN. */
 static uint64_t
-low_window_bytes(void)
+window_part(uint64_t count, uint64_t each, uint64_t granule)
 {
-	uint64_t bytes = (uint64_t)NVRM_VA_WINDOW_CHANNELS *
-	    NVRM_CHAN_BYTES(NVRM_CHAN_ENTRIES_DEFAULT) +
-	    (uint64_t)NVRM_VA_WINDOW_COMPUTE_QUEUES * NVRM_VA_WINDOW_AREA_BYTES +
-	    (uint64_t)NVRM_VA_WINDOW_SEM_POOLS * NVRM_SEM_SLOTS_MAX *
-	    NVRM_SEM_SLOT_BYTES;
+	return (count * ((each + granule - 1) & ~(granule - 1)));
+}
 
-	return ((bytes + NVRM_VA_WINDOW_ALIGN - 1) &
-	    ~((uint64_t)NVRM_VA_WINDOW_ALIGN - 1));
+/* Every reservation of the window takes whole granules (see window_span in
+ * nvrm_mem_va.c), so each part is counted in granules. */
+static uint64_t
+low_window_bytes(uint64_t granule)
+{
+	return (window_part(NVRM_VA_WINDOW_CHANNELS,
+	    NVRM_CHAN_BYTES(NVRM_CHAN_ENTRIES_DEFAULT), granule) +
+	    window_part(NVRM_VA_WINDOW_COMPUTE_QUEUES, NVRM_VA_WINDOW_AREA_BYTES,
+	    granule) +
+	    window_part(NVRM_VA_WINDOW_SEM_POOLS,
+	    (uint64_t)NVRM_SEM_SLOTS_MAX * NVRM_SEM_SLOT_BYTES, granule));
 }
 
 /*
@@ -49,7 +55,7 @@ low_window_open(nvrm_client *cl)
 {
 	uint64_t top = cl->va_end < NVRM_VA_NARROW_END ? cl->va_end :
 	    NVRM_VA_NARROW_END;
-	uint64_t bytes = low_window_bytes();
+	uint64_t bytes = low_window_bytes(cl->va_granule);
 
 	if (top < cl->va_base + 2 * bytes)
 		return (NVRM_OK);
@@ -309,7 +315,7 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	const nvrm_device_info *info;
 	const nvrm_mem_ops *mops;
 	nvrm_open_cfg cfg;
-	nvrm_vainfo vi;
+	nvrm_vainfo vi = { 0 };
 	nvrm_client *cl;
 	int rc;
 
@@ -359,6 +365,7 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	}
 	cl->va_base = vi.base;
 	cl->va_end = vi.end;
+	cl->va_granule = vi.granule;	/* a power of two: the backend says it */
 	cl->va_class[NVRM_VA_CLASS_HOST] = class_of(&info->cls_gpfifo);
 	cl->va_class[NVRM_VA_CLASS_COMPUTE] = class_of(&info->cls_compute);
 	cl->va_class[NVRM_VA_CLASS_COPY] = class_of(&info->cls_copy);

@@ -171,10 +171,11 @@ static const fake_profile profiles[] = {
 		 * host results boot-bisect: blocks of 64 KiB, 128 KiB and 2 MiB
 		 * are taken, the 4 KiB aligned ring after a 40 KiB area is refused
 		 * with RM status 0x1a).  The card does not say the big page size
-		 * and the compression page size apart: both are given the granule
-		 * (the larger of the two is what the RM uses). */
+		 * and the compression page size apart: the big page size is
+		 * taken as the granule, the larger of the two being what the RM
+		 * uses for the alignment). */
 		.va_big_page = 64 * 1024,
-		.va_comp_page = 64 * 1024,
+		.va_granule = 64 * 1024,
 		.val = {
 			PCI(0, 1, 0, 0x10de, 0x2520, 0x1028, 0x0a5d, 0xa1),
 			[NVRM_P_ARCHITECTURE] = 0x170,

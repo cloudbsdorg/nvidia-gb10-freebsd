@@ -82,7 +82,7 @@
 
 #define NO_REASON	0
 #define FAKE_VA_BIG_PAGE	(64ULL * 1024)
-#define FAKE_VA_COMP_PAGE	(128ULL * 1024)
+#define FAKE_VA_GRANULE	(128ULL * 1024)
 
 typedef struct fake_profile {
 	const char	*name;
@@ -111,10 +111,11 @@ typedef struct fake_profile {
 	unsigned	va_bits;
 	/* The host's cache line size. */
 	uint64_t	atom_size;
-	/* The big page size and the compression page size of the VA space, in
-	 * bytes, when a card said them (0: the simulated 64 KiB and 128 KiB):
-	 * what the RM asks of a fixed reservation is the larger of the two. */
-	uint64_t	va_big_page, va_comp_page;
+	/* The big page size of the VA space and the alignment of a fixed
+	 * reservation (the larger of the big page size and the compression
+	 * page size), in bytes, when a card said them (0: the simulated 64 KiB
+	 * and 128 KiB). */
+	uint64_t	va_big_page, va_granule;
 	int		atom_fail;
 } fake_profile;
 

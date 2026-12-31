@@ -507,6 +507,7 @@ test_rm_fixed_rules(void)
 	/* the injection takes a power of two of at least 4 KiB (or 0) and nothing else */
 	CHECK_EQ(nvrm_fake_inject_va_granule(3), -1);
 	CHECK_EQ(nvrm_fake_inject_va_granule(2048), -1);
+	CHECK_EQ(nvrm_fake_inject_va_granule(6144), -1);
 	/* the size unit is the big page size (64 KiB), not the granule: a 64 KiB
 	 * block of a part whose granule is 4 KiB leaves the next 64 KiB free */
 	v.fixed = base + 32 * 128 * 1024;

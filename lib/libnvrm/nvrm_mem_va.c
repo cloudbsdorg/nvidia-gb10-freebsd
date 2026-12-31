@@ -45,11 +45,30 @@ in_window(const nvrm_client *cl, uint64_t addr)
 	return (cl->low != NULL && addr >= cl->low_base && addr < cl->low_end);
 }
 
-/* An address goes back to the allocator it came from. */
+/*
+ * What a reservation of the low window takes of the window: whole granules
+ * of the RM (nvrm_vainfo.granule).  The RM answers a fixed reservation only when
+ * its address is a multiple of its own alignment (the larger of the big page
+ * size and the compression page size) and its size, raised to a multiple of
+ * the big page size, lies in free space (gvaspaceApplyDefaultAlignment,
+ * eheapAlloc), so a block that is not aligned or that shares its last page
+ * with the next one is refused with NV_ERR_INSUFFICIENT_RESOURCES (0x1a).
+ */
+static uint64_t
+window_span(const nvrm_client *cl, uint64_t bytes)
+{
+	return ((bytes + cl->va_granule - 1) & ~(cl->va_granule - 1));
+}
+
+/* An address goes back to the allocator it came from, with the bytes it took
+ * from it. */
 static void
 va_give(nvrm_client *cl, uint64_t addr, uint64_t bytes)
 {
-	(void)nvrm_va_free(in_window(cl, addr) ? cl->low : cl->va, addr, bytes);
+	if (in_window(cl, addr))
+		(void)nvrm_va_free(cl->low, addr, window_span(cl, bytes));
+	else
+		(void)nvrm_va_free(cl->va, addr, bytes);
 }
 
 /* Whether [addr, addr + bytes) ends at or below limit (0: no limit). */
@@ -72,7 +91,8 @@ va_choose(nvrm_client *cl, const nvrm_va_params *p, uint64_t align,
 	*window = 0;
 	if (limit != 0 && limit <= NVRM_VA_NARROW_END && p->fixed == 0 &&
 	    cl->low != NULL && cl->low_end <= limit &&
-	    nvrm_va_alloc(cl->low, p->bytes, align, 0, 0, addr) == NVRM_OK) {
+	    nvrm_va_alloc(cl->low, window_span(cl, p->bytes), align > cl->va_granule ?
+	    align : cl->va_granule, 0, 0, addr) == NVRM_OK) {
 		*window = 1;
 		return (NVRM_OK);
 	}
@@ -303,7 +323,7 @@ nvrm_va_release(nvrm_client *cl, uint64_t va)
 		return (NVRM_OK);
 	}
 	rc = nvrm_va_free(in_window(cl, r->va) ? cl->low : cl->va, r->va,
-	    r->bytes);
+	    in_window(cl, r->va) ? window_span(cl, r->bytes) : r->bytes);
 	free(r);
 	unlock_client(cl);
 	if (rc != NVRM_OK)

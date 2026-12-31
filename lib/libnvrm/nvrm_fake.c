@@ -457,11 +457,7 @@ nvrm_fake_gpu_va_big_page(const nvrm_gpu *g)
 uint64_t
 nvrm_fake_gpu_va_granule(const nvrm_gpu *g)
 {
-	uint64_t big = nvrm_fake_gpu_va_big_page(g);
-	uint64_t comp = g->p->va_comp_page != 0 ? g->p->va_comp_page :
-	    FAKE_VA_COMP_PAGE;
-
-	return (big > comp ? big : comp);
+	return (g->p->va_granule != 0 ? g->p->va_granule : FAKE_VA_GRANULE);
 }
 
 uint64_t

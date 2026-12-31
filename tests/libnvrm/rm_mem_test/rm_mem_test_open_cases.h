@@ -188,6 +188,45 @@ test_open(void)
 	down("open");
 }
 
+/*
+ * The alignment and the size unit of a fixed reservation are what the RM
+ * says (the larger of the big page size and the compression page size of
+ * the VA space: NV0080_CTRL_CMD_DMA_ADV_SCHED_GET_VA_CAPS, which the RM
+ * answers in gvaspaceApplyDefaultAlignment's terms); an RM that does not say,
+ * or says a number that is no power of two, gets 2 MiB.
+ */
+static void
+test_va_granule(void)
+{
+	static const struct {
+		NvU32	big, comp;
+		int	fail;
+		uint64_t want;
+	} cases[] = {
+		{ 0, 0, 0, 128 * 1024 },		/* 64 KiB and 128 KiB */
+		{ 64 * 1024, 64 * 1024, 0, 64 * 1024 },
+		{ 128 * 1024, 64 * 1024, 0, 128 * 1024 },
+		{ 64 * 1024, 2 * 1024 * 1024, 0, 2 * 1024 * 1024 },
+		{ 0, 0, 1, 2 * 1024 * 1024 },		/* the control fails */
+		{ 64 * 1024, 100000, 0, 2 * 1024 * 1024 },	/* no power of two */
+		{ 1024, 1024, 0, 2 * 1024 * 1024 },		/* below 4 KiB */
+	};
+	nvrm_client *cl;
+	unsigned i;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		up();
+		M.va_big = cases[i].big;
+		M.va_comp = cases[i].comp;
+		M.va_caps_fail = cases[i].fail;
+		cl = client(0);
+		CHECK_EQ(M.nva_caps, 1);
+		CHECK_EQ(cl->va_granule, cases[i].want);
+		nvrm_client_close(cl);
+		down("va granule");
+	}
+}
+
 static void
 test_open_failures(void)
 {

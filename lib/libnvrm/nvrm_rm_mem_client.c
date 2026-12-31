@@ -20,6 +20,7 @@
 #include <class/cl0080.h>
 #include <class/cl90f1.h>
 #include <ctrl/ctrl0000/ctrl0000gpu.h>
+#include <ctrl/ctrl0080/ctrl0080dma.h>
 
 #include "nvrm_rm_priv.h"
 
@@ -90,6 +91,38 @@ attach_one(nvrm_backend *s, uint32_t id, char *err, size_t errlen)
 	    "NV0000_CTRL_CMD_GPU_ATTACH_IDS", st));
 }
 
+/* The fallback when the RM does not say: the largest page size of the cards. */
+#define VA_GRANULE_FALLBACK	(2ULL * 1024 * 1024)
+
+/*
+ * The alignment of a fixed reservation, as the RM computes it
+ * (gvaspaceApplyDefaultAlignment, gpu_vaspace.c): the larger of the big page
+ * size and the compression page size of the VA space, which
+ * NV0080_CTRL_CMD_DMA_ADV_SCHED_GET_VA_CAPS reports (dma.c, the control of
+ * deviceCtrlCmdDmaAdvSchedGetVaCaps).  A reservation of our own that is given
+ * this alignment and a size that is a multiple of it is one the RM takes at
+ * the address it is given.  Not known (the control failed, or answered a
+ * number that is no power of two): 2 MiB, which holds every page size a
+ * reservation without a page size attribute can raise to.
+ */
+static uint64_t
+va_granule(nvrm_bclient *c)
+{
+	NV0080_CTRL_DMA_ADV_SCHED_GET_VA_CAPS_PARAMS p;
+	uint64_t g;
+
+	memset(&p, 0, sizeof(p));
+	p.hVASpace = c->vaspace;
+	if (nvrm_rm_control(c->s, c->device,
+	    NV0080_CTRL_CMD_DMA_ADV_SCHED_GET_VA_CAPS, &p, sizeof(p)) != NV_OK)
+		return (VA_GRANULE_FALLBACK);
+	g = p.bigPageSize > p.compressionPageSize ? p.bigPageSize :
+	    p.compressionPageSize;
+	if (g < 4096 || (g & (g - 1)) != 0)
+		return (VA_GRANULE_FALLBACK);
+	return (g);
+}
+
 static int
 alloc_device_and_vaspace(nvrm_bclient *c, uint32_t id, nvrm_vainfo *va,
     char *err, size_t errlen)
@@ -136,6 +169,7 @@ alloc_device_and_vaspace(nvrm_bclient *c, uint32_t id, nvrm_vainfo *va,
 	}
 	va->base = vp.vaBase;
 	va->end = vp.vaSize;
+	va->granule = va_granule(c);
 	c->va_base = vp.vaBase;
 	c->va_end = vp.vaSize;
 	return (NVRM_OK);
