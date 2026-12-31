@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <time.h>
 
 #include "device_math.h"
 
@@ -426,6 +428,19 @@ scratch_init(uint32_t *in)
 
 #define SCRATCH_OFFSET (ARRAYS * THREADS * WORD_BYTES)
 
+/* The word that a trap kernel writes before it traps: the proof that the kernel RAN (a launch that was refused writes nothing).
+ * It goes to page-locked host memory that is mapped for the device (cuMemHostAlloc with CU_MEMHOSTALLOC_DEVICEMAP): the processor reads it
+ * directly, whatever has become of the context after the exception.  The host passes the device address of that word in a scratch word
+ * (TRAP_ADDRESS_BYTES); a kernel that finds no address stores nothing there.  A second copy goes to a scratch word of device memory
+ * (TRAP_WORD_BYTES): it is READ BACK and PRINTED, with the result of the copy, and does not decide.  Both are stored volatile and
+ * followed by a membar, so that they are in memory when the thread stops. */
+#define TRAP_WORD_BYTES 32
+#define TRAP_ADDRESS_BYTES 40
+#define TRAP_WORD_VALUE 0x7a5a7a5au
+#define TRAP_WORD_STORE "ld.global.b64 %sx,[%scr+40]; setp.ne.u64 %q,%sx,0; mov.b32 %n,0x7a5a7a5a;" \
+	" @%q st.volatile.global.b32 [%sx],%n; @%q membar.sys; st.volatile.global.b32 [%scr+32],%n; membar.gl;"
+enum { TRAP_WAIT_MILLISECONDS = 2000, NANOSECONDS_PER_MILLISECOND = 1000000 };
+
 static const struct scalar_case cases[] = {
 	{ "scalar_mad", "mad.lo.s32 %d,%a,%b,%c;", ref_mad, 0, CUDA_SUCCESS },
 	{ "scalar_div", "mov.b32 %n,%b; setp.eq.u32 %p,%n,0; @%p mov.b32 %n,3;"
@@ -489,8 +504,8 @@ static const struct scalar_case cases[] = {
 	{ "scalar_vset4", "vset4.u32.u32.eq %d,%a,%b,%c;"
 	    "vset4.s32.s32.ne %e,%a,%b,%c; vset4.u32.u32.ne %f,%a,%b,%c;",
 	    ref_vset4, 0, CUDA_SUCCESS },
-	{ "scalar_trap", "setp.eq.u32 %p,%t,0; @%p trap;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
-	{ "scalar_brkpt", "brkpt;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
+	{ "scalar_trap", TRAP_WORD_STORE " setp.eq.u32 %p,%t,0; @%p trap;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
+	{ "scalar_brkpt", TRAP_WORD_STORE " brkpt;", ref_none, 1, CUDA_ERROR_LAUNCH_FAILED },
 	/* The controls of the two above: the same kernel without the instruction must complete, so a failure of the other two is the
 	 * instruction and not the launch.  The trap control keeps the predicated path of lane 0 and puts a move where the trap is. */
 	{ "scalar_trap_control", "setp.eq.u32 %p,%t,0; @%p mov.b32 %d,0;", ref_none, 0, CUDA_SUCCESS },
@@ -565,68 +580,146 @@ selftest_check(const char *what, uint32_t got, uint32_t want)
 }
 
 /*
- * The verdict on a launch that must trap (trap, brkpt).  The launch itself must succeed: a refused launch (a configuration error,
- * an invalid handle) says nothing about the instruction.  The synchronization must then end with the error the case expects; success
- * means no trap fired, and any other error is not the one expected.  0 when the expected error was given.
+ * The verdict on a launch that must trap (trap, brkpt).  Three things have to be told apart, and only the word that the kernel wrote
+ * before the instruction (TRAP_WORD_VALUE, read back after the launch) says which one it was:
+ *   - the launch was REFUSED before anything ran (the launch returned an error and the word is not there): the instruction was never
+ *     reached, so nothing is known about it;
+ *   - the trap RAN and the error came with the SYNCHRONIZATION: the launch returned success, the word is there, and the synchronizing
+ *     call returned the expected error;
+ *   - the trap RAN and the error came with the LAUNCH: the launch itself returned the expected error, and the word is there.
+ * A pass needs the word and the expected error.  A launch error without the word is a refused launch; success all the way is a kernel
+ * that completed; an error that is not the expected one fails whatever the word says; and an error with a word that cannot be read
+ * back (the context is not usable after the exception, so the copy failed) proves nothing, which is a failure of the row, not a pass.
  *
- * WHERE THE EXPECTED ERROR COMES FROM.  NVIDIA's runtime reference describes cudaErrorLaunchFailure (719) as "An exception occurred
- * on the device while executing a kernel", and says the process must be relaunched to go on using CUDA; the PTX manual describes trap
- * as aborting the execution and raising an interrupt in the host.  Neither text says in so many words that trap ends the launch with
- * CUDA_ERROR_LAUNCH_FAILED, and for brkpt (a breakpoint, which a debugger takes and which without one is not described as an error at
- * all) no document I could read names an error.  CUDA_ERROR_LAUNCH_FAILED is therefore the expectation of OUR library for both
- * instructions: cuda_nvrm_launch.c reports EVERY device exception as that error.  A run of this exercise on a card of ours thus cannot
- * settle which error the instruction gives; it can only show that the trap raised an exception and the control kernel did not.
- * OPEN QUESTION: the error code is settled by the same two kernels run under NVIDIA's own CUDA, which is what trap_reference.cu in this
- * directory is for (nvcc trap_reference.cu -o trap_reference; run it three times, as "trap_reference control", "trap_reference trap" and "trap_reference brkpt",
- * because the context does not survive an exception).  trap and brkpt are separate cases on purpose: they need not end the same way,
- * and when that run is made the expectation of each is set from its output.  The printed line names the error each one gave here;
- * a different error fails the case.
+ * WHEN THE ERROR COMES.  NVIDIA's programming guide says a kernel launch is asynchronous and that errors of kernels in a stream "may not
+ * be propagated back to the user at run-time until the stream is synchronized"; the driver reference for cuLaunchKernel says only that
+ * the call "may also return error codes from previous, asynchronous launches"; the reference for cudaErrorLaunchFailure (719) says "An
+ * exception occurred on the device while executing a kernel" and that it "leaves the process in an inconsistent state" (any further work
+ * returns the same error).  So by the documentation the error of a trap comes LATER, with the synchronization or a later call, and not
+ * with the launch that started the kernel.  Our libcuda waits for the kernel inside the launch (cuda_nvrm_launch.c), so on a card of
+ * ours the error comes EARLY, with the launch: the outcome TRAP_AT_LAUNCH.  The row passes for "the trap works" (the kernel ran and the
+ * exception was reported) and the printed line says that the error came early: it is a difference of timing from the documented
+ * behaviour, a defect of libcuda that has its own line (Review-open) and is not softened here.
+ *
+ * WHERE THE EXPECTED ERROR COMES FROM.  CUDA_ERROR_LAUNCH_FAILED is the expectation of OUR library for both instructions:
+ * cuda_nvrm_launch.c reports EVERY device exception as that error.  A run on a card of ours thus cannot settle which error the
+ * instruction gives under NVIDIA's CUDA; that is what trap_reference.cu in this directory is for (nvcc trap_reference.cu -o
+ * trap_reference; run as "trap_reference control", "trap_reference trap" and "trap_reference brkpt": the context does not survive an
+ * exception), and trap and brkpt are separate cases because they need not end the same way.
  */
-static int
-trap_verdict(CUresult launched, CUresult synced, CUresult expected, const char **why)
+enum trap_outcome {
+	TRAP_AT_SYNC,		/* pass: ran, the error came with the synchronization (the documented timing) */
+	TRAP_AT_LAUNCH,		/* pass: ran, the error came with the launch (early) */
+	TRAP_REFUSED,		/* the launch was refused before anything ran */
+	TRAP_COMPLETED,		/* the kernel completed: no trap fired */
+	TRAP_WRONG_ERROR,	/* an error that is not the expected one */
+	TRAP_NO_PROOF		/* the expected error came and the word of the kernel is not there: nothing shows that it ran */
+};
+
+static enum trap_outcome
+trap_verdict(CUresult launched, CUresult synced, CUresult expected, int word_seen, const char **why)
 {
-	if (launched != CUDA_SUCCESS) {
-		*why = "the launch itself was refused, so no trap ran";
-		return (1);
+	if (launched != CUDA_SUCCESS && launched != expected && word_seen) {
+		*why = "the launch ended with an error other than the expected one";
+		return (TRAP_WRONG_ERROR);
 	}
-	if (synced == CUDA_SUCCESS) {
+	if (launched != CUDA_SUCCESS && !word_seen) {
+		*why = "the launch itself was refused, so no trap ran: the word of the kernel is not there";
+		return (TRAP_REFUSED);
+	}
+	if (launched == CUDA_SUCCESS && synced == CUDA_SUCCESS) {
 		*why = "the kernel completed: no trap fired";
-		return (1);
+		return (TRAP_COMPLETED);
 	}
-	if (synced != expected) {
-		*why = "the synchronization failed with an error other than the expected one (an open question: see trap_verdict)";
-		return (1);
+	if (launched == CUDA_SUCCESS && synced != expected) {
+		*why = "the synchronization failed with an error other than the expected one";
+		return (TRAP_WRONG_ERROR);
 	}
-	*why = "the expected error: the trap fired";
-	return (0);
+	if (!word_seen) {
+		*why = "the expected error came but the word the kernel writes before the trap is not there: nothing shows that the kernel ran";
+		return (TRAP_NO_PROOF);
+	}
+	if (launched == CUDA_SUCCESS) {
+		*why = "the kernel ran and the trap fired: the error came with the synchronization";
+		return (TRAP_AT_SYNC);
+	}
+	*why = "the kernel ran and the trap fired: the error came EARLY, with the launch (the documented place is the synchronization)";
+	return (TRAP_AT_LAUNCH);
 }
 
-/* The controls of the trap verdict: it must be able to fail.  Only a successful launch that ends in a launch failure passes. */
+static int
+trap_failed(enum trap_outcome outcome)
+{
+	return (outcome != TRAP_AT_SYNC && outcome != TRAP_AT_LAUNCH);
+}
+
+/* The controls of the trap verdict: it must be able to fail.  Only the word and the expected error together pass. */
 static int
 selftest_trap_verdicts(void)
 {
 	static const struct {
 		const char *what;
 		CUresult launched, synced, expected;
-		int verdict;
+		int word;
+		enum trap_outcome outcome;
 	} rows[] = {
-		{ "a trap", CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_LAUNCH_FAILED, 0 },
-		{ "an unrelated launch error", CUDA_ERROR_INVALID_VALUE, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 1 },
-		{ "a launch error that looks like the trap's", CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_LAUNCH_FAILED,
-		    CUDA_ERROR_LAUNCH_FAILED, 1 },
-		{ "a kernel that completes", CUDA_SUCCESS, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 1 },
-		{ "an error of another kind at synchronization", CUDA_SUCCESS, CUDA_ERROR_INVALID_VALUE, CUDA_ERROR_LAUNCH_FAILED, 1 },
-		{ "an out-of-memory at synchronization", CUDA_SUCCESS, CUDA_ERROR_OUT_OF_MEMORY, CUDA_ERROR_LAUNCH_FAILED, 1 },
+		{ "a trap, the error with the synchronization", CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_LAUNCH_FAILED, 1, TRAP_AT_SYNC },
+		{ "a trap, the error with the launch", CUDA_ERROR_LAUNCH_FAILED, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 1, TRAP_AT_LAUNCH },
+		{ "a launch refused before anything ran", CUDA_ERROR_INVALID_VALUE, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 0, TRAP_REFUSED },
+		{ "a launch error that looks like the trap's, with no word", CUDA_ERROR_LAUNCH_FAILED, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 0,
+		    TRAP_REFUSED },
+		{ "the error with the synchronization and no word", CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_LAUNCH_FAILED, 0, TRAP_NO_PROOF },
+		{ "a kernel that completes", CUDA_SUCCESS, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 1, TRAP_COMPLETED },
+		{ "an error of another kind at synchronization", CUDA_SUCCESS, CUDA_ERROR_INVALID_VALUE, CUDA_ERROR_LAUNCH_FAILED, 1, TRAP_WRONG_ERROR },
+		{ "an out-of-memory at synchronization", CUDA_SUCCESS, CUDA_ERROR_OUT_OF_MEMORY, CUDA_ERROR_LAUNCH_FAILED, 1, TRAP_WRONG_ERROR },
+		{ "another error with the launch and the word", CUDA_ERROR_INVALID_VALUE, CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, 1, TRAP_WRONG_ERROR },
 		/* The expectation is a field of the case: an instruction that ends another way is judged by its own error. */
-		{ "an error the case does not expect", CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_OUT_OF_MEMORY, 1 },
-		{ "the error another case expects", CUDA_SUCCESS, CUDA_ERROR_OUT_OF_MEMORY, CUDA_ERROR_OUT_OF_MEMORY, 0 },
+		{ "an error the case does not expect", CUDA_SUCCESS, CUDA_ERROR_LAUNCH_FAILED, CUDA_ERROR_OUT_OF_MEMORY, 1, TRAP_WRONG_ERROR },
+		{ "the error another case expects", CUDA_SUCCESS, CUDA_ERROR_OUT_OF_MEMORY, CUDA_ERROR_OUT_OF_MEMORY, 1, TRAP_AT_SYNC },
 	};
 	const char *why;
 	int bad = 0;
 
 	for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); i++)
 		bad += selftest_check(rows[i].what,
-		    (uint32_t)trap_verdict(rows[i].launched, rows[i].synced, rows[i].expected, &why), (uint32_t)rows[i].verdict);
+		    (uint32_t)trap_verdict(rows[i].launched, rows[i].synced, rows[i].expected, rows[i].word, &why), (uint32_t)rows[i].outcome);
+	return (bad);
+}
+
+/* The bounded wait for the word: it returns at once when the word is there, gives up when it never comes, and sees a word that arrives. */
+static int host_word_wait(const volatile uint32_t *word, uint32_t want, unsigned milliseconds);
+
+struct late_word {
+	volatile uint32_t *word;
+	unsigned delay_milliseconds;
+};
+
+static void *
+write_late(void *argument)
+{
+	const struct late_word *late = argument;
+	const struct timespec delay = { 0, (long)late->delay_milliseconds * NANOSECONDS_PER_MILLISECOND };
+
+	nanosleep(&delay, NULL);
+	*late->word = TRAP_WORD_VALUE;
+	return (NULL);
+}
+
+static int
+selftest_host_word_wait(void)
+{
+	volatile uint32_t word = TRAP_WORD_VALUE;
+	struct late_word late = { &word, 20 };
+	pthread_t thread;
+	int bad = 0;
+
+	bad += selftest_check("a word that is there", (uint32_t)host_word_wait(&word, TRAP_WORD_VALUE, 0), 1);
+	word = 0;
+	bad += selftest_check("a word that never comes", (uint32_t)host_word_wait(&word, TRAP_WORD_VALUE, 30), 0);
+	if (pthread_create(&thread, NULL, write_late, &late) != 0)
+		return (bad + 1);
+	bad += selftest_check("a word that comes late", (uint32_t)host_word_wait(&word, TRAP_WORD_VALUE, 1000), 1);
+	pthread_join(thread, NULL);
 	return (bad);
 }
 
@@ -686,25 +779,72 @@ selftest(void)
 	ref_vset4(in, x);
 	bad += selftest_check("vset4.s32.ne", x[OUT_E], 0x00010001u);
 	bad += selftest_trap_verdicts();
+	bad += selftest_host_word_wait();
 	bad += selftest_membar_words();
 	return (bad != 0);
 }
 
-/* A kernel that must trap: launch it, judge the two results, and let everything go on the one way out. */
+/* A bounded wait for the word in host memory: the launch may return before the write is seen.  1 when it is there within the time. */
+static int
+host_word_wait(const volatile uint32_t *word, uint32_t want, unsigned milliseconds)
+{
+	const struct timespec tick = { 0, NANOSECONDS_PER_MILLISECOND };
+
+	for (unsigned waited = 0; ; waited++) {
+		if (*word == want)
+			return (1);
+		if (waited >= milliseconds)
+			return (0);
+		nanosleep(&tick, NULL);
+	}
+}
+
+/* The witness in device memory (it does not decide): the result of the copy and what it holds, printed. */
+static void
+print_scratch_witness(CUdeviceptr ptr)
+{
+	uint32_t word = 0;
+	CUresult copied = cuMemcpyDtoH(&word, ptr + SCRATCH_OFFSET + TRAP_WORD_BYTES, sizeof(word));
+	const char *name = "unknown";
+
+	cuGetErrorName(copied, &name);
+	printf("the word in device memory after the launch (a witness that does not decide): the copy ended with %s, the word is %#x\n",
+	    name, copied == CUDA_SUCCESS ? word : 0u);
+}
+
+/* A kernel that must trap: launch it, wait for the word in host memory, judge, and let everything go on the one way out. */
 static int
 run_must_fail(const struct scalar_case *c, CUfunction fn, CUdeviceptr ptr, CUmodule module, CUcontext ctx, void **params)
 {
-	CUresult launched = cuLaunchKernel(fn, 1, 1, 1, THREADS, 1, 1, 0, NULL, params, NULL);
-	CUresult synced = launched == CUDA_SUCCESS ? cuCtxSynchronize() : CUDA_SUCCESS;
-	const char *how = "unknown", *why = "";
-	const char *which = "unknown";
-	int failed = trap_verdict(launched, synced, c->must_end_with, &why);
+	void *host = NULL;
+	CUdeviceptr mapped = 0;
+	CUresult got = cuMemHostAlloc(&host, sizeof(uint32_t), CU_MEMHOSTALLOC_DEVICEMAP);
+	CUresult launched, synced;
+	const char *how = "unknown", *why = "", *which = "unknown";
+	int word, failed;
 
+	if (got == CUDA_SUCCESS)
+		got = cuMemHostGetDevicePointer(&mapped, host, 0);
+	if (got != CUDA_SUCCESS) {
+		cuGetErrorName(got, &how);
+		printf("%s: no way to prove that the kernel ran: page-locked host memory mapped for the device ended with %s\n", c->name, how);
+		return (1);
+	}
+	*(volatile uint32_t *)host = 0;
+	if (cuMemcpyHtoD(ptr + SCRATCH_OFFSET + TRAP_ADDRESS_BYTES, &mapped, sizeof(mapped)) != CUDA_SUCCESS)
+		return (1);
+	launched = cuLaunchKernel(fn, 1, 1, 1, THREADS, 1, 1, 0, NULL, params, NULL);
+	synced = launched == CUDA_SUCCESS ? cuCtxSynchronize() : CUDA_SUCCESS;
+	word = host_word_wait(host, TRAP_WORD_VALUE, TRAP_WAIT_MILLISECONDS);
+	failed = trap_failed(trap_verdict(launched, synced, c->must_end_with, word, &why));
 	cuGetErrorName(launched, &how);
 	cuGetErrorName(synced, &which);
-	printf("%s: the launch ended with %s, the synchronization with %s: %s\n", c->name, how, which, why);
+	printf("%s: the launch ended with %s, the synchronization with %s, the word of the kernel %s: %s\n", c->name, how, which,
+	    word ? "is there" : "is not there", why);
+	print_scratch_witness(ptr);
 	/* The context may be unusable after a trap: the releases are tried and their errors are not the verdict. */
 	(void)cuMemFree(ptr);
+	(void)cuMemFreeHost(host);
 	(void)cuModuleUnload(module);
 	(void)cuCtxDestroy(ctx);
 	return (failed);
