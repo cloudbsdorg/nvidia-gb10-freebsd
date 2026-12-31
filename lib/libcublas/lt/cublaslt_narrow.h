@@ -10,10 +10,19 @@
 
 #include <cublasLt.h>
 
+#include "../gemm_cell.h"
 #include "../gemm_math.h"
 
 /* The input formats also identify the native algorithms. */
-enum cblt_narrow_input { CBLT_INPUT_FP8, CBLT_INPUT_FP4, CBLT_INPUT_COUNT };
+enum cblt_narrow_input { CBLT_INPUT_FP8, CBLT_INPUT_FP4, CBLT_INPUT_F16, CBLT_INPUT_BF16, CBLT_INPUT_COUNT };
+
+/* The 16-bit floating inputs (16F, 16BF) are the wide algorithms: the cell of cublasGemmEx, one thread for each, the sum in single
+ * precision in ascending order, split-K 1, no reduction scheme, no workspace. */
+static inline CB_HD bool
+cblt_input_is_wide(enum cblt_narrow_input input)
+{
+	return (input == CBLT_INPUT_F16 || input == CBLT_INPUT_BF16);
+}
 
 struct cblt_narrow_algo_info {
 	enum cblt_narrow_input input;
@@ -57,6 +66,9 @@ struct cblt_narrow_job {
 	const float *scale_c;
 	size_t m, n, k, lda, ldb, ldc, ldd;
 	float alpha, beta;
+	/* POINTER_MODE_DEVICE: the scalars are read where the cell is computed, not copied when the call is made */
+	const float *alpha_ptr, *beta_ptr;
+	cublasOperation_t ta, tb;
 	enum cb_dtype output;
 	enum cblt_narrow_input input;
 };
@@ -191,10 +203,38 @@ cblt_fp4_product(const struct cblt_narrow_job *job, size_t row, size_t col)
 }
 
 static inline CB_HD void
+cblt_wide_cell(const struct cblt_narrow_job *job, size_t row, size_t col)
+{
+	const float alpha = job->alpha_ptr != NULL ? *job->alpha_ptr : job->alpha;
+	const float beta = job->beta_ptr != NULL ? *job->beta_ptr : job->beta;
+	const int type = job->input == CBLT_INPUT_F16 ? CB_F16 : CB_BF16;
+	struct cb_dims d;
+
+	__builtin_memset(&d, 0, sizeof(d));
+	d.ta = job->ta;
+	d.tb = job->tb;
+	d.k = (int)job->k;
+	d.lda = (int)job->lda;
+	d.ldb = (int)job->ldb;
+	d.adt = d.bdt = type;
+	d.cdt = job->output;
+	d.alpha.real = alpha;
+	d.beta.real = beta;
+	const struct cb_operands m = { job->a, job->b, job->c, job->d };
+
+	cb_gemm_cell_real(&d, &m, (int)row, (int)col,
+	    (long long)(col * job->ldc + row), (long long)(col * job->ldd + row));
+}
+
+static inline CB_HD void
 cblt_narrow_cell(const struct cblt_narrow_job *job, size_t row, size_t col)
 {
 	float product = 0.0f, addend = 0.0f;
 
+	if (cblt_input_is_wide(job->input)) {
+		cblt_wide_cell(job, row, col);
+		return;
+	}
 	if (job->alpha != 0.0f)
 		product = job->input == CBLT_INPUT_FP4 ?
 		    job->alpha * cblt_fp4_product(job, row, col) :

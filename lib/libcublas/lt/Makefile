@@ -54,7 +54,7 @@ LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart
 OBJS+=		cublaslt_narrow.o cublaslt_transform_kernel.o
 NARROW_CUDA=	${.CURDIR}/../device/cublaslt_narrow.cu
-NARROW_DEPS=	${CB_LOWER_DEP} ${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_math.h
+NARROW_DEPS=	${CB_LOWER_DEP} ${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_cell.h ${.CURDIR}/../gemm_math.h
 cublaslt_narrow.o: ${NARROW_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${NARROW_CUDA} -o ${.TARGET}

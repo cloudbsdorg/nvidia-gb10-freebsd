@@ -20,6 +20,10 @@ enum matrix_operand { MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D, MATRIX_COUNT };
 static enum cblt_narrow_input
 narrow_input_type(int32_t type)
 {
+	if (type == CUDA_R_16F)
+		return (CBLT_INPUT_F16);
+	if (type == CUDA_R_16BF)
+		return (CBLT_INPUT_BF16);
 	return (type == CUDA_R_4F_E2M1 ? CBLT_INPUT_FP4 : CBLT_INPUT_FP8);
 }
 
@@ -43,35 +47,54 @@ narrow_compute_supported(int32_t compute, int32_t scale)
 	return (compute == CUBLAS_COMPUTE_32F && scale == CUDA_R_32F);
 }
 
+/* What every descriptor of these algorithms has in common: the compute and scale type, no transposed C, a full matrix, no epilogue,
+ * no output scaling. */
 static bool
-narrow_desc_supported(cublasLtMatmulDesc_t desc)
+narrow_desc_common(cublasLtMatmulDesc_t desc)
 {
-	int32_t compute, scale, pointer_mode, ta, tb, tc, fill;
+	int32_t compute, scale, tc, fill;
 	uint32_t epilogue;
 	const void *d_scale, *amax;
 
 	READ_ATTRIBUTE(compute, desc, CUBLASLT_MATMUL_DESC_COMPUTE_TYPE);
 	READ_ATTRIBUTE(scale, desc, CUBLASLT_MATMUL_DESC_SCALE_TYPE);
-	READ_ATTRIBUTE(pointer_mode, desc, CUBLASLT_MATMUL_DESC_POINTER_MODE);
-	READ_ATTRIBUTE(ta, desc, CUBLASLT_MATMUL_DESC_TRANSA);
-	READ_ATTRIBUTE(tb, desc, CUBLASLT_MATMUL_DESC_TRANSB);
 	READ_ATTRIBUTE(tc, desc, CUBLASLT_MATMUL_DESC_TRANSC);
 	READ_ATTRIBUTE(fill, desc, CUBLASLT_MATMUL_DESC_FILL_MODE);
 	READ_ATTRIBUTE(epilogue, desc, CUBLASLT_MATMUL_DESC_EPILOGUE);
 	READ_ATTRIBUTE(d_scale, desc, CUBLASLT_MATMUL_DESC_D_SCALE_POINTER);
 	READ_ATTRIBUTE(amax, desc, CUBLASLT_MATMUL_DESC_AMAX_D_POINTER);
-	return (narrow_compute_supported(compute, scale) &&
-	    pointer_mode == CUBLAS_POINTER_MODE_HOST && ta == CUBLAS_OP_T &&
-	    tb == CUBLAS_OP_N && tc == CUBLAS_OP_N &&
+	return (narrow_compute_supported(compute, scale) && tc == CUBLAS_OP_N &&
 	    fill == CUBLAS_FILL_MODE_FULL && epilogue == CUBLASLT_EPILOGUE_DEFAULT &&
 	    d_scale == NULL && amax == NULL);
+}
+
+static bool
+narrow_desc_supported(cublasLtMatmulDesc_t desc, enum cblt_narrow_input input)
+{
+	int32_t pointer_mode, ta, tb;
+	bool operations, pointers;
+
+	READ_ATTRIBUTE(pointer_mode, desc, CUBLASLT_MATMUL_DESC_POINTER_MODE);
+	READ_ATTRIBUTE(ta, desc, CUBLASLT_MATMUL_DESC_TRANSA);
+	READ_ATTRIBUTE(tb, desc, CUBLASLT_MATMUL_DESC_TRANSB);
+	if (cblt_input_is_wide(input)) {
+		/* either pointer mode, any of the four operations of A and B */
+		pointers = pointer_mode == CUBLAS_POINTER_MODE_HOST ||
+		    pointer_mode == CUBLAS_POINTER_MODE_DEVICE;
+		operations = (ta == CUBLAS_OP_T || ta == CUBLAS_OP_N) &&
+		    (tb == CUBLAS_OP_T || tb == CUBLAS_OP_N);
+	} else {
+		pointers = pointer_mode == CUBLAS_POINTER_MODE_HOST;
+		operations = ta == CUBLAS_OP_T && tb == CUBLAS_OP_N;
+	}
+	return (pointers && operations && narrow_desc_common(desc));
 }
 
 static bool
 narrow_types_supported(int32_t a, int32_t b, int32_t c, int32_t d)
 {
 	return (a == b && c == d &&
-	    (a == CUDA_R_8F_E4M3 || a == CUDA_R_4F_E2M1) &&
+	    (a == CUDA_R_8F_E4M3 || a == CUDA_R_4F_E2M1 || a == CUDA_R_16F || a == CUDA_R_16BF) &&
 	    cblt_narrow_output_supported(narrow_input_type(a), d));
 }
 
@@ -113,8 +136,21 @@ narrow_algo_matches_desc(const cublasLtMatmulAlgo_t *algo,
 	    narrow_algo_matches(algo, narrow_input_type(input), output));
 }
 
+/* op(A) is m x k and op(B) is k x n; the layouts are the matrices as stored. */
+static bool
+narrow_shapes_agree(const struct cblt_matrix_info *a, const struct cblt_matrix_info *b,
+    const struct cblt_matrix_info *c, const struct cblt_matrix_info *d, int32_t ta, int32_t tb)
+{
+	const uint64_t a_inner = ta == CUBLAS_OP_T ? a->rows : a->cols;
+	const uint64_t b_inner = tb == CUBLAS_OP_N ? b->rows : b->cols;
+
+	return ((ta == CUBLAS_OP_T ? a->cols : a->rows) == d->rows &&
+	    (tb == CUBLAS_OP_N ? b->cols : b->rows) == d->cols &&
+	    a_inner == b_inner && c->rows == d->rows && c->cols == d->cols);
+}
+
 static cublasStatus_t
-narrow_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
+narrow_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT], int32_t ta, int32_t tb)
 {
 	const struct cblt_matrix_info *a = &layouts[MATRIX_A]->info;
 	const struct cblt_matrix_info *b = &layouts[MATRIX_B]->info;
@@ -132,8 +168,7 @@ narrow_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
 		if (!matrix_extent_valid(m))
 			return (CUBLAS_STATUS_INVALID_VALUE);
 	}
-	if (a->rows != b->rows || a->cols != d->rows || b->cols != d->cols ||
-	    c->rows != d->rows || c->cols != d->cols)
+	if (!narrow_shapes_agree(a, b, c, d, ta, tb))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (CUBLAS_STATUS_SUCCESS);
 }
@@ -175,6 +210,15 @@ fp4_geometry_valid(const struct cblt_narrow_job *job)
 	    fp4_scale_extent_valid(job->n, k_tiles));
 }
 
+/* The 16-bit algorithms take no scale pointer. */
+static cublasStatus_t
+narrow_wide_scales_check(const struct cblt_narrow_job *job)
+{
+	if (job->scale_a != NULL || job->scale_b != NULL || job->scale_c != NULL)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
 static cublasStatus_t
 narrow_scales_check(const struct cblt_narrow_job *job,
     cublasLtMatmulDesc_t desc)
@@ -183,6 +227,8 @@ narrow_scales_check(const struct cblt_narrow_job *job,
 
 	READ_ATTRIBUTE(mode_a, desc, CUBLASLT_MATMUL_DESC_A_SCALE_MODE);
 	READ_ATTRIBUTE(mode_b, desc, CUBLASLT_MATMUL_DESC_B_SCALE_MODE);
+	if (cblt_input_is_wide(job->input))
+		return (narrow_wide_scales_check(job));
 	if (job->input == CBLT_INPUT_FP8) {
 		if (mode_a != CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F ||
 		    mode_b != CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F)
@@ -210,19 +256,30 @@ narrow_plan(struct cblt_narrow_job *job, cublasLtMatmulDesc_t desc,
 	    [MATRIX_A] = a, [MATRIX_B] = b, [MATRIX_C] = c, [MATRIX_D] = d
 	};
 	cublasStatus_t status;
+	int32_t ta, tb;
+	enum cblt_narrow_input input;
 
 	if (!narrow_operands_live(desc, layouts) ||
 	    (algo != NULL && !narrow_algo_matches_desc(algo, desc, layouts)))
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	status = narrow_layouts_check(layouts);
+	READ_ATTRIBUTE(ta, desc, CUBLASLT_MATMUL_DESC_TRANSA);
+	READ_ATTRIBUTE(tb, desc, CUBLASLT_MATMUL_DESC_TRANSB);
+	input = narrow_input_type(a->info.type);
+	/* a transposition that is not an operation is refused by the descriptor check below, after the shapes of the two the
+	 * algorithms support */
+	status = narrow_layouts_check(layouts, ta == CUBLAS_OP_N && cblt_input_is_wide(input) ? CUBLAS_OP_N : CUBLAS_OP_T,
+	    tb == CUBLAS_OP_T && cblt_input_is_wide(input) ? CUBLAS_OP_T : CUBLAS_OP_N);
 	if (status != CUBLAS_STATUS_SUCCESS)
 		return (status);
-	if (!narrow_desc_supported(desc))
+	if (!narrow_desc_supported(desc, input))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 
+	job->alpha_ptr = job->beta_ptr = NULL;
 	job->m = d->info.rows;
 	job->n = d->info.cols;
-	job->k = a->info.rows;
+	job->ta = (cublasOperation_t)(cblt_input_is_wide(input) ? ta : CUBLAS_OP_T);
+	job->tb = (cublasOperation_t)(cblt_input_is_wide(input) ? tb : CUBLAS_OP_N);
+	job->k = job->ta == CUBLAS_OP_T ? a->info.rows : a->info.cols;
 	job->lda = a->info.ld;
 	job->ldb = b->info.ld;
 	job->ldc = c->info.ld;
@@ -411,7 +468,19 @@ cb_impl_cublasLtMatmul(const struct cb_args_cublasLtMatmul *a)
 	job.b = a->B;
 	job.c = a->C;
 	job.d = a->D;
-	memcpy(&job.alpha, a->alpha, sizeof(job.alpha));
-	memcpy(&job.beta, a->beta, sizeof(job.beta));
+	if (job.input != CBLT_INPUT_FP8 && job.input != CBLT_INPUT_FP4) {
+		int32_t pointer_mode;
+
+		READ_ATTRIBUTE(pointer_mode, a->computeDesc, CUBLASLT_MATMUL_DESC_POINTER_MODE);
+		if (pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
+			/* the scalars are read where each cell is computed */
+			job.alpha_ptr = a->alpha;
+			job.beta_ptr = a->beta;
+		}
+	}
+	if (job.alpha_ptr == NULL) {
+		memcpy(&job.alpha, a->alpha, sizeof(job.alpha));
+		memcpy(&job.beta, a->beta, sizeof(job.beta));
+	}
 	return (narrow_dispatch(&job, a->stream));
 }

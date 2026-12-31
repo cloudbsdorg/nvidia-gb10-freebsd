@@ -1,0 +1,31 @@
+# Source: measured from basalt's calls for Qwen4-35B-A3B on 2026-12-30; this file is that list, not read from the log.
+# name  in  out  m  n(width)  k  repeat  workspace_MiB  algo_n   (T,N, column-major, lda = k, ldc = m, alpha 1, beta 0; algo_n: the width the heuristic is asked at)
+key_search512 16BF 32F 8192 512 2048 1 0 512
+key_search1 16BF 32F 8192 1 2048 1 0 1
+key_search7 16BF 32F 8192 7 2048 1 0 7
+key_search37 16BF 32F 8192 37 2048 1 0 37
+key_search64 16BF 32F 8192 64 2048 1 0 64
+key_search128 16BF 32F 8192 128 2048 1 0 128
+key_search300 16BF 32F 8192 300 2048 1 0 300
+key_search511 16BF 32F 8192 511 2048 1 0 511
+key_n31 16BF 32F 8192 31 2048 1 32 512
+key_n699 16BF 32F 8192 699 2048 1 32 512
+key_n2065 16BF 32F 8192 2065 2048 1 32 512
+key_n434 16BF 32F 8192 434 2048 1 32 512
+value_search512 16BF 32F 2048 512 2048 1 0 512
+value_search1 16BF 32F 2048 1 2048 1 0 1
+value_search7 16BF 32F 2048 7 2048 1 0 7
+value_search37 16BF 32F 2048 37 2048 1 0 37
+value_search64 16BF 32F 2048 64 2048 1 0 64
+value_search128 16BF 32F 2048 128 2048 1 0 128
+value_search300 16BF 32F 2048 300 2048 1 0 300
+value_search511 16BF 32F 2048 511 2048 1 0 511
+value_n31 16BF 32F 2048 31 2048 1 32 512
+value_n699 16BF 32F 2048 699 2048 1 32 512
+value_n2065 16BF 32F 2048 2065 2048 1 32 512
+value_n434 16BF 32F 2048 434 2048 1 32 512
+# the server also: 16F with M 8192 N 256 K 2048, and 16BF (key shape) at N 4096, 16384, 32768
+server_16f_n256 16F 32F 8192 256 2048 1 32 256
+server_n4096 16BF 32F 8192 4096 2048 1 32 4096
+server_n16384 16BF 32F 8192 16384 2048 1 32 16384
+server_n32768 16BF 32F 8192 32768 2048 1 32 32768

@@ -13,6 +13,8 @@
 /* Existing heuristic token tags. */
 #define CBLT_ALGO_FP8 UINT64_C(0x43424c5446503801)
 #define CBLT_ALGO_FP4 UINT64_C(0x43424c5446503401)
+#define CBLT_ALGO_F16 UINT64_C(0x43424c5446313601)
+#define CBLT_ALGO_BF16 UINT64_C(0x43424c5442463601)
 
 enum narrow_algo_word {
 	CBLT_ALGO_KERNEL, CBLT_ALGO_OUTPUT, CBLT_ALGO_BINDING, CBLT_ALGO_SPLIT_K
@@ -26,12 +28,16 @@ enum {
 
 static const cublasLtMatmulAlgo_t legacy_algos[CBLT_INPUT_COUNT] = {
 	[CBLT_INPUT_FP8] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_FP8 } },
-	[CBLT_INPUT_FP4] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_FP4 } }
+	[CBLT_INPUT_FP4] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_FP4 } },
+	[CBLT_INPUT_F16] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_F16 } },
+	[CBLT_INPUT_BF16] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_BF16 } }
 };
 
 bool
 cblt_narrow_output_supported(enum cblt_narrow_input input, int32_t output)
 {
+	if (cblt_input_is_wide(input))
+		return (output == CUDA_R_32F || output == CUDA_R_16F || output == CUDA_R_16BF);
 	return (output == CUDA_R_32F || output == CUDA_R_16BF ||
 	    (input == CBLT_INPUT_FP4 && output == CUDA_R_16F));
 }
@@ -54,6 +60,10 @@ narrow_algo_input(const cublasLtMatmulAlgo_t *algo)
 		return (CBLT_INPUT_FP8);
 	case CBLT_ALGO_FP4:
 		return (CBLT_INPUT_FP4);
+	case CBLT_ALGO_F16:
+		return (CBLT_INPUT_F16);
+	case CBLT_ALGO_BF16:
+		return (CBLT_INPUT_BF16);
 	default:
 		return (CBLT_INPUT_COUNT);
 	}
@@ -180,7 +190,7 @@ algo_alignment(const struct cblt_narrow_algo_info *info, bool input)
 	if (info->input == CBLT_INPUT_FP4)
 		return (CBLT_FP4_ALIGNMENT);
 	if (input)
-		return (_Alignof(uint8_t));
+		return (cblt_input_is_wide(info->input) ? _Alignof(uint16_t) : _Alignof(uint8_t));
 	if (info->output == CUDA_R_32F)
 		return (_Alignof(float));
 	return (_Alignof(uint16_t));
