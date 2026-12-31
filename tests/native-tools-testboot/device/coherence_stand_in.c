@@ -289,3 +289,11 @@ cuGetErrorName(CUresult error, const char **name)
 	*name = error == CUDA_SUCCESS ? "CUDA_SUCCESS" : STAND_IN_ERROR;
 	return (CUDA_SUCCESS);
 }
+
+/* The reason the library names for the last failure of this thread: the stand-in names none.  The device programs print the library's own
+ * reason beside the name of an error (the CHECK macros call cudaNativeFailureReason), so a host test that links them needs the symbol. */
+const char *
+cudaNativeFailureReason(void)
+{
+	return ("");
+}
