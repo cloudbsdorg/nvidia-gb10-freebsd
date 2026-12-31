@@ -123,6 +123,36 @@ compute_result(int rc, const nvrm_compute *queue)
 	}
 }
 
+/*
+ * A failure while a queue or a kernel is being made is a refusal of resources
+ * by the RM (an address range, a mapping), never a failed launch.  CUDA
+ * documents CUDA_ERROR_OUT_OF_MEMORY for "unable to allocate enough memory or
+ * other resources to perform the requested operation" and
+ * CUDA_ERROR_OPERATING_SYSTEM for a failed call of the operating system;
+ * CUDA_ERROR_LAUNCH_FAILED is for a kernel that failed while it ran.  The
+ * reason is the sentence of libnvrm (the queue's, or the client's when no
+ * queue was made), with the RM status in it.
+ */
+static CUresult
+compute_setup_result(int rc, const nvrm_compute *queue,
+    const nvrm_client *client)
+{
+	const char *message = NULL;
+
+	if (rc != NVRM_E_RM && rc != NVRM_E_IO)
+		return (compute_result(rc, queue));
+	if (queue != NULL && compute_api.errmsg != NULL)
+		message = compute_api.errmsg(queue);
+	if ((message == NULL || *message == '\0') && client != NULL &&
+	    cuda_nvrm_calls.client_errmsg != NULL)
+		message = cuda_nvrm_calls.client_errmsg(client);
+	if (message == NULL || *message == '\0')
+		message = "libnvrm refused the compute call";
+	cuda_reason_set(message);
+	return (rc == NVRM_E_IO ? CUDA_ERROR_OPERATING_SYSTEM :
+	    CUDA_ERROR_OUT_OF_MEMORY);
+}
+
 /* Close the compute queue of a context that opened one.  The answer says
  * the work of the context may not have run; the queue is closed all the
  * same. */
@@ -204,7 +234,8 @@ nvrm_kernel_make(nvrm_module *created, const cuda_module_image *image,
 	    &created->kernels[i]);
 	if (rc != NVRM_OK) {
 		created->kernels[i] = NULL;
-		return (compute_result(rc, created->model->compute));
+		return (compute_setup_result(rc, created->model->compute,
+		    created->model->client));
 	}
 	return (CUDA_SUCCESS);
 }
@@ -233,7 +264,7 @@ nvrm_module_load(void *context, const cuda_module_image *image, void **module)
 		if (rc != NVRM_OK) {
 			model->compute = NULL;
 			pthread_mutex_unlock(&model->queue_lock);
-			return (compute_result(rc, NULL));
+			return (compute_setup_result(rc, NULL, model->client));
 		}
 	}
 	pthread_mutex_unlock(&model->queue_lock);
